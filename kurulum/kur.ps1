@@ -633,7 +633,7 @@ $simYol      = Join-Path $env:USERPROFILE '.claude\hooks\beyin-launcher.ps1'  # 
 # girdileri ve -CodexZorla ile yenilenenleri etkiler; var olan dosyaya dokunulmaz.
 $KANCALAR = @(
     @{ Olay = 'SessionStart';     Hook = 'session-start';   Timeout = 15 },
-    @{ Olay = 'UserPromptSubmit'; Hook = 'prompt-counter';  Timeout = 5  },
+    @{ Olay = 'UserPromptSubmit'; Hook = 'prompt-counter';  Timeout = 15 },
     @{ Olay = 'SessionEnd';       Hook = 'session-end';     Timeout = 15; CodexTimeout = 3 },
     @{ Olay = 'PreCompact';       Hook = 'pre-compact';     Timeout = 15 }
 )
@@ -653,6 +653,9 @@ function Komut-Metni([string]$Hook, [string]$Ajan) {
         $c = "node `"$(Join-Path $env:USERPROFILE '.beyin\kill-guard-on.mjs')`""
         if ($Ajan -eq 'codex') { $c += ' --codex' }
         return $c
+    }
+    if ($Hook -eq 'prompt-counter' -and $Ajan -eq 'claude' -and (Get-Command node.exe -ErrorAction SilentlyContinue)) {
+        return "node `"$(Join-Path $Vault 'motor\hooks\prompt-counter.mjs')`""
     }
     # Codex: SIM yolu (hooks.json hash'i bozulmasin). Claude: gercek launcher.
     $yol = if ($Ajan -eq 'codex') { $simYol } else { $launcherYol }
@@ -690,7 +693,7 @@ function Birlestir-Kanca([string]$AyarYol, [string]$Ajan, [bool]$Yaz, [bool]$Yen
         if ($veri.hooks.PSObject.Properties[$olay]) {
             foreach ($grup in @($veri.hooks.$olay)) {
                 foreach ($h in @($grup.hooks)) {
-                    if ($h.command -and ($h.command -like '*beyin-launcher*' -or $h.command -like '*kill-guard-on*')) { $mevcutGiris += $h }
+                    if ($h.command -and ($h.command -like '*beyin-launcher*' -or $h.command -like '*kill-guard-on*' -or $h.command -like '*motor\hooks\prompt-counter.mjs*')) { $mevcutGiris += $h }
                 }
             }
         }
@@ -701,7 +704,7 @@ function Birlestir-Kanca([string]$AyarYol, [string]$Ajan, [bool]$Yaz, [bool]$Yen
             $istenenM = $(if ($Ajan -eq 'claude' -and $k.ContainsKey('ClaudeMatcher')) { [string]$k.ClaudeMatcher } elseif ($k.ContainsKey('Matcher')) { [string]$k.Matcher } else { '' })
             if ($Yenile -and $istenenM) {
                 foreach ($grup in @($veri.hooks.$olay)) {
-                    $beyinli = @($grup.hooks | Where-Object { $_.command -and ($_.command -like '*beyin-launcher*' -or $_.command -like '*kill-guard-on*') }).Count -gt 0
+                    $beyinli = @($grup.hooks | Where-Object { $_.command -and ($_.command -like '*beyin-launcher*' -or $_.command -like '*kill-guard-on*' -or $_.command -like '*motor\hooks\prompt-counter.mjs*') }).Count -gt 0
                     $gm = $(if ($grup.PSObject.Properties['matcher']) { [string]$grup.matcher } else { '' })
                     if ($beyinli -and $gm -ne $istenenM) {
                         if ($grup.PSObject.Properties['matcher']) { $grup.matcher = $istenenM } else { $grup | Add-Member -NotePropertyName 'matcher' -NotePropertyValue $istenenM -Force }
@@ -711,6 +714,19 @@ function Birlestir-Kanca([string]$AyarYol, [string]$Ajan, [bool]$Yaz, [bool]$Yen
             }
             $eslesen = @($mevcutGiris | Where-Object { $_.command -eq $beklenen })
             if (-not $Yenile) {
+                # Claude settings.json has no trust hash. Keep the user's command
+                # intact, but refresh the timeout on existing Beyin entries.
+                if ($Ajan -eq 'claude') {
+                    foreach ($h in $mevcutGiris) {
+                        $mevcutTo = if ($h.PSObject.Properties['timeout']) { [string]$h.timeout } else { '' }
+                        if ($mevcutTo -ne [string]$zamanAsimi) {
+                            if ($h.PSObject.Properties['timeout']) { $h.timeout = $zamanAsimi }
+                            else { $h | Add-Member -NotePropertyName 'timeout' -NotePropertyValue $zamanAsimi -Force }
+                            $yenilenen++
+                        }
+                    }
+                    continue
+                }
                 if ($eslesen.Count -gt 0) { continue }              # tipatip ayni: dokunma
                 $farkli += "$olay (mevcut: $($mevcutGiris[0].command))"
                 continue                                             # farkli: DOKUNMA
@@ -816,7 +832,24 @@ if ($codexVar) {
 if ($codexBeyinVar -and -not $CodexZorla) {
     # Zaten kurulu: HASH'I BOZMA. Yalnizca tipatip esleseler mi diye bak.
     $r2 = Birlestir-Kanca $codexAyar 'codex' $false
-    if ($r2.Farkli -gt 0) {
+    # EKSIK GIRDI EKLEME (2026-12-07). NEDEN: bu dal yalniz SAYIYORDU; kurulu bir Codex'e
+    # sonradan -KillGuard verilince PreToolUse hic eklenmiyor, cikti '4 girdi yerinde' diyordu
+    # (format sonrasi kurulumda kill guard yalniz Claude'a girdi). Eksik girdi eklemek var olan
+    # girdilerin komut/timeout'una dokunmaz (Yenile=$false), yani onlarin guven hash'i bozulmaz;
+    # yalniz YENI girdi /hooks onayi ister.
+    if (-not $r2.Hata -and $r2.Yeni -gt 0) {
+        if ($KuruCalisma) {
+            Adim 'Codex kancalari' 'atlandi' "kuru calisma: $($r2.Yeni) eksik girdi eklenecek (var olanlara dokunulmaz) - yazilmadi"
+        } else {
+            $r3 = Birlestir-Kanca $codexAyar 'codex' $true
+            if ($r3.Hata) { Adim 'Codex kancalari' 'HATA' 'hooks.json yazilirken ayristirilamadi - kanca durumu BILINMIYOR' }
+            else {
+                Adim 'Codex kancalari' 'kuruldu' "$($r3.Yeni) eksik girdi eklendi, var olanlarin hash'ine dokunulmadi"
+                Uyar 'CODEX TUI''DE /hooks CALISTIR ve YENI girdiyi onayla. Onaylanmayan kanca SESSIZCE atlanir.'
+            }
+        }
+        if ($r2.Farkli -gt 0) { Uyar "Codex: $($r2.Farkli) beyin girdisi farkli komutla kayitli - DOKUNULMADI (guven hash'i). Yenilemenin tek onayli yolu: kur.ps1 -CodexZorla, sonra /hooks." }
+    } elseif ($r2.Farkli -gt 0) {
         Adim 'Codex kancalari' 'atlandi' "girdiler farkli komutla kayitli - DOKUNULMADI (guven hash'i)"
         Uyar 'Codex kanca komutlari beklenen bicimden farkli. Isliyorsa dokunma. Yenilemenin TEK onayli yolu: kur.ps1 -CodexZorla (beyin girdilerini beklenen komut+timeout ile yeniden yazar), SONRASINDA Codex TUI''de /hooks ile YENIDEN onayla.'
     } elseif ($r2.Hata) {

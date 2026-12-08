@@ -1,5 +1,9 @@
 ﻿# Pester 3.4+; no live model calls. The process fixture checks arguments and stdin.
 $root = $PSScriptRoot
+# Force the environment-precedence path before loading lib.ps1. This keeps the
+# suite independent of, and prevents access to, the user's persisted settings.
+$originalChannelTimeoutEnv = $env:BEYIN_KANAL_TIMEOUT
+$env:BEYIN_KANAL_TIMEOUT = '900'
 . (Join-Path (Split-Path $root -Parent) 'hooks/lib.ps1')
 . (Join-Path $root 'codex-kanal/core.ps1')
 $originalFilter = ${function:Protect-BeyinSecrets}
@@ -7,6 +11,11 @@ $originalTeamCount = ${function:Get-KanalTeamCount}
 $originalInvoke = ${function:Invoke-KanalProcess}
 $originalSleep = Get-Command Start-Sleep -CommandType Cmdlet
 Describe 'Codex live channel' {
+    It 'reads BEYIN_KANAL_TIMEOUT from the environment without loading user settings' {
+        $env:BEYIN_KANAL_TIMEOUT = '321'
+        (New-KanalContext $TestDrive).Timeout | Should Be 321
+        $env:BEYIN_KANAL_TIMEOUT = '900'
+    }
     BeforeEach {
         Mock Invoke-KanalProcess { param($Context,$Record) & $originalInvoke $Context $Record }
         Mock Start-Sleep { param($Seconds,$Milliseconds) if ($Milliseconds) { & $originalSleep -Milliseconds $Milliseconds } else { & $originalSleep -Seconds $Seconds } }
@@ -42,6 +51,13 @@ console.log('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":
         Mock Get-KanalCapacity { @{ onerilen = 0; neden = 'commit %98'; commitYuzde = 98; bosRamGB = 2.2 } }
         { Submit-KanalTurn $ctx -Proje $TestDrive -Metin 'first' } | Should Throw 'commit %98'
         @(Get-ChildItem $ctx.State -Filter '*.json').Count | Should Be 0
+    }
+    It 'stores the requested card id and calls shared evidence writer on exec completion' {
+        $ctx.CardId='TASK-77'
+        Mock Invoke-KanalCardEvidence {}
+        $r=Submit-KanalTurn $ctx -Proje $TestDrive -Metin 'first'
+        $r.CardId | Should Be 'TASK-77'
+        Assert-MockCalled Invoke-KanalCardEvidence -Times 1 -Exactly -Scope It -ParameterFilter { $Record.CardId -eq 'TASK-77' -and $Record.Status -eq 'completed' }
     }
     It 'disables configured node_repl without overriding plugin transports' {
         $source = [IO.File]::ReadAllText($fixture)
@@ -212,6 +228,8 @@ console.log('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":
         $a.Status | Should Be 'completed'
         $a.SessionId | Should Be '11111111-1111-4111-8111-111111111111'
         $a.Answer | Should Match 'Outcome: OK'
+        $a.Status = 'interrupted'; $a.Finished = ''
+        Save-KanalRecord $ctx $a
         $b = Submit-KanalTurn $ctx -Id $a.Id -Metin 'second'
         $b.Status | Should Be 'completed'
         $b.Turn | Should Be 2
@@ -234,6 +252,32 @@ console.log('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":
         Save-KanalRecord $ctx $a
         Mock Get-KanalCapacity { @{ onerilen = 1; neden = 'one slot'; commitYuzde = 40; bosRamGB = 8 } }
         { Submit-KanalTurn $ctx -Proje $TestDrive -Metin 'first' } | Should Throw 'active=1'
+    }
+    It 'counts a running worker by its live RootPid when its host Pid is dead' {
+        $id='CK-'+[guid]::NewGuid().ToString('N')
+        $record=[pscustomobject]@{Owner='beyin-codex-kanal-v1';Id=$id;OwnerSession=(Get-KanalOwnerSession);Engine='codex';Backend='exec';Project=[string]$TestDrive;Status='running';Pid=2147483646;ProcessStart='2000-01-01T00:00:00Z';RootPid=$PID;RootStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o');Started=[datetime]::UtcNow.ToString('o');DurationSeconds=0;Turn=1;Answer='';ArchivedAt=$null}
+        Save-KanalRecord $ctx $record
+        Mock Get-KanalCapacity { @{ onerilen = 1; neden = 'one slot'; commitYuzde = 40; bosRamGB = 8 } }
+        { Submit-KanalTurn $ctx -Proje $TestDrive -Metin 'first' } | Should Throw 'active=1'
+        @(Get-KanalRecords $ctx)[0].Status | Should Be 'running'
+    }
+    It 'counts a queued worker by its live Pid despite a stale RootPid' {
+        $id='CK-'+[guid]::NewGuid().ToString('N')
+        $record=[pscustomobject]@{Owner='beyin-codex-kanal-v1';Id=$id;OwnerSession=(Get-KanalOwnerSession);Engine='codex';Backend='exec';Project=[string]$TestDrive;Status='queued';Pid=$PID;ProcessStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o');RootPid=2147483646;RootStart='2000-01-01T00:00:00Z';Started=[datetime]::UtcNow.ToString('o');DurationSeconds=0;Turn=1;Answer='';ArchivedAt=$null}
+        Save-KanalRecord $ctx $record
+        Mock Get-KanalCapacity { @{ onerilen = 1; neden = 'one slot'; commitYuzde = 40; bosRamGB = 8 } }
+        { Submit-KanalTurn $ctx -Proje $TestDrive -Metin 'first' } | Should Throw 'active=1'
+        @(Get-KanalRecords $ctx)[0].Status | Should Be 'queued'
+    }
+    It 'serializes a DirectoryInfo project as a compact path string' {
+        $id='CK-'+[guid]::NewGuid().ToString('N')
+        $record=[pscustomobject]@{Owner='beyin-codex-kanal-v1';Id=$id;Project=(Get-Item -LiteralPath $TestDrive);Status='queued';Pid=$PID;DurationSeconds=0;Turn=1;Answer=''}
+        Save-KanalRecord $ctx $record
+        $json=[IO.File]::ReadAllText((Join-Path $ctx.State ($id+'.json')))
+        $json.Length | Should BeLessThan 10000
+        $loaded=ConvertFrom-Json $json
+        $loaded.Project | Should Be ([string](Get-Item -LiteralPath $TestDrive).FullName)
+        $loaded.Project.GetType().FullName | Should Be 'System.String'
     }
     It 'marks dead owners interrupted without retrying their turn' {
         $a = Submit-KanalTurn $ctx -Proje $TestDrive -Metin 'first'
@@ -266,6 +310,8 @@ console.log('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":
         $isolated = Join-Path $TestDrive 'vault'
         New-Item -ItemType Directory -Force -Path (Join-Path $isolated 'motor/hooks') | Out-Null
         Copy-Item -LiteralPath (Join-Path $ctx.Vault 'motor/hooks/lib.ps1') -Destination (Join-Path $isolated 'motor/hooks/lib.ps1')
+        Copy-Item -LiteralPath (Join-Path $ctx.Vault 'motor/hooks/lib-hizli.ps1') -Destination (Join-Path $isolated 'motor/hooks/lib-hizli.ps1')
+        Copy-Item -LiteralPath (Join-Path $ctx.Vault 'motor/hooks/gizli-desenler.json') -Destination (Join-Path $isolated 'motor/hooks/gizli-desenler.json')
         $ctx.Vault = $isolated
         $oldPath = $env:PATH
         $listener = $null
@@ -299,3 +345,4 @@ console.log('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":
         }
     }
 }
+if ($null -eq $originalChannelTimeoutEnv) { Remove-Item Env:BEYIN_KANAL_TIMEOUT -ErrorAction SilentlyContinue } else { $env:BEYIN_KANAL_TIMEOUT = $originalChannelTimeoutEnv }

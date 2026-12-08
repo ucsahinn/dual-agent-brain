@@ -1,4 +1,14 @@
 # Read-only history policy shared by channel CLI and merkez. No model calls.
+# UTC parsing is shared by the channel CLI and merkez, both of which load this layer.
+function ConvertTo-KanalUtc($Value) {
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+    $text = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    $parsed = [datetime]::MinValue
+    if ([datetime]::TryParse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed)) { return $parsed.ToUniversalTime() }
+    return $null
+}
 function Test-KanalHistoryOwner($Record,[string]$Vault='') {
     foreach ($pair in @(@('Pid','ProcessStart'),@('HostPid','HostStart'),@('RootPid','RootStart'))) {
         $number=$Record.($pair[0]);$stamp=$Record.($pair[1])
@@ -6,7 +16,8 @@ function Test-KanalHistoryOwner($Record,[string]$Vault='') {
         try {
             $process=Get-Process -Id ([int]$number) -ErrorAction SilentlyContinue
             # A live PID without a usable stamp is uncertain: preserve the record.
-            if ($process -and (-not $stamp -or [math]::Abs(($process.StartTime.ToUniversalTime()-[datetime]::Parse($stamp).ToUniversalTime()).TotalSeconds) -lt 1)) { return $true }
+            $expectedStart = ConvertTo-KanalUtc $stamp
+            if ($process -and (-not $expectedStart -or [math]::Abs(($process.StartTime.ToUniversalTime()-$expectedStart).TotalSeconds) -lt 1)) { return $true }
         } catch { return $true }
     }
     if ($Record.OwnerSession -match '^(?:agent|process):(\d+):(\d+)$') {
@@ -34,7 +45,9 @@ function Test-KanalHistoryVisible($Record,[int]$RecentHours=24,[datetime]$Now=[d
     if (-not (Test-KanalHistoryTerminal $Record) -or (Test-KanalHistoryOwner $Record $Vault)) { return $true }
     foreach ($name in @('Finished','Started','Created')) {
         if (-not $Record.$name) { continue }
-        try { return [datetime]::Parse($Record.$name).ToUniversalTime() -ge $Now.ToUniversalTime().AddHours(-$RecentHours) } catch { return $true }
+        $date = ConvertTo-KanalUtc $Record.$name
+        if ($date) { return $date -ge $Now.ToUniversalTime().AddHours(-$RecentHours) }
+        return $true
     }
     return $true # No trustworthy date: never silently archive.
 }

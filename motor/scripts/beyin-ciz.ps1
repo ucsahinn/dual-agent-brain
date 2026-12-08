@@ -183,6 +183,19 @@ function KisaYas([double]$sn) {
     if ($sn -lt 0) { return '—' }; if ($sn -lt 60) { return "$([int]$sn) sn" }; if ($sn -lt 3600) { return "$([int][Math]::Floor($sn / 60)) dk" }
     if ($sn -lt 86400) { return "$([int][Math]::Floor($sn / 3600)) sa" }; return "$([int][Math]::Floor($sn / 86400)) gün"
 }
+$script:TakimUnvan = @{
+    # rules.md "Ekip rehberi" mirrors this table; aliases cover Claude and Codex role spellings.
+        leadership_coordinator='Proje Yöneticisi'; product_coordinator='Ürün Müdürü'; backend_coordinator='Teknik Müdür'; devops_coordinator='Operasyon Müdürü'; qa_coordinator='Kalite Müdürü'; ui_coordinator='Tasarım Müdürü'; marketing_coordinator='Pazarlama Müdürü'
+        product_strategist='Ürün Stratejisti'; spec_author='Analist'; engineering_planner='Yazılım Mimarı'; context_architect='Sistem Mimarı'; prompt_architect='İstem Tasarımcısı'; design_reviewer='Tasarım Direktörü'; mcp_integrator='Entegrasyon Uzmanı'; code_mapper='Kod Kâşifi'; root_cause_debugger='Hata Avcısı'; qa_lead='Kalite Sorumlusu'; test_verifier='Test Mühendisi'; frontend_verifier='Arayüz Test Uzmanı'; code_reviewer='Kod Denetçisi'; security_auditor='Güvenlik Uzmanı'; performance_auditor='Performans Uzmanı'; google_seo_auditor='SEO Uzmanı'; release_verifier='Yayın Sorumlusu'; docs_author='Teknik Yazar'; docs_researcher='Araştırmacı'; devex_auditor='Geliştirici Deneyimi Uzmanı'; codex_doctor='Kurulum Doktoru'
+        oyun_gelistirici='Oyun Geliştirici'; frontend_gelistirici='Frontend Geliştirici'; backend_gelistirici='Backend Geliştirici'; veritabani_uzmani='Veritabanı Uzmanı'; sunucu_yoneticisi='Sunucu Yöneticisi'; otomasyon_muhendisi='Otomasyon Mühendisi'; kare_dogrulayici='Kare Denetçisi'
+        'general-purpose'='Genel Ajan'; general_purpose='Genel Ajan'; default='Genel Ajan'; worker='Genel Ajan'; Explore='Keşifçi'; Plan='Planlayıcı'
+    }
+function TakimUnvan([string]$r) {
+    $key = $r -replace '^agentchef:', '' -replace '-', '_'
+    if ($script:TakimUnvan.ContainsKey($key)) { return $script:TakimUnvan[$key] }
+    if ($r -match '^(?i)Explore$') { return 'Keşifçi' }; if ($r -match '^(?i)Plan$') { return 'Planlayıcı' }
+    return 'Genel Ajan'
+}
 function RolTr([string]$r) {
     switch ($r) {
         'root_cause_debugger' { 'hata ayıklayıcı' } 'docs_author' { 'belge yazarı' } 'qa_lead' { 'QA lideri' } 'spec_author' { 'spek yazarı' }

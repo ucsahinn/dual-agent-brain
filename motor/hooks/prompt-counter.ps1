@@ -11,7 +11,14 @@
 # degil; bu blok o davranisi kuruyor.
 
 $ErrorActionPreference = 'SilentlyContinue'
-. (Join-Path $PSScriptRoot 'lib.ps1')
+$pcTotalSw = [System.Diagnostics.Stopwatch]::StartNew()
+$pcPhaseMs = [ordered]@{}
+$pcPhaseSw = [System.Diagnostics.Stopwatch]::StartNew()
+. (Join-Path $PSScriptRoot 'lib-hizli.ps1')
+Initialize-BeyinFastState
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$pcPhaseMs.library = $pcPhaseSw.ElapsedMilliseconds
+$pcPhaseSw.Restart()
 $ErrorActionPreference = 'SilentlyContinue'
 
 if (Test-BeyinChild) { exit 0 }
@@ -19,6 +26,22 @@ if (Test-BeyinChild) { exit 0 }
 $vault = Get-BeyinVault -ScriptPath $PSCommandPath
 $p     = Get-BeyinPaths -Vault $vault
 $mkSw  = [System.Diagnostics.Stopwatch]::StartNew()
+$pcDeadlineMs = 12000
+function Test-PromptCounterDeadline {
+    if ($pcTotalSw.ElapsedMilliseconds -lt $pcDeadlineMs) { return $false }
+    try {
+        $pcLog = Join-Path $p.ScrState 'engine.log'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pcLog) | Out-Null
+        $pcMarker = 'prompt-counter internal deadline reached'
+        $pcExisting = if (Test-Path -LiteralPath $pcLog) { [IO.File]::ReadAllText($pcLog) } else { '' }
+        if (-not $pcExisting.Contains($pcMarker)) { [IO.File]::AppendAllText($pcLog, "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $pcMarker`r`n", (New-Object Text.UTF8Encoding($false))) }
+    } catch { }
+    if ($env:BEYIN_PROMPT_COUNTER_TIMING_FILE) {
+        $pcTotalSw.Stop(); $pcPhaseMs.total = $pcTotalSw.ElapsedMilliseconds
+        try { [IO.File]::AppendAllText($env:BEYIN_PROMPT_COUNTER_TIMING_FILE, (($pcPhaseMs | ConvertTo-Json -Compress) + "`n"), (New-Object Text.UTF8Encoding($false))) } catch { }
+    }
+    return $true
+}
 New-Item -ItemType Directory -Force -Path $p.Sessions | Out-Null
 
 $hook = Read-BeyinHookPayload
@@ -29,12 +52,17 @@ $st = Update-BeyinSessionState -Paths $p -SessionId $hook.session_id -Degistir {
     $s.prompts = $s.prompts + 1
     return $s
 }
+$pcPhaseMs.sessionState = $pcPhaseSw.ElapsedMilliseconds
+$pcPhaseSw.Restart()
 # SAVUNMA: Update-BeyinSessionState bir daha $null dondururse tum kanca
 # sessizce olmesin (2026-09-18'de tam olarak bu oldu).
 if ($null -eq $st) { $st = Get-BeyinSessionState -Paths $p -SessionId $hook.session_id }
 if ($hook.cwd) { $st.cwd = $hook.cwd }
 if ($st.start -eq 0) { $st.start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
 if (-not $st.agent) { $st.agent = Get-BeyinAgent }
+$pcPhaseMs.sessionInit = $pcPhaseSw.ElapsedMilliseconds
+$pcPhaseSw.Restart()
+if (Test-PromptCounterDeadline) { exit 0 }
 
 $parcalar = New-Object System.Collections.Generic.List[string]
 
@@ -229,12 +257,10 @@ try {
                 }
                 [void]$hsb.Append('(yanit: beyin aktar "..." -Yanit <id>; bitince: beyin aktar -Tamam <id>)')
                 $hMetin = Protect-BeyinBlok -Text $hsb.ToString() -Vault $vault -Ad 'aktarim-prompt'
-                # Sigmayan kaldiysa damga GUNCELLENMEZ: kalanlar bir sonraki mesajda gosterilir
-                # (eskiden damga ilerliyor, kalanlar oturum icinde bir daha hic gosterilmiyordu).
-                if ($gosterilenId.Count -lt $pcYeni.Count) { $pcHdDamga = '' }
+                # Backlog toplu olarak goruldu sayilir; yeni sayisi sonraki promptta dusur.
                 if ($hMetin -and $gosterilenId.Count -gt 0) {
                     $parcalar.Add($hMetin)
-                    $pcSeenYeni = @($pcGor + @($gosterilenId))
+                    $pcSeenYeni = @($pcGor + @($pcYeni | ForEach-Object { [string]$_.id }))
                     Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'GOSTERILDI' -Agent $pcAjan -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
                         -Reason 'prompt' -Note "ids=$($gosterilenId -join ',')"
                     # yanit tek atimliktir: gosterilince kapanir (2026-11-06; eskiden acik kaliyordu)
@@ -244,6 +270,8 @@ try {
         }
     }
 } catch { }
+
+if (Test-PromptCounterDeadline) { exit 0 }
 
 # --- 4) INSAN ONAYI (2026-10-06, kullanici karari): yalniz onay komutundan olusan bir
 # kullanici SATIRI ('onayla TASK-012' ya da 'onayla TASK-012, TASK-013') onay kaydi
@@ -373,6 +401,18 @@ Update-BeyinSessionState -Paths $p -SessionId $hook.session_id -Degistir {
 try { if ($yol -like 'kelime(vektor-dusme)*') { Start-BeyinEmbedWarmup -Paths $p } } catch { }
 
 if ($parcalar.Count -gt 0) {
-    Write-BeyinHookContext -EventName 'UserPromptSubmit' -Context ($parcalar -join "`n`n")
+    $pcContext = ($parcalar -join "`n`n")
+    if ((Get-BeyinAgent) -eq 'codex') {
+        $pcTavan = 6500
+        if ($env:BEYIN_CODEX_TAVAN -match '^\d{4,5}$' -and [int]$env:BEYIN_CODEX_TAVAN -ge 4000 -and [int]$env:BEYIN_CODEX_TAVAN -le 7000) { $pcTavan = [int]$env:BEYIN_CODEX_TAVAN }
+        $pcContext = Limit-BeyinCodexHookContext -Context $pcContext -Limit $pcTavan
+    }
+    Write-BeyinHookContext -EventName 'UserPromptSubmit' -Context $pcContext
+}
+if ($env:BEYIN_PROMPT_COUNTER_TIMING_FILE) {
+    $pcPhaseMs.retrievalAndHandling = $pcPhaseSw.ElapsedMilliseconds
+    $pcTotalSw.Stop()
+    $pcPhaseMs.total = $pcTotalSw.ElapsedMilliseconds
+    try { [IO.File]::AppendAllText($env:BEYIN_PROMPT_COUNTER_TIMING_FILE, (($pcPhaseMs | ConvertTo-Json -Compress) + "`n"), (New-Object Text.UTF8Encoding($false))) } catch { }
 }
 exit 0

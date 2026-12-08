@@ -1,4 +1,3 @@
-# Channel-owned exec sessions only. JSONL stays in memory; durable data is redacted.
 . (Join-Path $PSScriptRoot 'surec.ps1')
 . (Join-Path $PSScriptRoot 'gorunum.ps1')
 . (Join-Path $PSScriptRoot 'teslim.ps1')
@@ -7,7 +6,7 @@
 . (Join-Path $PSScriptRoot 'setup-lock.ps1')
 function New-KanalContext([string]$Vault) {
     return @{ Vault = $Vault; State = (Join-Path $Vault 'motor/scripts/.state/codex-kanal');
-        Codex = ''; Entry = (Join-Path $Vault 'motor/scripts/codex-kanal.ps1'); Timeout = 900 }
+        Codex = ''; Entry = (Join-Path $Vault 'motor/scripts/codex-kanal.ps1'); Timeout = [int](Get-BeyinAyar 'BEYIN_KANAL_TIMEOUT' '900') }
 }
 function Resolve-KanalEngine([string]$Value,[string]$Planned='') {
     if(-not $Value){$Value=$Planned}
@@ -139,6 +138,7 @@ function Read-KanalRecord($Context, [string]$Id) {
     return $r
 }
 function Save-KanalRecord($Context, $Record) {
+    if ($Record.PSObject.Properties['Project'] -and $null -ne $Record.Project -and $Record.Project -isnot [string]) { $Record.Project = [string]$Record.Project.FullName }
     if($Record.PSObject.Properties['Engine'] -and $Record.Engine -and -not (Resolve-KanalEngine $Record.Engine)){$Record.Engine=$null;$Record|Add-Member -NotePropertyName EngineStatus -NotePropertyValue 'unknown' -Force}
     if($Record.PSObject.Properties['Backend'] -and $Record.Backend -and -not (Resolve-KanalBackend $Record.Backend)){$Record.Backend=$null;$Record|Add-Member -NotePropertyName BackendStatus -NotePropertyValue 'unknown' -Force}
     $path = Get-KanalRecordPath $Context $Record.Id
@@ -158,11 +158,15 @@ function Get-KanalRecords($Context, [switch]$Hepsi, [int]$RecentHours = 0) {
     foreach ($file in Get-ChildItem -LiteralPath $Context.State -Filter 'CK-*.json' -File) {
         $r = Read-KanalRecord $Context $file.BaseName
         if ($r.Status -in @('queued','running')) {
-            $alive = Get-Process -Id $r.Pid -ErrorAction SilentlyContinue
-            if (-not $alive -or [math]::Abs(($alive.StartTime.ToUniversalTime() - [datetime]::Parse($r.ProcessStart).ToUniversalTime()).TotalSeconds) -gt 1) {
+            $probePid=$(if($r.Status -eq 'running' -and $r.RootPid){[int]$r.RootPid}else{[int]$r.Pid})
+            $probeStart=$(if($r.Status -eq 'running' -and $r.RootPid){[string]$r.RootStart}else{[string]$r.ProcessStart})
+            $alive = Get-Process -Id $probePid -ErrorAction SilentlyContinue
+            $expectedStart = ConvertTo-KanalUtc $probeStart
+            if (-not $alive -or ($expectedStart -and [math]::Abs(($alive.StartTime.ToUniversalTime() - $expectedStart).TotalSeconds) -gt 1)) {
                 $r.Status = 'interrupted'; $r.Error = 'Owner process ended; outcome unknown. No automatic retry.'
             } else {
-                $r.DurationSeconds = $(if($r.Started){[math]::Round(([datetime]::UtcNow - [datetime]::Parse($r.Started).ToUniversalTime()).TotalSeconds,2)}else{0})
+                $startedAt = ConvertTo-KanalUtc $r.Started
+                $r.DurationSeconds = $(if($startedAt){[math]::Round(([datetime]::UtcNow - $startedAt).TotalSeconds,2)}else{0})
             }
         }
         if ($Hepsi -or ($RecentHours -eq 0 -and -not $r.ArchivedAt) -or ($RecentHours -gt 0 -and (Test-KanalHistoryVisible $r $RecentHours -Vault $Context.Vault))) { Get-KanalRecoveredRecord $Context $r }
@@ -382,6 +386,7 @@ function Complete-KanalTurn($Context, $Record) {
         $Record.Prompt = ''; $Record.DurationSeconds = [math]::Round($watch.Elapsed.TotalSeconds,2)
         $Record.Finished = [datetime]::UtcNow.ToString('o'); Save-KanalRecord $Context $Record
     }
+    if($Record.CardId -and $Record.Status -notin @('running','queued')) { Invoke-KanalCardEvidence $Context $Record }
     if ($Record.Background) {
         # One fixed, non-secret completion line. No derived Markdown or curated notes are written.
         $p = Get-BeyinPaths -Vault $Context.Vault
@@ -402,6 +407,16 @@ function Complete-KanalTurn($Context, $Record) {
     }
     return $Record
 }
+function Invoke-KanalCardEvidence($Context,$Record) {
+    try {
+        $ac=Get-BeyinAgentChefKok; $board=Join-Path ([string]$ac.Yol) 'scripts/coordination-board.mjs'
+        $helper=Join-Path $PSScriptRoot 'card-evidence.mjs'; $node=(Get-Command node.exe -ErrorAction Stop).Source
+        $state=Join-Path $Context.Vault 'motor/scripts/.state/board.json'
+        $answer=Protect-KanalText $Context ([string]$Record.Answer)
+        $resultText=& $node $helper --board $board --state $state --task $Record.CardId --worker $Record.Id --status $Record.Status --answer $answer 2>&1
+        if($LASTEXITCODE -ne 0){Write-BeyinLog -Vault $Context.Vault -Message "worker card evidence failed: $($Record.Id) $($Record.CardId) $($resultText -join ' ')"}
+    } catch { Write-BeyinLog -Vault $Context.Vault -Message "worker card evidence failed: $($Record.Id) $($_.Exception.Message)" }
+}
 function Submit-KanalTurn {
     param($Context, [string]$Proje = '', [string]$Rol = '', [string]$Metin = '', [string]$Id = '', [switch]$Arkaplan)
     if (-not $Metin.Trim()) { throw 'Prompt is empty' }
@@ -417,7 +432,10 @@ function Submit-KanalTurn {
             if($record.OwnerSession -and $record.OwnerSession -cne (Get-KanalOwnerSession)){throw 'Channel owner session mismatch'}
             if ($record.Status -in @('queued','running')) { throw 'Worker already has an active turn' }
             if (-not $record.SessionId) { throw 'Worker has no resumable session' }
-            $decision=Get-KanalContinuation ([datetime]::Parse($record.Finished)) ([string]$record.TaskKey) ([string]$record.TaskKey) ([long]$record.ContextTokens) $record.Turn
+            $continuationAt = ConvertTo-KanalUtc $record.Finished
+            if (-not $continuationAt) { $continuationAt = ConvertTo-KanalUtc $record.Started }
+            if (-not $continuationAt) { $continuationAt = [datetime]::UtcNow }
+            $decision=Get-KanalContinuation $continuationAt ([string]$record.TaskKey) ([string]$record.TaskKey) ([long]$record.ContextTokens) $record.Turn
             $record | Add-Member -NotePropertyName Continuation -NotePropertyValue $decision -Force
             if($decision.Decision -eq 'fresh'){$carry="### Previous owned session handoff`n"+$record.Answer+"`n`n";$record.SessionId=''}
             $turnLock = Open-KanalLock (Join-Path $Context.State ($Id + '.lock'))
@@ -435,6 +453,7 @@ function Submit-KanalTurn {
                 Pid = 0; ProcessStart = ''; Started = ''; Finished = ''; DurationSeconds = 0;
                 Background = $false; HandoffValid = $false; HandoffCheck = ''; Notification = '' }
         }
+        if($Context.CardId){$record | Add-Member -NotePropertyName CardId -NotePropertyValue $Context.CardId -Force}
         $cap = Get-KanalCapacity $Context
         $active = @(Get-KanalRecords $Context | Where-Object { $_.Status -in @('queued','running') }).Count + (Get-KanalTeamCount $Context)
         if ($cap.onerilen -le $active) { throw "capacity rejected: active=$active recommended=$($cap.onerilen); $($cap.neden); commit %$($cap.commitYuzde), free RAM $($cap.bosRamGB) GB" }

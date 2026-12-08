@@ -707,7 +707,7 @@ if ($ustler.Count -eq 1) { $paket = $ustler[0].FullName }
 # ===========================================================================
 # 4) DOGRULAMA
 # ===========================================================================
-$zorunlu = @('motor\hooks\lib.ps1', 'motor\scripts\doktor.ps1', 'kurulum\kur.ps1')
+$zorunlu = @('motor\hooks\lib.ps1', 'motor\hooks\lib-hizli.ps1', 'motor\hooks\gizli-desenler.json', 'motor\scripts\doktor.ps1', 'kurulum\kur.ps1')
 $eksik = @()
 foreach ($z in $zorunlu) {
     if (-not (Test-Path -LiteralPath (Join-Path $paket $z) -PathType Leaf)) { $eksik += $z }

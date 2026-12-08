@@ -312,7 +312,8 @@ try {
         Write-BeyinLog -Vault $Vault -Message "flush: UYARI savunma tavani devrede ($($convoRaw.Length) > $tavan karakter)"
         $convoRaw = $convoRaw.Substring(0, $tavan)
     }
-    $pre = Protect-BeyinSecrets -Text $convoRaw -Vault $Vault
+    $privatePre = Remove-BeyinPrivate -Text $convoRaw -Vault $Vault
+    $pre = Protect-BeyinSecrets -Text $privatePre.Text -Vault $Vault
     $convo = $pre.Text
     # FAIL CLOSED: bir maskeleme deseni uygulanamadiysa metnin temiz oldugunu
     # IDDIA EDEMEYIZ. Modele maskelenmemis sir gondermek yerine isi kuyruga
@@ -461,7 +462,8 @@ FLUSH_BOS
     # ========================================================================
     # 5) Cikti redaksiyonu + mutlak yol temizligi
     # ========================================================================
-    $post = Protect-BeyinSecrets -Text $summary -Vault $Vault
+    $privatePost = Remove-BeyinPrivate -Text $summary -Vault $Vault
+    $post = Protect-BeyinSecrets -Text $privatePost.Text -Vault $Vault
     $summary = $post.Text
     # Niyet durumu yazimini tek bicime indir (kismen/kısmen/kısmi -> kismen; ulaşıldı -> ulasildi)
     try {

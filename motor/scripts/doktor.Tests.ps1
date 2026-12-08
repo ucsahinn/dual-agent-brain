@@ -20,17 +20,41 @@ function Invoke-Doktor {
 # Baska bir doktor zaten calisiyorsa (orkestrator olcumu, zamanlayici, kullanici) mutex
 # dogru calisarak bu testlerin kendi kopyalarini 3 ile dusurur ve testler YANLIS kirmizi
 # olur (olculdu: 2/4). Bu durumda sure/mutex/ebeveyn testleri atlanir, sebebi yazilir.
-$baskaDoktor = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*doktor.ps1*' -and $_.ProcessId -ne $PID }).Count -gt 0
+# test-motor.ps1 runs Pester with -Strict and counts any Skipped as a failure (and Pester 3.4 -Strict then throws
+# ConvertTo-FailureLines on the null ErrorRecord), so a skip is never "green": WAIT (up to 240 s) for the other
+# doktor to finish instead, and only skip if it is still running.
+function Test-BaskaDoktor { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*doktor.ps1*' -and $_.ProcessId -ne $PID }).Count -gt 0 }
+$bekleBitis = (Get-Date).AddSeconds(240)
+while ((Test-BaskaDoktor) -and (Get-Date) -lt $bekleBitis) { Start-Sleep -Seconds 5 }
+$baskaDoktor = Test-BaskaDoktor
 if ($baskaDoktor) { Write-Host "doktor.Tests: baska bir doktor sureci calisiyor; mutex/sure/ebeveyn testleri ATLANDI (tekrar: beklet ve yeniden kos)" -ForegroundColor Yellow }
 
 Describe 'doktor.ps1 yetim ve sure kapilari' {
+    It 'git helper Start-Job icinde 10 saniyede tamamlanir' {
+        $lib = Join-Path $vault 'motor/hooks/lib.ps1'
+        $job = Start-Job -ArgumentList @($lib,$vault) -ScriptBlock {
+            param($libPath,$repoPath)
+            . $libPath
+            Invoke-BeyinGit -Vault $repoPath -ArgumentList @('status','--porcelain','--','85-daylogs','86-compiled') -TimeoutSeconds 8
+        }
+        try {
+            (Wait-Job -Job $job -Timeout 10) | Should Not BeNullOrEmpty
+            $result = Receive-Job -Job $job
+            $result | Should Not BeNullOrEmpty
+            $result.TimedOut | Should Be $false
+        } finally { Remove-Job -Job $job -Force -ErrorAction SilentlyContinue }
+    }
+
     It 'sozdizimi temiz ve git gecmisi tek git grep cagrisi kullaniyor (dosya basina git show yok)' {
         $errors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile($doktor, [ref]$null, [ref]$errors)
         @($errors).Count | Should Be 0
         $src = Get-Content -LiteralPath $doktor -Raw -Encoding UTF8
-        $src | Should Match 'git -C \$Vault grep -I -l -P'
+        $src | Should Match 'Invoke-BeyinGit -Vault \$Vault -ArgumentList \$gitArgs'
+        $src | Should Match "\$gitArgs = @\('grep','-I','-l','-P'"
         $src | Should Not Match 'git -C \$Vault show \("HEAD:"'
+        $src | Should Not Match 'git checkout --'
+        $src | Should Match 'UTF-8 BOM \+ CRLF'
     }
 
     It '-SureSiniri 1 ile agir kontroller ATLANDI olarak raporlanir ve kosu yine 0 ile biter' -Skip:$baskaDoktor {
@@ -40,6 +64,7 @@ Describe 'doktor.ps1 yetim ve sure kapilari' {
         $r.Exit | Should Be 0
         $r.Out | Should Match 'ATLANDI'
         $r.Out | Should Match 'yetim adaylari \(7 gun\)'
+        $r.Out | Should Match 'AgentChef surum uyumu'
         $sw.Elapsed.TotalSeconds | Should BeLessThan 90
     }
 
@@ -47,6 +72,8 @@ Describe 'doktor.ps1 yetim ve sure kapilari' {
         $fixture = Join-Path $TestDrive ('mutex-timeout-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force (Join-Path $fixture 'motor/hooks') | Out-Null
         Copy-Item (Join-Path $vault 'motor/hooks/lib.ps1') (Join-Path $fixture 'motor/hooks/lib.ps1')
+        Copy-Item (Join-Path $vault 'motor/hooks/lib-hizli.ps1') (Join-Path $fixture 'motor/hooks/lib-hizli.ps1')
+        Copy-Item (Join-Path $vault 'motor/hooks/gizli-desenler.json') (Join-Path $fixture 'motor/hooks/gizli-desenler.json')
         $name = 'Global\BeyinDoktor-' + (([BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($fixture.ToLowerInvariant()))) -replace '-', '').Substring(0, 12))
         $mutex = New-Object Threading.Mutex($false, $name)
         $held = $mutex.WaitOne(0)
@@ -70,6 +97,8 @@ Describe 'doktor.ps1 yetim ve sure kapilari' {
         $fixture = Join-Path $TestDrive ('mutex-release-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force (Join-Path $fixture 'motor/hooks') | Out-Null
         Copy-Item (Join-Path $vault 'motor/hooks/lib.ps1') (Join-Path $fixture 'motor/hooks/lib.ps1')
+        Copy-Item (Join-Path $vault 'motor/hooks/lib-hizli.ps1') (Join-Path $fixture 'motor/hooks/lib-hizli.ps1')
+        Copy-Item (Join-Path $vault 'motor/hooks/gizli-desenler.json') (Join-Path $fixture 'motor/hooks/gizli-desenler.json')
         $name = 'Global\BeyinDoktor-' + (([BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($fixture.ToLowerInvariant()))) -replace '-', '').Substring(0, 12))
         $mutex = New-Object Threading.Mutex($false, $name)
         $held = $mutex.WaitOne(0)
@@ -96,6 +125,8 @@ Describe 'doktor.ps1 yetim ve sure kapilari' {
     }
 
     It 'ebeveyn surec olunce doktor kendini kapatir (cikis 4) ve engine.log''a yazar' -Skip:$baskaDoktor {
+        try { $null = Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction Stop }
+        catch { Set-TestInconclusive "Win32_Process query denied; parent-process lifecycle probe unavailable in this sandbox: $($_.Exception.Message)"; return }
         $outer = Start-Process $powershell -ArgumentList "-NoProfile -Command `"& '$powershell' -NoProfile -ExecutionPolicy Bypass -File '$doktor' -Vault '$vault' -Ozet -SureSiniri 0 | Out-Null`"" -PassThru -WindowStyle Hidden
         # Yuk altinda ic surec 4 sn'de dogmayabiliyor (olculdu); 20 sn'ye kadar yokla.
         $inner = @(); $bekle = 0

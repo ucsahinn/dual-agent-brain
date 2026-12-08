@@ -109,6 +109,8 @@ TANI
   ipucu-denetle    Belge/ipucu komut ve bayraklarini statik kontrol et; -AgentChef <kok>, -Json (yazmaz)
   merkez [-Sekme]  Tum sistemin canli izleme ekrani: liderler, takim kosulari, isciler, pano, aktarim, kaynak (yazmaz; -Sekme yeni WT sekmesinde acar)
   kullanim [gun]   Enjekte edilen kavram notu sonradan ACILDI mi? (retrieval makbuzu x Claude transkripti; -Json)
+  ara "sorgu"      Hafizada istek uzerine ara: kavram notu + aktarim gecmisi + gunluk bloklari (kisa indeks; yazmaz)
+                   -Id <slug|aktarim-id> tam metin, -EnFazla 8, -Bolum kavram|aktarim|gunluk, -Json
   skill-aday [gun] Tekrar eden yordamsal kavram notlarindan skill adayi listesi (86-compiled/skill-adaylari.md;
                    3+ oturum, 2+ gun, liste iceren not; skill'i ai-skill-create ile insan/Claude acar; -KuruCalisma)
   maliyet [gun]    Iki ajanin jeton kullanimi + API esdegeri maliyet: gun/proje/oturum, oturum basi sabit yuk,
@@ -127,7 +129,7 @@ BAKIM
   kirp             80-memory'yi kayipsiz arsivle: -Gun'den eski tarihli bolum/satirlar 80-memory/arsiv'e; VARSAYILAN KURU, -Uygula yazar
   pano <komut>     Ortak gorev panosu (AgentChef coordination-board sarmalayicisi, tek state: .state\board.json):
                    init | create | brief | brief-check | assign | renew-lease | transition | add-evidence | handoff |
-                   resolve-handoff | handoff-check | attach-report | show   (AgentChef 1.3.3: sema v4, blocked/cancelled)
+                   resolve-handoff | handoff-check | attach-report | show | tara (salt okunur; bayat kartlari raporlar; gecis yapmaz)
                    onayla TASK-x : insan onayi (yalniz etkilesimli terminal; sohbetten tek satir 'onayla TASK-x').
                    'done' gecisi onay ister (ayar BEYIN_PANO_ONAY); review/blocked gecisi koordinatore tek brifing yazar
   codex <komut>    Sahipli kalici Codex isci kanali: ac | sor | devam | durum | liste | kapat | tui | sema | limitler
@@ -635,6 +637,17 @@ switch ($KomutN) {
         $zArg = @()
         if ($za.Count) { $zArg = @('-Arg') + $za }
         Cagir 'zamanli-kos.ps1' (@('-Komut', $zk) + $zArg)
+    }
+    { $_ -in @('ara', 'search') } {
+        # beyin ara "sorgu" [-EnFazla n] [-Bolum ..] [-Json]  |  beyin ara -Id <slug|aktarim-id>
+        # niyet rotasiyla ayni kural: adli degerler disindaki TUM konumsal parcalar sorgudur.
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-sorgu', '-id', '-enfazla', '-bolum') -Bayrak @('-json') -SinirsizSlot
+        $aArgs = @($a.Gecen)
+        $aSorgu = ((@($a.Konum)) -join ' ').Trim()
+        $aSorguVar = $false
+        foreach ($g in $aArgs) { if ((Kucult ([string]$g)) -eq '-sorgu') { $aSorguVar = $true } }
+        if ($aSorgu -and -not $aSorguVar) { $aArgs = @('-Sorgu', $aSorgu) + $aArgs }
+        Cagir 'ara.ps1' $aArgs
     }
     { $_ -in @('kullanim', 'usage') } {
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-gun') -Bayrak @('-json') -Slot 1

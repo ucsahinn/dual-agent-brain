@@ -21,6 +21,92 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.10.6 - 2026-12-09 - hizli istem kancasi ve oturum durumu bakimi
+
+- **Claude istem kancasi Node ile calisir** (`motor/hooks/prompt-counter.mjs`): kavram getirme (vektor + kelime), aktarim gosterimi ve sir redaksiyonu Node'a tasindi; istem basina ~0,6 sn (PowerShell ~2,7 sn). Onay satirlari (`onayla TASK-`, `baslat`, `birlestir`) ve takim iscileri PowerShell yolunda kalir. `kur.ps1` node varsa bu kaydi yazar; yoksa PowerShell launcher'i kullanir.
+- Ollama'ya ulasilamadiginda kanca artik 10 sn fazladan acik kalmaz (yarim kalan baglanti sureci tutuyordu; 15 sn kanca sinirina dayaniyordu).
+- `BEYIN_VAULT` susturma anahtari Node kancasinda da gecerlidir.
+- 29 sir deseni tek kaynakta: `motor/hooks/gizli-desenler.json` (PowerShell ve Node ortak; dosya yoksa redaksiyon fail-closed).
+- Oturum durumu bakimi: 24 saatten eski ve kimsenin tutmadigi `.lock`, 1 saatten eski `.tmp` dosyalari acilista (gunde bir) ve kapanista temizlenir; tutulan kilide dokunulmaz.
+- Codex kanca baglami `BEYIN_CODEX_TAVAN` (4000-7000, varsayilan 6500) ile sinirlanir; sikistirma (compact) sonrasi acilis yalniz kisa bir toparlanma yonlendirmesi verir.
+- `doktor` ve `kur.ps1` Node istem kancasini Beyin kancasi olarak tanir (yeniden kurulum ikinci girdi eklemez).
+
+## 1.10.5 - 2026-12-07 - bellek ve oturum maliyeti
+
+- Test calistiricisi varsayilan olarak PerFile calisir; Ollama modeli 30 dakika sonra bosalir.
+- Ajan kapasitesi artik bos RAM ve commit headroom ile sinirlanir; kaynak olcumu en cok 2 dakika onbellekte kalir.
+- Codex kanal zaman asimi `BEYIN_KANAL_TIMEOUT` ayarindan okunur. Prompt aktarim yigini bir kez goruldu sayilir ve acilis protokolu kisaltildi.
+
+## 1.10.4 - 2026-12-07 - test kaniti ve pano denetimi
+
+- **Motor test calistiricisi** `-Degisen` ile eslesen testleri secip gerekcesini yazar; tam Pester kapisi basariliysa surum ve test agaci kanitini kaydeder. `-AtlaKanitliysa` yalniz acikca istendiginde gecerli kaniti kullanir.
+- **Pano** `tara` salt okunur eski lease ve etkinlik bulgularini raporlar; `assign` ve `resolve-handoff` sonrasinda gorunum/brifing yenilenir.
+- **Worker-card kanit hatti** ve kopru hata tanisi iyilestirildi.
+- **Merkez terminal arayüzü** işçi kimliklerini Türkçe rol/iş etiketleriyle
+  gösterir, son olayları kısa yaş metnine çevirir ve eski aktarımlar için
+  sıradaki adımı öne çıkarır. Tekrarlanan olaylar gruplanır; İşler sekmesinde
+  pano kartları ile boş durum özeti görünür.
+
+## 1.10.3 - 2026-12-07 - ozel icerik dislama ve hafizada arama
+
+- **`<private>...</private>` bolumleri cikarilir** gunluk ozetleme, kaynak
+  iceri alma, sohbet gecmisi ice aktarma ve ajan aktarim kaydindan once.
+  Buyuk/kucuk harf ve satir duyarsizdir; ic ice etiketler desteklenir, acik
+  kalan etiket mesajin sonuna kadar kapatir. Kod bloglari da kapsanir.
+- **`beyin ara`** hafizada kavram, aktarim ve gunluk kayitlarini salt okunur
+  arar; `-Id` ile tam kayit acilir. Komut kilavuza eklendi.
+- **`beyin ara` ciktisi maskelenir ve guvenilmez olarak isaretlenir.** Tam not,
+  aktarim JSON'u ve arama JSON bolumleri sir maskesinden gecer; JSON'da `uyari`
+  alani bulunur ve maskeleme hatasi `[maskelenemedi]` olarak gorunur.
+- **Pano okuyucusu sema v4/v5'i de kapsar; doktor AgentChef surumunu denetler.**
+  `AgentChef surum uyumu` satiri 1.10.0 ve ustunu OK, daha eski/bilinmeyen
+  surumu UYARI olarak raporlar; ag istegi yapmaz.
+
+## 1.10.2 - 2026-12-07 - format sonrasi saglik turu
+
+- **`kur.ps1 -KillGuard` kurulu Codex'e kill guard'i artik ekliyor.** Beyin
+  Codex'te zaten kuruluysa kurulum eksik girdileri yalniz SAYIYOR, hic
+  eklemiyordu: yeni bir makinede sonradan `-KillGuard` verilince surec oldurme
+  ve onay kapisi korumasi yalniz Claude'a giriyor, cikti yine "4 girdi yerinde"
+  diyordu. Artik eksik girdi eklenir; var olan girdilerin komut ve timeout'una
+  dokunulmaz, yani onlarin guven hash'i bozulmaz. Yeni girdi icin Codex'te bir
+  kez `/hooks` onayi gerekir.
+- **Doktor sonuc kodlarindaki BASARISIZ'i yine yakaliyor.** 1.10.0'daki tam
+  kelime eslesmesi `\b` ile yapiliyordu; `_` kelime karakteri sayildigi icin
+  `GUNCELLE_KUR_BASARISIZ` gibi kodlar `motor logu` satirinda gorunmuyordu.
+  Artik harf siniri kullaniliyor.
+- **Acilis saglik uyarisi kota mesajini doktorla ayni desenle eliyor.**
+  `session-start` "hit your limit" (aradaki kelime olmadan) satirini motor
+  hatasi sayiyordu; doktor saymiyordu. Desen tek.
+- **Codex durum raporu triyaji buyuk harfli Turkce istegi kacirmiyor.**
+  `(?i)` eslesmesi tr-TR kulturunde `BEKLIYOR`/`BEKLİYOR` gibi buyuk I iceren
+  istek kelimelerini gormuyor ve mesaj "bilgi raporu" diye erken kapanabiliyordu.
+  Kultur-bagimsiz `Test-BeyinMatch`'e alindi.
+
+## 1.10.1 - 2026-11-30 - onay satiri Turkce I hatasi
+
+- **Buyuk I iceren kart kimlikleri onay satirindan dusmuyor.** Onay komutlari
+  (`onayla TASK-x`, `baslat <runId>`) tr-TR kulturuyle buyuk/kucuk harf
+  duyarsiz araniyordu: `I` -> `ı` oldugu icin `[A-Za-z]` eslesmiyor ve buyuk I
+  iceren kimlikler sessizce kayboluyordu (olculdu: 22 satirdan 6). Eslesme artik
+  kultur-bagimsiz; tr-TR regresyon testi eklendi.
+
+## 1.10.0 - 2026-11-30 - kanca hizi, aktarim yigini, merkez
+
+- **Oturum acilisi hizlandi.** `session-start` ata surec zincirini tek CIM
+  sorgusuyla okuyor (4-7 sn -> ~0,9 sn); alt-ajan rollout'larini eleme sonucu
+  onbellege alinir.
+- **Aktarim yigini temizleniyor.** `aktar -Tur bilgi` geldi; `--help` gibi
+  yardim cagrilari mesaj diye kaydedilmez; soru tasimayan Codex durum raporlari
+  triyajla kapanir ve gece `topla-uygula` bu triyaji da uygular.
+- **Kota mesajlari motor arizasi sayilmaz.** "You've hit your 5-hour limit"
+  gibi rakam/tire iceren mesajlar da kota olarak taninir; doktor `motor logu`
+  satirinda tam kelime eslesir (kavram notu adindaki "basarisizligi" artik
+  kirmizi yakmaz).
+- **Gece vektor isleri** Ollama kapaliysa once onu kaldirir.
+- **`beyin merkez`**: dikkat isteyenler ustte, onay tavani, dar ekranda cubuk
+  onceligi, DIKKAT rozeti ve kisaltma sozlugu.
+
 ## 1.9.9 - 2026-11-26 - aktar dinle sure tasmasi
 
 - **`beyin aktar dinle` sure verilmeden cokmuyor.** `-Sure` verilmeyince (ya da

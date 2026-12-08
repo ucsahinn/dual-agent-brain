@@ -11,6 +11,8 @@ function New-MaliyetOrtami {
     $tv = Join-Path $kok 'vault'
     New-Item -ItemType Directory -Force -Path (Join-Path $tv 'motor\hooks'), (Join-Path $tv 'motor\scripts\.state'), (Join-Path $kok 'claude\projects\C--proje'), (Join-Path $kok 'codex\sessions\2026\10\06') | Out-Null
     Copy-Item (Join-Path $vault 'motor\hooks\lib.ps1') (Join-Path $tv 'motor\hooks\lib.ps1')
+    Copy-Item (Join-Path $vault 'motor\hooks\lib-hizli.ps1') (Join-Path $tv 'motor\hooks\lib-hizli.ps1')
+    Copy-Item (Join-Path $vault 'motor\hooks\gizli-desenler.json') (Join-Path $tv 'motor\hooks\gizli-desenler.json')
     Copy-Item (Join-Path $vault 'motor\scripts\maliyet.ps1') (Join-Path $tv 'motor\scripts\maliyet.ps1')
     Copy-Item (Join-Path $vault 'motor\scripts\fiyat.json') (Join-Path $tv 'motor\scripts\fiyat.json')
     Set-Content -Path (Join-Path $tv '.beyin-version') -Value '1.0.0'

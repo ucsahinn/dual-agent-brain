@@ -1,4 +1,6 @@
 $repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+# Pin the owner identity: Get-KanalOwnerSession falls back to process:<PID>:<ticks>, which differs between this process and the detached host it spawns -> 'Channel owner mismatch' (host exits, record stays queued). Agent shells normally export CODEX_*/CLAUDE_* or have a codex/claude ancestor.
+if(-not $env:BEYIN_KANAL_OWNER){$env:BEYIN_KANAL_OWNER='pester-'+[guid]::NewGuid().ToString('N')}
 . (Join-Path $repo 'motor/hooks/lib.ps1');. (Join-Path $PSScriptRoot 'core.ps1');. (Join-Path $PSScriptRoot 'kopru.ps1')
 function New-FakeCodexInstall([string]$Root,[string]$Version){
  $directory=Join-Path $Root 'node_modules/@openai/codex/bin';New-Item -ItemType Directory -Force $directory|Out-Null

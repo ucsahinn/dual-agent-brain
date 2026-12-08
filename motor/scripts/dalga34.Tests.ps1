@@ -1,4 +1,5 @@
 ﻿. (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks/lib.ps1')
+. (Join-Path $PSScriptRoot 'beyin-ciz.ps1')
 . (Join-Path $PSScriptRoot 'merkez-veri.ps1')
 
 Describe 'Y9: channel workers in the same read-only monitor model' {
@@ -16,13 +17,25 @@ Describe 'Y9: channel workers in the same read-only monitor model' {
         $record | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 -LiteralPath $file
         $before = [IO.File]::ReadAllText($file)
         $workers = @(Get-MerkezKanalIsciler -Paths $paths)
-        $workers.Count | Should Be 1
+        if ($workers.Count -ne 1) { throw "Expected one channel worker; log: $([IO.File]::ReadAllText((Join-Path $paths.ScrState 'engine.log')))" }
         $workers[0].Ajan | Should Be claude
         $workers[0].Jeton | Should Be 123
         $workers[0].Onay | Should Be 1
         $workers[0].Kuyruk | Should Be planned
         $workers[0].Rol | Should Be qa_lead
         [IO.File]::ReadAllText($file) | Should Be $before
+    }
+    It 'logs a malformed channel record once instead of silently discarding it' {
+        $tv = Join-Path $TestDrive 'bad-channel'
+        $paths = Get-BeyinPaths -Vault $tv
+        $dir = Join-Path $paths.ScrState 'codex-kanal'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $record = @{ Id='CK-bad-record'; Engine='codex'; Project='C:\demo'; Status='ready'; Started='not-a-date' }
+        $record | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $dir 'CK-bad-record.json')
+        @(Get-MerkezKanalIsciler -Paths $paths) | Should BeNullOrEmpty
+        $log = Join-Path $paths.ScrState 'engine.log'
+        (Test-Path -LiteralPath $log) | Should Be $true
+        @([IO.File]::ReadAllLines($log) | Where-Object { $_ -match 'CK-bad-record' }).Count | Should Be 1
     }
 }
 
@@ -42,6 +55,8 @@ Describe 'Wave 3/4 CLI smoke through the real dispatcher' {
         $tv = Join-Path $TestDrive 'cli-vault'
         foreach ($folder in @('motor/hooks','motor/scripts','kurulum')) { New-Item -ItemType Directory -Force -Path (Join-Path $tv $folder) | Out-Null }
         Copy-Item (Join-Path $root 'motor/hooks/lib.ps1') (Join-Path $tv 'motor/hooks/lib.ps1')
+        Copy-Item (Join-Path $root 'motor/hooks/lib-hizli.ps1') (Join-Path $tv 'motor/hooks/lib-hizli.ps1')
+        Copy-Item (Join-Path $root 'motor/hooks/gizli-desenler.json') (Join-Path $tv 'motor/hooks/gizli-desenler.json')
         foreach ($file in @('gecmis.ps1','rapor.ps1','aktar.ps1')) { Copy-Item (Join-Path $PSScriptRoot $file) (Join-Path $tv ('motor/scripts/' + $file)) }
         $cli = Join-Path $tv 'kurulum/beyin.ps1'
         Copy-Item (Join-Path $root 'kurulum/beyin.ps1') $cli

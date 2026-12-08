@@ -145,6 +145,73 @@ Describe 'merkez kosu ozeti ve siradaki adim' {
         (Get-MerkezSirada @{ Onaylar=@(); Teshis=@(); Kosular=@(@{Guncel=2}) }).Renk | Should Be 'warn'
         (Get-MerkezSirada @{ Onaylar=@(); Teshis=@(); Kosular=@() }).Renk | Should Be 'ok'
     }
+    It 'bayat aktarim SIRADA uyarir; Aktarimlar anahtari olmayan eski hashtablelar yine saglikli kalir' {
+        $eski = (Get-Date).AddHours(-7).ToString('o')
+        $s = Get-MerkezSirada @{ Onaylar=@(); Teshis=@(); Kosular=@(); Ajanlar=@(); Aktarimlar=@(@{ts=$eski}) }
+        $s.Metin | Should Match '1 aktarım cevap bekliyor · en eskisi 7 sa'; $s.Neden | Should Match 'beyin aktar'; $s.Renk | Should Be 'warn'
+        (Get-MerkezSirada @{ Onaylar=@(); Teshis=@(); Kosular=@(); Ajanlar=@() }).Metin | Should Be 'her şey yolunda'
+    }
+}
+
+Describe 'merkez kanal isci etiketi ve Turkce unvanlar' {
+    BeforeAll {
+        . (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1')
+        . (Join-Path $PSScriptRoot 'codex-kanal\gorunum.ps1')
+        . (Join-Path $PSScriptRoot 'beyin-ciz.ps1')
+        . (Join-Path $PSScriptRoot 'merkez-veri.ps1')
+    }
+    It '32 hex id maskelemesiz rol etiketi olur; son olay Turkcelestirilir ve ISO zamani yazilmaz' {
+        $d = Join-Path ([IO.Path]::GetTempPath()) ('merkez-kanal-' + [guid]::NewGuid().ToString('N')); $root = Join-Path $d 'codex-kanal'; New-Item -ItemType Directory -Force -Path $root | Out-Null
+        $id = 'a3f9' + ('b' * 28); $file = Join-Path $root ($id + '.json'); $events = Join-Path (Join-Path $root $id) 'events.jsonl'; New-Item -ItemType Directory -Force -Path (Split-Path $events) | Out-Null
+        try {
+            Set-Content -LiteralPath $file -Encoding UTF8 -Value (@{ Id=$id; Project='P'; Status='running'; Role='code_mapper'; Engine='codex' } | ConvertTo-Json -Compress)
+            Set-Content -LiteralPath $events -Encoding UTF8 -Value (@{ at=(Get-Date).AddMinutes(-13).ToString('o'); type='item.completed' } | ConvertTo-Json -Compress)
+            $r = @(Get-MerkezKanalIsciler -Paths @{ ScrState=$d; Vault=$d })[0]
+            $r.Ad | Should Be 'Kod Kâşifi …bbbb'; $r.Ad | Should Not Be '***'; $r.Balon | Should Match 'adım bitti · \d+ dk önce'; $r.Balon | Should Not Match '\d{4}-\d\d-\d\dT'
+        } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'kanal olay turleri ve rol takma adlari Turkce unvana doner' {
+        (IsciOlayTr 'turn.started') | Should Be 'düşünüyor'; (IsciOlayTr 'turn.completed') | Should Be 'tur bitti'; (IsciOlayTr 'error') | Should Be 'hata'
+        (TakimUnvan 'agentchef:test-verifier') | Should Be 'Test Mühendisi'; (TakimUnvan 'oyun-gelistirici') | Should Be 'Oyun Geliştirici'; (TakimUnvan 'worker') | Should Be 'Genel Ajan'
+    }
+}
+
+Describe 'merkez PANO in Isler' {
+    It '0 kart icin yardim satiri, iki kart icin durum, id, sahip, yas ve kira gosterir' {
+        $root = Join-Path ([IO.Path]::GetTempPath()) ('merkez-pano-ui-' + [guid]::NewGuid().ToString('N'))
+        $scripts = Join-Path $root 'motor\scripts'; $hooks = Join-Path $root 'motor\hooks'
+        New-Item -ItemType Directory -Force -Path $scripts, $hooks, (Join-Path $scripts '.state\team-runs'), (Join-Path $scripts '.state\makbuz') | Out-Null
+        New-Item -ItemType Directory -Force (Join-Path $scripts 'codex-kanal') | Out-Null
+        try {
+            Copy-Item (Join-Path $PSScriptRoot 'codex-kanal\gorunum.ps1') (Join-Path $scripts 'codex-kanal\gorunum.ps1')
+            Copy-Item (Join-Path $PSScriptRoot 'merkez*.ps1') $scripts; Copy-Item (Join-Path $PSScriptRoot 'beyin-ciz.ps1') $scripts
+            Copy-Item (Join-Path $PSScriptRoot 'takim-uyum.ps1') $scripts
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') $hooks
+            $board = Join-Path $scripts '.state\board.json'; $esc = [string][char]27
+            @{ schemaVersion=4; tasks=@() } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $board -Encoding UTF8
+            $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Isler -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
+            $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
+            $LASTEXITCODE | Should Be 0; $plain | Should Match 'PANO \(0\)'; $plain | Should Match 'açık kart yok · beyin pano list'
+            $now = (Get-Date).ToString('o')
+            @{ schemaVersion=4; tasks=@(
+                @{ id='TASK-1'; title='İlk kart'; status='in_progress'; owner=@{agent='codex'}; updatedAt=$now; leaseUntil=(Get-Date).AddMinutes(45).ToString('o') },
+                @{ id='TASK-2'; title='İkinci kart'; status='todo'; owner=@{agent='claude'}; updatedAt=$now; leaseUntil=$null }
+            ) } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $board -Encoding UTF8
+            $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Isler -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
+            $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
+            $LASTEXITCODE | Should Be 0; $plain | Should Match 'PANO \(2\)'; $plain | Should Match 'TASK-1'; $plain | Should Match 'TASK-2'; $plain | Should Match 'İlk kart'; $plain | Should Match 'kira'
+            $makbuz = Join-Path $scripts '.state\makbuz'; $t = Get-Date
+            $events = @(); foreach ($dk in @(3,2,1)) { $events += (@{ ts=$t.AddMinutes(-$dk).ToString('o'); script='takim'; outcome='TAKIM_OK'; agent='codex'; key='same'; note='adim' } | ConvertTo-Json -Compress) }
+            [IO.File]::WriteAllLines((Join-Path $makbuz ($t.ToString('yyyy-MM-dd') + '.jsonl')), [string[]]$events)
+            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Genel -Genislik 130 -Yukseklik 45 2>&1 | Out-String
+            $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
+            $LASTEXITCODE | Should Be 0; $plain | Should Match 'tümü: 3'; $plain | Should Match '×3'
+        } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 Describe 'merkez fare (2026-11-06): tiklanabilir satir, sekme ve alt cubuk' {
@@ -180,6 +247,8 @@ Describe 'merkez tek kare boyut ve enjeksiyon regresyonu' {
             New-Item -ItemType Directory -Force (Join-Path $scripts 'codex-kanal') | Out-Null; Copy-Item (Join-Path $PSScriptRoot 'codex-kanal/gorunum.ps1') (Join-Path $scripts 'codex-kanal/gorunum.ps1'); Copy-Item (Join-Path $PSScriptRoot 'merkez*.ps1') $scripts; Copy-Item (Join-Path $PSScriptRoot 'beyin-ciz.ps1') $scripts
             Copy-Item (Join-Path $PSScriptRoot 'takim-uyum.ps1') $scripts
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') $hooks
             foreach ($width in @(90,120,170)) {
                 # Alt surec UTF-8 yazar; ust surec de UTF-8 okumali, yoksa her cerceve karakteri birkac karaktere bolunur.
                 $eskiKod = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -202,7 +271,7 @@ Describe 'merkez ekran metni temizligi (2026-10-15 guvenlik denetimi TASK-075)' 
     It 'rol, isci adi, kosu kimligi ve siradaki adim metni cizimde kontrol dizisi tasimaz' {
         $kaynak = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'merkez.ps1') -Raw -Encoding UTF8
         $kaynak | Should Match 'Protect-MerkezSatir \(\[string\]\$ag\.Rol\)'
-        $kaynak | Should Match 'Protect-MerkezSatir \(\[string\]\$ag\.Ad\) 16'
+        $kaynak | Should Match 'Protect-MerkezSatir \$adMetin 16'
         $kaynak | Should Match 'Protect-MerkezSatir \(\[string\]\$k\.RunId\)'
         $kaynak | Should Match 'Protect-MerkezSatir \(\[string\]\$k\.Sonraki\.Metin\)'
         . (Join-Path $PSScriptRoot 'merkez-veri.ps1')
@@ -304,6 +373,8 @@ Describe 'merkez sabit veriyle kenar durumlari (onay, hatali kosu, engelli kart)
             New-Item -ItemType Directory -Force (Join-Path $scripts 'codex-kanal') | Out-Null; Copy-Item (Join-Path $PSScriptRoot 'codex-kanal/gorunum.ps1') (Join-Path $scripts 'codex-kanal/gorunum.ps1'); Copy-Item (Join-Path $PSScriptRoot 'merkez*.ps1') $scripts; Copy-Item (Join-Path $PSScriptRoot 'beyin-ciz.ps1') $scripts
             Copy-Item (Join-Path $PSScriptRoot 'takim-uyum.ps1') $scripts
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') $hooks
             Copy-Item (Join-Path $PSScriptRoot 'takim-uyum.ps1') $scripts
             $simdi = (Get-Date).ToUniversalTime()
             @{ runId = 'R-ONAY'; repoName = 'demo'; status = 'planned'; workers = @(@{ taskId = 'TASK-1'; status = 'planned'; role = 'docs_author' }) } | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 (Join-Path $runs 'R-ONAY.json')
@@ -438,7 +509,7 @@ Describe 'merkez 1.5.0: sekmeler, ayrinti, bugun verisi, satir komutu' {
             }
             # Gercek vault: -Ayrinti ilk ajani secer ve secim gorunur kalsin diye kaydirir. Pano kalabaliksa (2026-11-26:
             # 25 onay bekleyen kart + kota karti) SIRADA basligi ustte kalir; o zaman kaydirma satiri gorunmek zorundadir.
-            $parcalar[0] | Should Match 'SIRADA|▲ \d+ satır yukarıda'; $parcalar[1] | Should Match 'KANATLAR'; $parcalar[2] | Should Match 'KOŞULAR'; $parcalar[3] | Should Match 'OLAYLAR'; $parcalar[4] | Should Match 'ONAY BEKLİYOR'; $parcalar[4] | Should Match 'SON İŞLEMLER'
+            $parcalar[0] | Should Match 'SIRADA|▲ \d+ satır yukarıda'; $parcalar[1] | Should Match 'KANATLAR'; $parcalar[2] | Should Match 'KOŞULAR'; $parcalar[3] | Should Match 'OLAYLAR'; (($parcalar[4] -match 'onay yok · koşu yok · teşhis temiz') -or ($parcalar[4] -match 'TEŞHİS')) | Should Be $true; $parcalar[4] | Should Match 'PANO'; $parcalar[4] | Should Match 'SON İŞLEMLER'
             $out | Should Not Match '[\u26A0\u2714\u2716\u25B6\u23F8\u2699]'
         }
     }
@@ -540,6 +611,8 @@ Describe 'takim-izle 1.5.0: tek kare, ortak katman, simge' {
         $hooks = Join-Path $root 'motor\hooks'; New-Item -ItemType Directory -Force -Path $hooks | Out-Null
         try {
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') $hooks
             . (Join-Path $hooks 'lib.ps1'); $pp = Get-BeyinPaths -Vault $root
             $tr = $pp.TeamRuns; New-Item -ItemType Directory -Force -Path (Join-Path $tr 'R-T\TASK-1') | Out-Null
             $bas = (Get-Date).ToUniversalTime().AddMinutes(-3).ToString('o')
@@ -606,6 +679,8 @@ Describe 'merkez 1.5.1: QA kenar durumlari' {
             New-Item -ItemType Directory -Force (Join-Path $scripts 'codex-kanal') | Out-Null; Copy-Item (Join-Path $PSScriptRoot 'codex-kanal/gorunum.ps1') (Join-Path $scripts 'codex-kanal/gorunum.ps1'); Copy-Item (Join-Path $PSScriptRoot 'merkez*.ps1') $scripts; Copy-Item (Join-Path $PSScriptRoot 'beyin-ciz.ps1') $scripts
             Copy-Item (Join-Path $PSScriptRoot 'takim-uyum.ps1') $scripts
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') $hooks
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') $hooks
             return $root
         }
         function Ciz([string]$root, [string[]]$ek) {
@@ -826,7 +901,7 @@ Describe 'merkez 1.6.1: Claude Code Workflow/Agent iscileri gorunur (B1, 2026-10
         $ag = @((Get-MerkezClaudeIsler -Kok $script:kok).ToArray() | Where-Object { $_.Tur -eq 'ajan' })
         $ag.Count | Should Be 1
         $ag[0].Toplam | Should Be 2; $ag[0].Calisan | Should Be 1; $ag[0].Durum | Should Be 'calisiyor'
-        $ag[0].Ad | Should Be 'kenar durum testi'
+        $ag[0].Ad | Should Be 'Kalite Sorumlusu'
     }
     It 'canli pencere disinda kalan acik workflow "sessiz" olur, calisiyor sayilmaz' {
         $wf = @((Get-MerkezClaudeIsler -Kok $script:kok -Simdi (Get-Date).AddMinutes(10)).ToArray() | Where-Object { $_.Tur -eq 'workflow' })
@@ -941,6 +1016,8 @@ Describe 'merkez 1.6.2: takim kosusu kapasitesi gorunur (AgentChef 1.8.2 capacit
         New-Item -ItemType Directory -Force -Path (Join-Path $fx 'motor\hooks') | Out-Null
         try {
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') (Join-Path $fx 'motor\hooks')
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') (Join-Path $fx 'motor\hooks')
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') (Join-Path $fx 'motor\hooks')
             . (Join-Path $fx 'motor\hooks\lib.ps1'); $pp = Get-BeyinPaths -Vault $fx
             New-Item -ItemType Directory -Force -Path $pp.TeamRuns | Out-Null
             $bas = (Get-Date).ToUniversalTime().AddMinutes(-2).ToString('o')
@@ -976,6 +1053,8 @@ Describe 'merkez 1.6.4: kart son durumu isci durumunu belirler (salt-okunur kosu
         New-Item -ItemType Directory -Force -Path (Join-Path $fx 'motor\hooks') | Out-Null
         try {
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') (Join-Path $fx 'motor\hooks')
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') (Join-Path $fx 'motor\hooks')
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') (Join-Path $fx 'motor\hooks')
             $pp = Get-BeyinPaths -Vault $fx; New-Item -ItemType Directory -Force -Path $pp.TeamRuns, (Split-Path $pp.Board -Parent) | Out-Null
             $bas = (Get-Date).ToUniversalTime().AddMinutes(-30).ToString('o')
             $yaz = { param($id, $tasks) Set-Content -LiteralPath (Join-Path $pp.TeamRuns "$id.json") -Encoding UTF8 -Value (@{ runId = $id; repoName = 'demo'; status = 'collected'; baseBranch = 'main'; startedAt = $bas
@@ -1024,6 +1103,8 @@ Describe 'merkez 1.6.4: salt okunur kosu bitisi (collected / completed, 2026-10-
         New-Item -ItemType Directory -Force -Path (Join-Path $fx 'motor\hooks') | Out-Null
         try {
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') (Join-Path $fx 'motor\hooks')
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') (Join-Path $fx 'motor\hooks')
+            Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') (Join-Path $fx 'motor\hooks')
             $pp = Get-BeyinPaths -Vault $fx; New-Item -ItemType Directory -Force -Path $pp.TeamRuns | Out-Null
             $bas = (Get-Date).ToUniversalTime().AddMinutes(-50).ToString('o')
             Set-Content -LiteralPath (Join-Path $pp.TeamRuns 'R20261019-so1.json') -Encoding UTF8 -Value (@{ runId = 'R20261019-so1'; repoName = 'demo'; status = 'collected'; startedAt = $bas

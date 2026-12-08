@@ -40,6 +40,11 @@ Write-BeyinLog -Vault $Vault -Message "[zamanlayici] basladi: $komutTam"
 # Sonsuz dongu korumasi: zamanli -> zamanli
 if ($Komut -eq 'zamanli') { Write-BeyinLog -Vault $Vault -Message '[zamanlayici] HATA: zamanli kendini cagiramaz'; exit 1 }
 
+# Vektor gerektiren gece isleri (2026-11-30): Ollama kapaliysa once kaldir; olcum 'vektor bos=1.0' ile yanlis dusmesin.
+if ($Komut.ToLowerInvariant() -in @('gom', 'geri-getirme-olc', 'bagla', 'denetle')) {
+    if (-not (Start-BeyinOllamaGerekirse -BekleSn 120)) { Write-BeyinLog -Vault $Vault -Message "[zamanlayici] UYARI - $komutTam`: Ollama baslatilamadi (vektor yolu calismaz)" }
+}
+
 # Model gerektiren komutlar: kimlik on kontrolu (butce harcamaz)
 $script:kimlikBelirsiz = ''
 $modelGerekir = @('derle', 'derle-zorla', 'compile', 'topla-uygula', 'derin')
@@ -103,6 +108,12 @@ $sonuclar = @($satirlar | Where-Object { $_ -cmatch '^\s*(Sonuc:|[A-Z][A-Z0-9]*_
 $son = if ($sonuclar.Count) { [string]$sonuclar[-1] } elseif ($satirlar.Count) { [string]$satirlar[-1] } else { '' }
 $son = $son.Trim()
 if ($son.Length -gt 200) { $son = $son.Substring(0, 200) }
+# AKTARIM BAKIMI (2026-11-30): gece topla isine binerek aktarim triyajinin 'kapat' kararlari uygulanir
+# (bos/--help kayitlari, eski bilgi raporlari, teslim edilip birakilanlar). Soru isaretli taze sorulara dokunmaz.
+if ($Komut -eq 'topla-uygula') {
+    try { $ak = Invoke-BeyinHandoffTopla -Paths $p -Kapatan 'zamanlayici' -Uygula; $null = Update-BeyinAktarimlarMd -Paths $p
+          Write-BeyinLog -Vault $Vault -Message "[zamanlayici] aktarim topla: kapandi=$($ak.Kapandi) kalan=$($ak.Kalan)" } catch { Write-BeyinLog -Vault $Vault -Message "[zamanlayici] UYARI - aktarim topla: $($_.Exception.Message)" }
+}
 $sn = [math]::Round($sw.ElapsedMilliseconds / 1000.0, 1)
 Write-BeyinLog -Vault $Vault -Message "[zamanlayici] bitti: $komutTam (kod=$kod, $sn sn) $son"
 Write-BeyinMakbuz -Paths $p -Script 'zamanli' -Outcome $(if ($kod -eq 0) { 'ZAMANLI_OK' } else { 'ZAMANLI_HATA' }) -Reason $Komut -DurationMs $sw.ElapsedMilliseconds -Note "$komutTam kod=${kod}: $son"

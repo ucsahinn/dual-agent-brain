@@ -207,3 +207,5 @@ Her anlamli oturum iz birakir: ya bir not, ya bir karar, ya guncellenmis bir dos
   gosterir; `beyin rapor liste|kaydet` projenin `.beyin/raporlar` tek kokunu yonetir;
   `beyin ipucu-denetle` belge ve ipuclarindaki komut/bayraklari kurulu CLI'ya karsi
   statik denetler (yazmaz).
+- `beyin ara "sorgu"` vault'ta kavram notu, aktarim ve gunluk log arar (`-Id <slug|aktarim-id>`
+  tam metin, `-Bolum kavram|aktarim|gunluk`, `-EnFazla n`, `-Json`; yazmaz).

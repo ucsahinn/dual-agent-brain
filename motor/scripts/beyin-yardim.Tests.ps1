@@ -39,6 +39,8 @@ function New-BeyinDoctorFixture {
     $vault = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path (Join-Path $vault 'motor\hooks'), (Join-Path $vault 'motor\scripts') | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'motor\hooks\lib.ps1') -Destination (Join-Path $vault 'motor\hooks\lib.ps1')
+    Copy-Item -LiteralPath (Join-Path $root 'motor\hooks\lib-hizli.ps1') -Destination (Join-Path $vault 'motor\hooks\lib-hizli.ps1')
+    Copy-Item -LiteralPath (Join-Path $root 'motor\hooks\gizli-desenler.json') -Destination (Join-Path $vault 'motor\hooks\gizli-desenler.json')
     return $vault
 }
 

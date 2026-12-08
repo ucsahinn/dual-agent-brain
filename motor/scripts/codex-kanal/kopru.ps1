@@ -31,6 +31,7 @@ function Open-KanalBridge($Context,[string]$Project,[string]$Role='', [switch]$S
         New-Item -ItemType Directory -Force $directory | Out-Null
         if(-not (Resolve-KanalEngine $engine)){throw 'Unknown engine; launch refused'}
         $record=[pscustomobject]@{Owner='beyin-codex-kanal-v1';Engine=$engine;Id=$id;OwnerSession=(Get-KanalOwnerSession);Backend='app-server';Project=(Resolve-Path -LiteralPath $Project).ProviderPath;Role=$roleInfo.Name;RoleModel=$roleInfo.Model;Sandbox=$roleInfo.Sandbox;RoleText=(Protect-KanalText $Context $roleInfo.Text);Status='queued';SessionId='';Turn=0;Created=[datetime]::UtcNow.ToString('o');Started='';Finished='';Pid=0;ProcessStart='';Prompt='';Answer='';Summary='';Error='';DurationSeconds=0;Background=$true;HandoffValid=$false;HandoffCheck='';Notification=''}
+        if($Context.CardId){$record|Add-Member -NotePropertyName CardId -NotePropertyValue $Context.CardId -Force}
         Save-KanalRecord $Context $record
         $record|Add-Member -NotePropertyName WindowsSandbox -NotePropertyValue $(if($Context.WindowsSandbox){$Context.WindowsSandbox}else{'elevated'}) -Force
         if($engine -eq 'codex'){

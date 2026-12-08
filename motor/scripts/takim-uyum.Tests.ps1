@@ -31,6 +31,8 @@ Describe 'AgentChef 1.9 compatibility hints' {
   $root=Join-Path $TestDrive 'panel';$hooks=Join-Path $root 'motor/hooks';$runs=Join-Path $root 'motor/scripts/.state/team-runs';$chef=Join-Path $root 'chef'
   New-Item -ItemType Directory -Force $hooks,$runs,$chef|Out-Null
   Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks/lib.ps1') $hooks
+  Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks/lib-hizli.ps1') $hooks
+  Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks/gizli-desenler.json') $hooks
   $saved=$env:BEYIN_AGENTCHEF_KOK
   try{
    $env:BEYIN_AGENTCHEF_KOK=$chef;'{"version":"1.9.0"}'|Set-Content (Join-Path $chef 'package.json')

@@ -1,0 +1,147 @@
+[
+    {
+        "name":  "anthropic-key",
+        "pattern":  "sk-ant-[A-Za-z0-9_\\-]{8,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "openai-key",
+        "pattern":  "\\bsk-(?!ant-)[A-Za-z0-9_\\-]{16,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "stripe-key",
+        "pattern":  "\\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9_]{8,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "github-token",
+        "pattern":  "\\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})",
+        "replacement":  ""
+    },
+    {
+        "name":  "gitlab-token",
+        "pattern":  "\\bglpat-[A-Za-z0-9_\\-]{16,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "hf-token",
+        "pattern":  "\\bhf_[A-Za-z0-9]{20,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "npm-token",
+        "pattern":  "\\bnpm_[A-Za-z0-9]{30,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "sendgrid-key",
+        "pattern":  "\\bSG\\.[A-Za-z0-9_\\-]{16,}\\.[A-Za-z0-9_\\-]{16,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "pypi-token",
+        "pattern":  "\\bpypi-AgEI[A-Za-z0-9_\\-]{20,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "aws-secret",
+        "pattern":  "(?:aws_?secret[_a-z]*|secret_?access_?key)[\"\u0027 \\t]{0,6}[=:][ \\t]*[\"\u0027]?[A-Za-z0-9/+=]{40}",
+        "replacement":  ""
+    },
+    {
+        "name":  "google-key",
+        "pattern":  "\\bAIza[A-Za-z0-9_\\-]{30,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "slack-token",
+        "pattern":  "\\bxox[abeprs]-[A-Za-z0-9\\-]{10,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "aws-key-id",
+        "pattern":  "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
+        "replacement":  ""
+    },
+    {
+        "name":  "jwt",
+        "pattern":  "\\beyJ[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "private-key",
+        "pattern":  "-----BEGIN[A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END[A-Z ]*PRIVATE KEY-----",
+        "replacement":  ""
+    },
+    {
+        "name":  "bearer",
+        "pattern":  "\\bbearer\\s+[A-Za-z0-9._\\-+/=]{20,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "basic-auth",
+        "pattern":  "\\bbasic\\s+[A-Za-z0-9+/=]{16,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "azure-account-key",
+        "pattern":  "AccountKey=[A-Za-z0-9+/=]{40,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "google-oauth",
+        "pattern":  "\\bya29\\.[A-Za-z0-9_\\-]{20,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "slack-app-token",
+        "pattern":  "\\bxapp-[A-Za-z0-9\\-]{20,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "discord-bot",
+        "pattern":  "\\b[MN][A-Za-z0-9_\\-]{23,}\\.[A-Za-z0-9_\\-]{6}\\.[A-Za-z0-9_\\-]{27,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "vercel-token",
+        "pattern":  "\\bvck_[A-Za-z0-9]{20,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "stripe-webhook",
+        "pattern":  "\\bwhsec_[A-Za-z0-9]{20,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "tr-etiket",
+        "pattern":  "(?\u003c![\\p{L}\\p{Nd}])(?:[sş]ifre(?:m|si|niz|n)?|parola(?:m|s[ıi]|n[ıi]z|n)?|kurtarma kod(?:u|lar[ıi])|gizli anahtar(?:[ıi]m)?|anahtar[ıi]m)[\"\u0027]?[ \\t]*[=:][ \\t]*[\"\u0027]?(?=[^\\s\"\u0027,;]*[0-9A-Za-z])[^\\s\"\u0027,;]{6,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "conn-cred",
+        "pattern":  "\\b([A-Za-z][A-Za-z0-9+.\\-]*://[^\\s:/@]+):[^\\s@]{3,}@",
+        "replacement":  "$1:[REDAKTE:conn-cred]@"
+    },
+    {
+        "name":  "env-assign",
+        "pattern":  "(?\u003c![A-Za-z0-9])[A-Za-z0-9_]*(?:SECRET|PASSWORD|PASSWD|PASSPHRASE|(?\u003c=_)PASS(?![A-Za-z])|(?\u003c=_)PWD(?![A-Za-z])|TOKEN|API[_-]?KEY|APIKEY|PRIVATE[_-]?KEY|CREDENTIAL|ACCESS[_-]?KEY)[A-Za-z0-9_]*[ \\t]*[=:][ \\t]*[\"\u0027]?(?=[^\\s\"\u0027,;]*[0-9_\\-./+=]|[^\\s\"\u0027,;]{20,})[^\\s\"\u0027,;]{8,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "inline-assign",
+        "pattern":  "(?\u003c![A-Za-z0-9])(?:secret|password|passwd|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|private[_-]?key)[\"\u0027]?[ \\t]*[=:][ \\t]*[\"\u0027]?(?=[^\\s\"\u0027,;]*[0-9_\\-./+=]|[^\\s\"\u0027,;]{20,})[^\\s\"\u0027,;]{8,}",
+        "replacement":  ""
+    },
+    {
+        "name":  "win-user-path",
+        "pattern":  "(?\u003c![A-Za-z0-9])([A-Za-z]:\\\\Users\\\\)([A-Za-z0-9][^\\\\/:*?\"\u003c\u003e|\\r\\n \\t]{0,63})(?=\\\\)",
+        "replacement":  "$1[REDAKTE:kullanici]"
+    },
+    {
+        "name":  "posix-user-path",
+        "pattern":  "(?\u003c![A-Za-z0-9])(/(?:home|Users)/)([A-Za-z0-9][A-Za-z0-9._\\-]{0,63})(?=/)",
+        "replacement":  "$1[REDAKTE:kullanici]"
+    }
+]

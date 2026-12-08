@@ -1,4 +1,6 @@
-$repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+﻿$repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+# Pin the owner identity: Get-KanalOwnerSession falls back to process:<PID>:<ticks>, which differs between this process and the detached host it spawns -> 'Channel owner mismatch' (host exits, record stays queued). Agent shells normally export CODEX_*/CLAUDE_* or have a codex/claude ancestor.
+if(-not $env:BEYIN_KANAL_OWNER){$env:BEYIN_KANAL_OWNER='pester-'+[guid]::NewGuid().ToString('N')}
 . (Join-Path $repo 'motor/hooks/lib.ps1')
 . (Join-Path $PSScriptRoot 'core.ps1')
 . (Join-Path $PSScriptRoot 'kopru.ps1')
@@ -8,6 +10,8 @@ function New-KopruFixtureContext([string]$Name,[string]$Engine='codex') {
     $fixture=Join-Path $TestDrive $Name
     New-Item -ItemType Directory -Force (Join-Path $fixture 'motor/hooks') | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'motor/hooks/lib.ps1') -Destination (Join-Path $fixture 'motor/hooks/lib.ps1')
+    Copy-Item -LiteralPath (Join-Path $repo 'motor/hooks/lib-hizli.ps1') -Destination (Join-Path $fixture 'motor/hooks/lib-hizli.ps1')
+    Copy-Item -LiteralPath (Join-Path $repo 'motor/hooks/gizli-desenler.json') -Destination (Join-Path $fixture 'motor/hooks/gizli-desenler.json')
     $context=New-KanalContext $fixture
     $context.Engine=$Engine
     $context.State=Join-Path $fixture ('motor/scripts/.state/'+$Engine+'-kanal')

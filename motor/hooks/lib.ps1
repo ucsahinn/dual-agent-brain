@@ -1,4 +1,9 @@
-﻿# lib.ps1 - Ikinci beyin motoru: ortak yardimcilar.
+﻿$beyinFastLibrary = Join-Path $PSScriptRoot 'lib-hizli.ps1'
+if (-not (Test-Path -LiteralPath $beyinFastLibrary -PathType Leaf)) {
+    throw "Beyin motoru eksik: '$beyinFastLibrary' bulunamadi. lib.ps1 ile lib-hizli.ps1 ayni motor/hooks klasorunde bulunmalidir."
+}
+. $beyinFastLibrary
+# lib.ps1 - Ikinci beyin motoru: ortak yardimcilar.
 #
 # TEK MOTOR, IKI AJAN. Claude Code ve Codex ayni kancalari, ayni betikleri
 # ve ayni vault'u kullanir; aralarindaki tek fark gunluk log blogunun
@@ -53,37 +58,11 @@ $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 # Yol ve ortam
 # ============================================================================
 
-function Get-BeyinVault {
-    # hooks/ veya scripts/ altindan cagrildiginda vault kokunu bulur
-    param([string]$ScriptPath)
-    $dir = Split-Path -Parent $ScriptPath          # .../motor/hooks
-    $motor = Split-Path -Parent $dir               # .../motor
-    return (Split-Path -Parent $motor)             # vault koku
-}
 
-function Get-BeyinAgent {
-    # Hangi ajan bu kancayi calistirdi. Launcher BEYIN_AGENT'i ayarlar.
-    # Vault TEK BEYIN: Claude Code ve Codex ayni motoru cagiriyor, gunluk log
-    # blogu hangisinin urettigini gosteriyor.
-    #
-    # AJANIN KENDI KABUGU (2026-10-07): kanca disinda, ajan 'beyin aktar' gibi bir komutu
-    # kendi kabugundan calistirdiginda BEYIN_AGENT yoktur. Eskiden bu durumda HER ZAMAN
-    # 'claude' donuyordu: Codex'in yazdigi aktarimlar 'claude' etiketiyle gidiyordu (canli
-    # olculdu: baska bir projenin oturumlari). Sira: BEYIN_AGENT > Claude Code isareti (CLAUDECODE) >
-    # Codex isaretleri (CODEX_SESSION_ID, CODEX_THREAD_ID, CODEX_MANAGED_BY_*, CODEX_SANDBOX) > claude.
-    if ($env:BEYIN_AGENT -eq 'codex') { return 'codex' }
-    if ($env:BEYIN_AGENT -eq 'claude') { return 'claude' }
-    if ($env:CLAUDECODE -eq '1') { return 'claude' }
-    if ($env:CODEX_SESSION_ID -or $env:CODEX_THREAD_ID -or $env:CODEX_MANAGED_BY_NPM -or $env:CODEX_MANAGED_BY_BUN -or
-        $env:CODEX_MANAGED_BY_PNPM -or $env:CODEX_MANAGED_PACKAGE_ROOT -or $env:CODEX_SANDBOX) { return 'codex' }
-    return 'claude'
-}
 
-function Test-BeyinChild {
-    # 'claude -p' ile spawn edilen alt surecte hook'lar TEKRAR calismasin.
-    # Bu koruma olmadan flush -> claude -p -> SessionEnd -> flush ... sonsuz dongu olur.
-    return ($env:BEYIN_CHILD -eq '1')
-}
+
+
+
 
 # ============================================================================
 # AYARLAR  (~\.beyin\ayar.json)
@@ -107,31 +86,9 @@ function Test-BeyinChild {
 
 $script:BeyinAyarCache = $null
 
-function Get-BeyinAyarDosyasi {
-    return (Join-Path $env:USERPROFILE '.beyin\ayar.json')
-}
 
-function Get-BeyinAyarTablo {
-    # Dosya surec basina BIR KEZ okunur; sonrasi onbellekten.
-    if ($null -ne $script:BeyinAyarCache) { return $script:BeyinAyarCache }
-    $t = @{}
-    try {
-        $f = Get-BeyinAyarDosyasi
-        if ([System.IO.File]::Exists($f)) {
-            $ham = [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8)
-            if ($ham) {
-                foreach ($m in [regex]::Matches($ham, '"(?<k>BEYIN_[A-Z_]+)"\s*:\s*"(?<v>[^"]*)"')) {
-                    $dv = $m.Groups['v'].Value
-                    # JSON kacislari: yollardaki '\\' -> '\', '\"' -> '"'.
-                    if ($dv.IndexOf('\') -ge 0) { $dv = $dv -replace '\\(.)', '$1' }
-                    $t[$m.Groups['k'].Value] = $dv
-                }
-            }
-        }
-    } catch { $t = @{} }
-    $script:BeyinAyarCache = $t
-    return $t
-}
+
+
 
 # YONLENDIRILMIS CIKTI UTF-8 (2026-10-07): dispatcher (beyin.ps1 Cagir) cikti bir ajana
 # yonlendirildiginde betigi kendi gizli konsoluyla BEYIN_STDOUT_UTF8=1 ile baslatir; burada
@@ -141,18 +98,7 @@ if ($env:BEYIN_STDOUT_UTF8 -eq '1') {
     try { if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } } catch { }
 }
 
-function Get-BeyinAyar([string]$Ad, [string]$Varsayilan) {
-    try {
-        $o = [Environment]::GetEnvironmentVariable($Ad, 'Process')
-        if ($o) { return [string]$o }
-        $t = Get-BeyinAyarTablo
-        if ($t -and $t.ContainsKey($Ad)) {
-            $d = [string]$t[$Ad]
-            if ($d) { return $d }
-        }
-    } catch { }
-    return [string]$Varsayilan
-}
+
 
 function Clear-BeyinAyarCache {
     # Ayni surecte ayar.json degistiginde onbellegi gecersiz kilar.
@@ -182,68 +128,11 @@ function Clear-BeyinAyarCache {
 
 $script:BeyinAyarKayitlari = $null
 
-function Get-BeyinAyarKayitlari {
-    # @( @{ Ad; Varsayilan; Secenekler; Aciklama } ) - kullanici ayarlanabilir
-    # ayarlarin TEK listesi. Yeni ayar eklerken: buraya bir satir + ilgili
-    # yerde Get-BeyinAyar cagrisi. Kopyasini baska bir betige YAZMA.
-    if ($null -ne $script:BeyinAyarKayitlari) { return $script:BeyinAyarKayitlari }
-    $script:BeyinAyarKayitlari = @(
-        @{ Ad = 'BEYIN_GETIRME_RRF'; Varsayilan = '0'; Secenekler = @('0','1'); Aciklama = 'RRF retrieval fusion opt-in (0: hybrid, 1: rrf60)' },
-        @{ Ad = 'BEYIN_OZETLEYICI';  Varsayilan = 'auto';                   Secenekler = @('auto', 'claude', 'codex'); Aciklama = 'Ozetleyici arka uc' },
-        @{ Ad = 'BEYIN_CODEX_MODEL'; Varsayilan = '';                       Secenekler = @();                          Aciklama = 'Codex arka ucu model adi (bos = codex varsayilani)' },
-        @{ Ad = 'BEYIN_EMBED_MODEL'; Varsayilan = 'bge-m3';                 Secenekler = @();                          Aciklama = 'Ollama gomme modeli' },
-        @{ Ad = 'BEYIN_OLLAMA_URL';  Varsayilan = 'http://127.0.0.1:11434'; Secenekler = @();                          Aciklama = 'Ollama adresi (localhost yazma: +2 sn IPv6 denemesi)' },
-        @{ Ad = 'BEYIN_FLUSH_BUTCE'; Varsayilan = '200';                    Secenekler = @();                          Aciklama = 'Gunluk model cagrisi tavani (1-1000)' },
-        @{ Ad = 'BEYIN_BEKCI_COMMIT';   Varsayilan = '85';                   Secenekler = @();                          Aciklama = 'Kaynak bekcisi: commit yuzdesi esigi (50-99); asilinca oturum acilisinda tek uyari satiri' },
-        @{ Ad = 'BEYIN_BEKCI_BOSTA_DK'; Varsayilan = '120';                  Secenekler = @();                          Aciklama = 'Kaynak bekcisi: bosta oturum esigi, dakika (10-1440)' },
-        @{ Ad = 'BEYIN_CLAUDE_TAVAN';   Varsayilan = '9500';                 Secenekler = @();                          Aciklama = 'Claude Code acilis baglami toplam tavani, karakter (4000-9800). Claude Code 10.000 karakteri asan kanca ciktisini dosyaya atip modele ~2 KB onizleme verir (2026-10-05 transkriptten olculdu)' },
-        @{ Ad = 'BEYIN_BRIFING_KIME';   Varsayilan = 'claude';               Secenekler = @('claude', 'codex');         Aciklama = 'Sahipsiz pano kartinin brifingi kime gider (koordinator ajan). Sahipli kartta karsi ajan secilir.' },
-        @{ Ad = 'BEYIN_PANO_ONAY';      Varsayilan = 'zorunlu';              Secenekler = @('zorunlu', 'kapali');        Aciklama = 'Pano karti done icin insan onayi (sohbete onayla TASK-x ya da beyin pano onayla). kapali = eski davranis.' },
-        @{ Ad = 'BEYIN_KILL_GUARD';     Varsayilan = 'acik';                 Secenekler = @('acik', 'kapali');           Aciklama = 'Surec oldurme korumasi (PreToolUse kancasi, kayitliysa): ajanlari ad ile toptan olduren ve korunan PID hedefleyen komutlari reddeder. Kayit: kur.ps1 -KillGuard' },
-        @{ Ad = 'BEYIN_SONME';          Varsayilan = 'acik';                 Secenekler = @('acik', 'kapali');           Aciklama = 'Kullanim sonmesi: 14 gunde 5+ olculebilir enjeksiyonda hic acilmayan/anilmayan kavram notunun geri getirme skoru x0.6 (beyin kullanim 14 hesaplar; 14 gunden taze not muaf)' },
-        @{ Ad = 'BEYIN_AGENTCHEF_KOK';  Varsayilan = '';                       Secenekler = @(); Aciklama = 'AgentChef checkout yolu; bos ise otomatik bulunur (ev, Belgeler, Masaustu, source\repos, src, dev, code ...). Pano, takim ve bekci kullanir.' },
-        @{ Ad = 'BEYIN_PANO_KOORDINATOR'; Varsayilan = 'leadership_coordinator'; Secenekler = @('backend_coordinator', 'devops_coordinator', 'leadership_coordinator', 'product_coordinator', 'qa_coordinator', 'ui_coordinator', 'marketing_coordinator'); Aciklama = 'beyin pano create icin varsayilan --owner-coordinator (AgentChef katalog koordinatoru); -Koordinator ile ezilir' },
-        @{ Ad = 'BEYIN_BILDIRIM';       Varsayilan = 'acik';                 Secenekler = @('acik', 'kapali');           Aciklama = 'Kosu paneli Windows bildirimi: onay bekliyor, isci bitti, kota siniri, dogrulama/kontrol dustu, gozetmen durdu. Yalniz kosu genel gorunumu acikken.' },
-        @{ Ad = 'BEYIN_MERKEZ_SES';     Varsayilan = 'kapali';               Secenekler = @('kapali', 'ton', 'toast');   Aciklama = 'beyin merkez sesli bildirim (ISTEGE BAGLI): ton = hata/onay/kosu bitti icin uc ayri kisa ton, toast = Windows bildirimi sesiyle, kapali = sessiz. Ayni olay icin bir kez.' },
-        @{ Ad = 'BEYIN_MERKEZ_ONAY';    Varsayilan = 'tus';                  Secenekler = @('tus', 'kod', 'kapali');     Aciklama = 'beyin merkez eylem onayi (5 Isler): tus = onay penceresinde Y, kod = ekrandaki 4 haneli kod, kapali = merkezden insan onayi verilmez (yalniz sohbet satiri). ADR-014.' },
-        @{ Ad = 'BEYIN_MERKEZ_OTO';     Varsayilan = 'kapali';               Secenekler = @('kapali', 'acik');           Aciklama = 'beyin merkez oto-duzeltme baslangic durumu: acik = guvenli adimlar (maliyet taramasi, isci sonuclarini toplama) kendiliginden; onay ve durdurma ASLA oto degil. Panelde z ile degisir.' },
-        @{ Ad = 'BEYIN_MERKEZ_FARE';    Varsayilan = 'acik';                 Secenekler = @('acik', 'kapali');           Aciklama = 'beyin merkez fare: acik = sekme/satir/alt cubuk tiklanir, teker kaydirir (metin secmek icin Shift+surukle); kapali = yalniz klavye. Onay penceresi fareyle ONAYLANMAZ.' },
-        @{ Ad = 'BEYIN_MERKEZ_KOTA';    Varsayilan = 'acik';                 Secenekler = @('acik', 'kapali');           Aciklama = 'beyin merkez Claude abonelik kotasi karti (5 saat / 7 gun): acik = Claude Code girisiyle 2 dk arayla okunur (belgelenmemis uc; jeton hicbir yere yazilmaz), kapali = kart yok, ag cagrisi yok.' },
-        @{ Ad = 'BEYIN_MERKEZ_BELLEK_MB'; Varsayilan = '1536';               Secenekler = @();                           Aciklama = 'beyin merkez bellek emniyet supabi (MB): 10 dk''lik toplamadan sonra ozel bellek bunu asarsa panel, kosan is yokken, sekmesini koruyarak kendini yeniden yukler; 0 = kapali.' },
-        @{ Ad = 'BEYIN_MERKEZ_SESSIZ';  Varsayilan = 'yok';                  Secenekler = @();                           Aciklama = 'beyin merkez sessiz saatleri SS-SS (or. 23-08: gece 23 ile sabah 08 arasi ses yok); yok = her zaman.' },
-        @{ Ad = 'BEYIN_MERKEZ_ZEMIN';   Varsayilan = 'osc';                  Secenekler = @('osc', 'boya', 'kapali');    Aciklama = 'beyin merkez zemini: osc = Windows Terminal sekme zeminini Aurora laciverti yapar (cikista geri alir), boya = her satiri zeminle boyar (diger terminaller), kapali = terminal zemini.' },
-        @{ Ad = 'BEYIN_BRAIN_CLI';   Varsayilan = '';                       Secenekler = @();                          Aciklama = 'brain-cli.mjs yolu (istege bagli, beyin yedek)' },
-        @{ Ad = 'BEYIN_DEPO';        Varsayilan = 'https://github.com/ucsahinn/dual-agent-brain'; Secenekler = @();    Aciklama = 'Motor guncelleme deposu (fork ettiysen kendi adresini yaz)' },
-        # Dosyaya = $false: 'beyin ayar' listesinde GORUNUR (etkin vault ve kaynagi
-        # oradan okunuyor) ama ~\.beyin\ayar.json'a YAZILAMAZ - kaydi vault.txt.
-        # Eskiden bu kural uc yerde ayri ayri elle kodluydu (ayar.ps1'de iki, burada bir).
-        @{ Ad = 'BEYIN_VAULT';       Varsayilan = (Join-Path $env:USERPROFILE 'Documents\Beyin'); Secenekler = @();     Aciklama = 'Vault yolu (kaydi ~\.beyin\vault.txt)'; Dosyaya = $false }
-    )
-    return $script:BeyinAyarKayitlari
-}
 
-function Get-BeyinAyarVars {
-    # Bir ayarin ENVANTERDEKI varsayilani. Calisma zamani varsayilanlari da
-    # buradan gelir, boylece kopya kalmaz.
-    #
-    # NEDEN (2026-09-18 denetiminde olculdu): varsayilan iki yerde durunca
-    # kacinilmaz olan oldu ve kactilar. Envanter BEYIN_FLUSH_BUTCE icin '80'
-    # diyordu, calisma zamani '200' kullaniyordu. Hicbir ayar yazilmamis bir
-    # makinede 'beyin ayar BEYIN_FLUSH_BUTCE' "etkin deger: 80" basarken
-    # 'beyin durum' ayni anda "33 / 200 flush tavani" basiyordu: ikisi de
-    # kendi kopyasina gore dogruydu, biri kullaniciya yalan soyluyordu.
-    param([string]$Ad)
-    $kyt = Get-BeyinAyarKayit -Ad $Ad
-    if ($null -eq $kyt) { return '' }
-    return [string]$kyt.Varsayilan
-}
 
-function Get-BeyinAyarKayit {
-    # Tek bir envanter satiri, yoksa $null.
-    param([string]$Ad)
-    foreach ($kyt in (Get-BeyinAyarKayitlari)) { if ($kyt.Ad -eq $Ad) { return $kyt } }
-    return $null
-}
+
+
+
 
 function Test-BeyinAyarDosyaya {
     # Bu ayar ~\.beyin\ayar.json'a YAZILABILIR mi? Envanterdeki 'Dosyaya'
@@ -372,6 +261,13 @@ function Test-BeyinAyarDeger {
             $s.Ok = $false
             $s.Hata = "$alt-$ust araliginda tam sayi olmali (verilen: '$v')"
         } else { $s.Deger = [string]([int]$v) }
+    } elseif ($Ad -eq 'BEYIN_KANAL_TIMEOUT') {
+        if ($v -notmatch '^\d{2,4}$' -or [int]$v -lt 60 -or [int]$v -gt 3600) { $s.Ok = $false; $s.Hata = "60-3600 araliginda tam sayi olmali (verilen: '$v')" }
+        else { $s.Deger = [string]([int]$v) }
+    } elseif ($Ad -eq 'BEYIN_KAPASITE_MIN_RAM_GB') {
+        $ram = 0.0
+        if (-not [double]::TryParse($v, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$ram) -or $ram -lt 1 -or $ram -gt 64) { $s.Ok = $false; $s.Hata = "1-64 GB araliginda sayi olmali (verilen: '$v')" }
+        else { $s.Deger = $ram.ToString([Globalization.CultureInfo]::InvariantCulture) }
     } elseif ($Ad -eq 'BEYIN_OLLAMA_URL') {
         $httpMu  = $v.StartsWith('http://', [System.StringComparison]::OrdinalIgnoreCase)
         $httpsMu = $v.StartsWith('https://', [System.StringComparison]::OrdinalIgnoreCase)
@@ -535,30 +431,7 @@ function Get-BeyinAyarDenetim {
     return $sonuc
 }
 
-function Get-BeyinPaths {
-    param([string]$Vault)
-    return @{
-        Vault    = $Vault
-        Memory   = Join-Path $Vault '80-memory'      # kuratorlu, motor icin salt-okunur
-        Daylogs  = Join-Path $Vault '85-daylogs'     # makine yazar
-        Compiled = Join-Path $Vault '86-compiled'    # makine yazar
-        State    = Join-Path $Vault 'motor\hooks\.state'
-        Sessions = Join-Path $Vault 'motor\hooks\.state\sessions'
-        Reflect  = Join-Path $Vault 'motor\hooks\.state\reflect'
-        ScrState = Join-Path $Vault 'motor\scripts\.state'
-        Scripts  = Join-Path $Vault 'motor\scripts'
-        Marks    = Join-Path $Vault 'motor\scripts\.state\watermarks'
-        Queue    = Join-Path $Vault 'motor\scripts\.state\queue'
-        Slots    = Join-Path $Vault 'motor\scripts\.state\slots'
-        Claims   = Join-Path $Vault 'motor\scripts\.state\claims'
-        Makbuz   = Join-Path $Vault 'motor\scripts\.state\makbuz'   # kosu makbuzlari (JSONL)
-        Handoff  = Join-Path $Vault 'motor\scripts\.state\handoff'  # ajanlar arasi aktarimlar (beyin aktar)
-        Board    = Join-Path $Vault 'motor\scripts\.state\board.json' # ortak gorev panosu (beyin pano / AgentChef coordination-board)
-        TeamRuns = Join-Path $Vault 'motor\scripts\.state\team-runs'   # takim kosulari (AgentChef team-run.mjs yazar; beyin takim yalniz okur)
-        TakimOturum = Join-Path $Vault 'motor\scripts\.state\takim-oturum' # isci oturumu -> kart eslemesi (isci session-start yazar; maliyet okur)
-        Archive  = Join-Path $Vault '90-archive'
-    }
-}
+
 
 # ============================================================================
 # BOM'SUZ UTF-8 yazma
@@ -571,64 +444,9 @@ function Get-BeyinPaths {
 
 $script:BeyinUtf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
-function Write-BeyinText {
-    # ATOMIK YAZIM (2026-09-10). Onceki surum dogrudan
-    # [IO.File]::WriteAllText cagiriyordu; o cagri dosyayi ACILIS aninda
-    # TRUNCATE eder, yani icerik yazilmadan once hedef 0 BAYT olur.
-    #
-    # Bu pencerede surec olurse (Codex 3 sn kanca tavani TUM SUREC AGACINI
-    # oldurur; kullanici pane oldurme / Ctrl+C kullaniyor) dosya SIFIR BAYT
-    # kalir. flush.ps1 gunluk log icin buna karsi ozel bir koruma yazmisti
-    # ("Kayip GERI ALINAMAZ" yorumu), ama ayni risk 86-compiled/index.md
-    # (79 kavramin katalogu) ve son-durum.md icin acikta duruyordu.
-    #
-    # Cozum: gecici dosyaya yaz, sonra YERINE KOY. Yer degistirme isletim
-    # sistemi duzeyinde tek adimdir: ya eski dosya ya yeni dosya gorunur,
-    # arada bos dosya olmaz.
-    param([string]$Path, [string]$Text)
-    $tmp = $Path + '.tmp-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-    try {
-        [System.IO.File]::WriteAllText($tmp, $Text, $script:BeyinUtf8NoBom)
-        if (Test-Path -LiteralPath $Path) {
-            try {
-                # Replace: hedefin ozniteliklerini korur, tek adimdir.
-                [System.IO.File]::Replace($tmp, $Path, $null)
-            } catch {
-                # Ayni birimde degilse / hedef kilitliyse: Move -Force.
-                Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
-            }
-        } else {
-            Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
-        }
-    } catch {
-        # Son care: dogrudan yaz (eski davranis). Atomik degil ama hic
-        # yazmamaktan iyidir; iz birakiyoruz.
-        try { [System.IO.File]::WriteAllText($Path, $Text, $script:BeyinUtf8NoBom) } catch { throw }
-    } finally {
-        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
-    }
-}
 
-function Add-BeyinText {
-    param([string]$Path, [string]$Text)
-    # FileShare.ReadWrite lets independent handles seek to the same EOF and
-    # overwrite successful appends. Hold the file's exclusive writer lease
-    # through flush/disposal; readers remain allowed. Retry only acquisition,
-    # never a partially completed write (which could duplicate a record).
-    $bytes = $script:BeyinUtf8NoBom.GetBytes($Text)
-    $deadline = [Diagnostics.Stopwatch]::StartNew()
-    $fs = $null
-    while ($null -eq $fs) {
-        try {
-            $fs = [IO.File]::Open($Path, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::Read)
-        } catch [IO.IOException] {
-            $native = $_.Exception.HResult -band 0xffff
-            if ($native -notin @(32, 33) -or $deadline.Elapsed.TotalSeconds -ge 30) { throw }
-            Start-Sleep -Milliseconds 20
-        }
-    }
-    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
-}
+
+
 
 # ============================================================================
 # Dosya kilidi
@@ -638,24 +456,7 @@ function Add-BeyinText {
 # girebilir veya dosya basligi iki kez olusabilir. Yazma bu kilitle serilestirilir.
 # ============================================================================
 
-function Invoke-BeyinWithLock {
-    param(
-        [string]$LockPath,
-        [scriptblock]$Action,
-        [int]$TimeoutSeconds = 30
-    )
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    $fs = $null
-    while ($null -eq $fs) {
-        try {
-            $fs = [System.IO.File]::Open($LockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-        } catch {
-            if ((Get-Date) -ge $deadline) { throw "kilit alinamadi: $LockPath" }
-            Start-Sleep -Milliseconds 200
-        }
-    }
-    try { & $Action } finally { $fs.Close(); $fs.Dispose() }
-}
+
 
 # ============================================================================
 # Oturum bazli durum
@@ -666,200 +467,13 @@ function Invoke-BeyinWithLock {
 # Artik her oturum kendi session_id dosyasini tutuyor.
 # ============================================================================
 
-function Get-BeyinSessionKey {
-    param([string]$SessionId)
-    if ([string]::IsNullOrWhiteSpace($SessionId)) { return 'default' }
-    # dosya adi guvenligi: yalniz alfanumerik, tire, alt tire
-    $k = ($SessionId -replace '[^A-Za-z0-9_-]', '')
-    if ([string]::IsNullOrWhiteSpace($k)) { return 'default' }
-    if ($k.Length -gt 64) { $k = $k.Substring(0, 64) }
-    return $k
-}
 
-function Get-BeyinSessionState {
-    param([hashtable]$Paths, [string]$SessionId)
-    $key = Get-BeyinSessionKey -SessionId $SessionId
-    $f = Join-Path $Paths.Sessions "$key.json"
-    if (Test-Path -LiteralPath $f) {
-        try {
-            $o = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
-            # 'kavram': bu oturumda ZATEN hatirlatilmis kavram notlarinin
-            # dosya adlari. Icerik-tabanli geri getirme ayni notu tekrar
-            # basmasin diye tutulur - her mesajda tekrarlanan ayni blok kisa
-            # surede gorulmez hale gelir ve baglam butcesini bosa harcar.
-            # (Eski durum dosyalarinda bu alan yok; bos dizi ile aciliyor.)
-            $kavram = @()
-            if ($o.PSObject.Properties['kavram'] -and $o.kavram) { $kavram = @($o.kavram) }
-            # 'agent' (Faz 2G): oturumu hangi ajan acti - canli gorunum bunu okur.
-            $agent = ''
-            if ($o.PSObject.Properties['agent'] -and $o.agent) { $agent = [string]$o.agent }
-            # 'pcSayi' / 'pcGun' (2026-09-17): bu oturumun BUGUN pre-compact
-            # yoluyla harcadigi model cagrisi sayisi. Gunluk butceyi tek bir
-            # uzun oturumun yiyip digerlerini ac birakmasini onleyen pay
-            # sayaci. Tarih degisince sifirlanir.
-            $pcSayi = 0
-            if ($o.PSObject.Properties['pcSayi']) { $pcSayi = [int]$o.pcSayi }
-            $pcGun = ''
-            if ($o.PSObject.Properties['pcGun'] -and $o.pcGun) { $pcGun = [string]$o.pcGun }
-            # 'herdrPane' (2026-10-04, plan #8): oturumu acan Herdr pane kimligi
-            # (HERDR_PANE_ID). Kaynak bekcisi bosta oturumu 'herdr pane close'
-            # satiriyla gosterebilsin diye. Herdr yoksa bos.
-            $herdrPane = ''
-            if ($o.PSObject.Properties['herdrPane'] -and $o.herdrPane) { $herdrPane = [string]$o.herdrPane }
-            # 'seenHandoff' (plan #11): bu oturumda zaten gosterilmis aktarim
-            # kimlikleri - ayni oturumda ikinci acilis (resume/compact) tekrar
-            # basmasin.
-            $seenHandoff = @()
-            if ($o.PSObject.Properties['seenHandoff'] -and $o.seenHandoff) { $seenHandoff = @($o.seenHandoff) }
-            # 'handoffDamga' (2026-10-06): prompt-counter aktarim klasoru damgasi (dosya
-            # sayisi + en yeni yazim); degismediyse JSON okunmaz. 'pid': oturumun ajan
-            # sureci (kill guard korunan PID kumesi). Set- tarafiyla BIRLIKTE eklendi.
-            $handoffDamga = ''
-            if ($o.PSObject.Properties['handoffDamga'] -and $o.handoffDamga) { $handoffDamga = [string]$o.handoffDamga }
-            $oturumPid = 0
-            if ($o.PSObject.Properties['pid'] -and $o.pid) { $oturumPid = [int]$o.pid }
-            # 'takimRun' / 'takimKart' (2026-10-12, takim modu): bu oturum bir takim iscisiyse
-            # (AGENTCHEF_TEAM_RUN/TASK ortami) kosu ve kart kimligi. Aktarim suzgeci, bekci ve
-            # session-end bunlari okur. Set- tarafiyla BIRLIKTE eklendi.
-            $takimRun = ''
-            if ($o.PSObject.Properties['takimRun'] -and $o.takimRun) { $takimRun = [string]$o.takimRun }
-            $takimKart = ''
-            if ($o.PSObject.Properties['takimKart'] -and $o.takimKart) { $takimKart = [string]$o.takimKart }
-            return @{
-                start       = [int64]$o.start
-                prompts     = [int]$o.prompts
-                cwd         = [string]$o.cwd
-                kavram      = $kavram
-                agent       = $agent
-                pcSayi      = $pcSayi
-                pcGun       = $pcGun
-                herdrPane   = $herdrPane
-                seenHandoff = $seenHandoff
-                handoffDamga = $handoffDamga
-                pid         = $oturumPid
-                takimRun    = $takimRun
-                takimKart   = $takimKart
-                key         = $key
-            }
-        } catch { }
-    }
-    return @{ start = 0; prompts = 0; cwd = ''; kavram = @(); agent = ''; pcSayi = 0; pcGun = ''; herdrPane = ''; seenHandoff = @(); handoffDamga = ''; pid = 0; takimRun = ''; takimKart = ''; key = $key }
-}
 
-function Set-BeyinSessionState {
-    param([hashtable]$Paths, [hashtable]$State)
-    New-Item -ItemType Directory -Force -Path $Paths.Sessions | Out-Null
-    $f = Join-Path $Paths.Sessions "$($State.key).json"
-    # 'kavram' ALANI DA YAZILIR. Eskiden bu fonksiyon yalniz uc sabit alani
-    # serilestiriyordu; cagiran tarafin ekledigi her alan SESSIZCE dusuyordu.
-    # Sonucu: geri getirme katmani "bu kavrami zaten gosterdim" bilgisini
-    # kaydediyor saniyordu ama kayit hicbir zaman diske gitmiyordu ve ayni
-    # not her mesajda tekrar basiliyordu.
-    $kavram = @()
-    if ($State.ContainsKey('kavram') -and $State['kavram']) { $kavram = @($State['kavram']) }
-    $agent = ''
-    if ($State.ContainsKey('agent') -and $State['agent']) { $agent = [string]$State['agent'] }
-    $pcSayi = 0
-    if ($State.ContainsKey('pcSayi')) { $pcSayi = [int]$State['pcSayi'] }
-    $pcGun = ''
-    if ($State.ContainsKey('pcGun') -and $State['pcGun']) { $pcGun = [string]$State['pcGun'] }
-    # herdrPane + seenHandoff: Get- tarafiyla BIRLIKTE eklendi (bu fonksiyonun
-    # tarihindeki "eklenen alan sessizce dusuyordu" tuzagi).
-    $herdrPane = ''
-    if ($State.ContainsKey('herdrPane') -and $State['herdrPane']) { $herdrPane = [string]$State['herdrPane'] }
-    $seenHandoff = @()
-    if ($State.ContainsKey('seenHandoff') -and $State['seenHandoff']) { $seenHandoff = @($State['seenHandoff']) }
-    $handoffDamga = ''
-    if ($State.ContainsKey('handoffDamga') -and $State['handoffDamga']) { $handoffDamga = [string]$State['handoffDamga'] }
-    $oturumPid = 0
-    if ($State.ContainsKey('pid') -and $State['pid']) { $oturumPid = [int]$State['pid'] }
-    $takimRun = ''
-    if ($State.ContainsKey('takimRun') -and $State['takimRun']) { $takimRun = [string]$State['takimRun'] }
-    $takimKart = ''
-    if ($State.ContainsKey('takimKart') -and $State['takimKart']) { $takimKart = [string]$State['takimKart'] }
-    $json = @{ start = $State.start; prompts = $State.prompts; cwd = $State.cwd; kavram = $kavram; agent = $agent; pcSayi = $pcSayi; pcGun = $pcGun; herdrPane = $herdrPane; seenHandoff = $seenHandoff; handoffDamga = $handoffDamga; pid = $oturumPid; takimRun = $takimRun; takimKart = $takimKart } |
-            ConvertTo-Json -Compress
-    Write-BeyinText -Path $f -Text $json
-}
 
-function Update-BeyinSessionState {
-    # OKU-DEGISTIR-YAZ, oturum basina KILIT ALTINDA.
-    #
-    # NEDEN (kanca denetimi 2026-09-17, kosarak olculdu): prompt sayaci
-    # Get-BeyinSessionState + elle artis + Set-BeyinSessionState yapiyordu,
-    # arada kilit YOKTU. Ayni session_id ile 5 paralel UserPromptSubmit
-    # kosuldugunda sonuc prompts=1 cikti (beklenen 5). Durum dosyasi
-    # bozulmuyor (Write-BeyinText atomik), yalniz artislar kayboluyor.
-    # Etki: SessionEnd'in `prompts >= 2` kapisi - kaybeden bir oturum
-    # "cok kisa" sayilip hic ozetlenmeyebilir. Ayni dosyadaki Test-BeyinBudget
-    # ve Add-BeyinCounter zaten Invoke-BeyinWithLock kullaniyordu; oturum
-    # durumu bu korumadan atlanmisti.
-    #
-    # Kilit oturum basina: iki farkli oturum birbirini beklemez.
-    # Kilit alinamazsa (2 sn) SESSIZCE kilitsiz yola duser - kanca yolundayiz,
-    # sayac kaybi bir oturumu ozetlenmemis birakabilir ama kanca tavanini
-    # asmak TUM oturumu kaybettirir. Kotu olan iki seyden az kotusu.
-    param(
-        [hashtable]$Paths,
-        [string]$SessionId,
-        [scriptblock]$Degistir,
-        [int]$TimeoutSeconds = 2
-    )
-    # ALT KAPSAM TUZAGI (2026-09-18, kosarak olculdu - ayni ders bu dosyada
-    # Test-BeyinBudget'te zaten yaziliydi, burada atlanmisti):
-    # `& $Action` scriptblock'u ALT KAPSAMDA calisir. Icerideki `$sonuc = $st`
-    # atamasi disariya YANSIMAZ; fonksiyon $null donuyordu. Diske yazim
-    # DOGRUYDU, kaybolan yalniz donus degeriydi - bu yuzden hicbir hata
-    # gorunmedi ve hata 2026-09-17'den 2026-09-18'e kadar sessizce yasadi.
-    #
-    # OLCULEN ETKI (prompt-counter.ps1, $st = $null ile):
-    #   - satir 56 `$st.ContainsKey('kavram')` null uzerinde method cagrisi
-    #     firlatti; satir 44'teki try/catch onu yuttu -> ICERIK-TABANLI GERI
-    #     GETIRMENIN TAMAMI hic calismadi. Makbuz kaniti: 'retrieval' satiri
-    #     15 Eyl=24, 16 Eyl=19, 17 Eyl=23, 18 Eyl=0.
-    #   - `$null % 15 -eq 0` HER ZAMAN dogru -> protokol hatirlatmasi 15
-    #     mesajda bir degil HER mesajda enjekte edildi (sayi da bos basildi:
-    #     "[Hafiza] . mesaj.").
-    #   - `Set-BeyinSessionState -State $null` -> anahtarsiz '.json' adli cop
-    #     dosya her promptta yeniden yazildi.
-    #
-    # COZUM: karar scriptblock'un DONUS DEGERI ile disari tasiniyor. Disaridan
-    # OKUMA calisir, sorun yalniz ATAMADA.
-    $key = Get-BeyinSessionKey -SessionId $SessionId
-    New-Item -ItemType Directory -Force -Path $Paths.Sessions | Out-Null
-    $kilit = Join-Path $Paths.Sessions "$key.lock"
-    $sonuc = $null
-    try {
-        $sonuc = Invoke-BeyinWithLock -LockPath $kilit -TimeoutSeconds $TimeoutSeconds -Action {
-            $st = Get-BeyinSessionState -Paths $Paths -SessionId $SessionId
-            $st = & $Degistir $st
-            if ($st) { Set-BeyinSessionState -Paths $Paths -State $st | Out-Null }
-            $st
-        }
-    } catch {
-        if ([string]$_.Exception.Message -like 'kilit alinamadi*') {
-            # Kilit alinamadi: korumasiz yoldan devam et.
-            $st = Get-BeyinSessionState -Paths $Paths -SessionId $SessionId
-            $st = & $Degistir $st
-            if ($st) { Set-BeyinSessionState -Paths $Paths -State $st | Out-Null }
-            $sonuc = $st
-        } else {
-            # BASKA HATA (2026-10-05, kod incelemesi): yazim ya da $Degistir
-            # firlattiysa degisikligi IKINCI kez uygulama - eskiden her istisna
-            # 'kilit alinamadi' sayilip blok yeniden kosuyor, prompts +2 artiyordu.
-            try { Write-BeyinLog -Vault $Paths.Vault -Message "session-state: $($_.Exception.Message)" } catch { }
-            $sonuc = Get-BeyinSessionState -Paths $Paths -SessionId $SessionId
-        }
-    }
-    # Scriptblock beklenmedik bir sey de yazdiysa son nesneyi al; hashtable
-    # degilse sozlesmeyi bozmaktansa diskten TAZE oku. Bu fonksiyonun $null
-    # donmesi cagiran tarafta sessiz ozellik olumu demek - bir daha olmasin.
-    if ($sonuc -is [object[]]) { $sonuc = @($sonuc | Where-Object { $_ -is [hashtable] })[-1] }
-    if ($sonuc -isnot [hashtable]) {
-        $sonuc = Get-BeyinSessionState -Paths $Paths -SessionId $SessionId
-    }
-    return $sonuc
-}
+
+
+
+
 
 function Remove-BeyinSessionState {
     param([hashtable]$Paths, [string]$SessionId)
@@ -876,6 +490,32 @@ function Clear-BeyinStaleSessions {
     foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Sessions -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
         if ($f.LastWriteTime -lt $cut) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
     }
+}
+
+function Invoke-BeyinSessionStateReaper {
+    # Kilit dosyasi yalniz yasina gore silinmez: exclusive open canli sahibi dislar.
+    param([hashtable]$Paths, [switch]$Apply, [datetime]$Now = [datetime]::Now)
+    $result = [pscustomobject]@{ Locks = 0; Temps = 0; RemovedLocks = 0; RemovedTemps = 0 }
+    if (-not (Test-Path -LiteralPath $Paths.Sessions)) { return $result }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Sessions -File -Force -ErrorAction SilentlyContinue)) {
+        if ($f.Name -match '\.lock$' -and $f.LastWriteTime -lt $Now.AddHours(-24)) {
+            $result.Locks++
+            if ($Apply) {
+                $lease = $null
+                try {
+                    $lease = [IO.File]::Open($f.FullName, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Delete)
+                    if ((Get-Item -LiteralPath $f.FullName).LastWriteTime -lt $Now.AddHours(-24)) {
+                        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
+                        $result.RemovedLocks++
+                    }
+                } catch { } finally { if ($lease) { $lease.Dispose() } }
+            }
+        } elseif ($f.Name -match '\.tmp' -and $f.LastWriteTime -lt $Now.AddHours(-1)) {
+            $result.Temps++
+            if ($Apply) { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $result.RemovedTemps++ } catch { } }
+        }
+    }
+    return $result
 }
 
 # ============================================================================
@@ -1104,104 +744,9 @@ function Read-BeyinFileHead {
 # Kanca sozlesmesi
 # ============================================================================
 
-function Write-BeyinHookContext {
-    # Claude Code hook sozlesmesi: stdout'a tek satir JSON.
-    #
-    # HAM BAYT yaziyoruz: [Console]::Out.Write, [Console]::OutputEncoding'i
-    # kullanir ve konsolsuz spawn'da o deger IBM437 oluyor -> Turkce hafiza
-    # gecersiz UTF-8 olarak cikiyor. Ayrica PS 5.1'in ConvertTo-Json'i
-    # non-ASCII'yi \uXXXX'e KACISLAMAZ, yani JSON'da ham Turkce karakter durur.
-    # Ikisi birlesince kanca ciktisi bozulur. Bayt yolu encoding'i devre disi
-    # birakir.
-    param([string]$EventName, [string]$Context)
-    if ([string]::IsNullOrWhiteSpace($Context)) { return }
-    $payload = @{
-        hookSpecificOutput = @{
-            hookEventName     = $EventName
-            additionalContext = $Context
-        }
-    }
-    $json = $payload | ConvertTo-Json -Depth 5 -Compress
-    try {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
-        $out = [Console]::OpenStandardOutput()
-        $out.Write($bytes, 0, $bytes.Length)
-        $out.Flush()
-        $out.Close()
-    } catch {
-        [Console]::Out.Write($json)   # son care
-    }
-}
 
-function Read-BeyinHookPayload {
-    # Claude Code hook payload'ini stdin'den UTF-8 olarak okur.
-    #
-    # ENCODING SORUNU: [Console]::In.ReadToEnd() girdiyi [Console]::InputEncoding
-    # ile cozer. Konsol mirasi olmayan bir spawn'da bu deger IBM437 olabiliyor ve
-    # UTF-8 payload sessizce bozuluyor -- JSON yapisi ASCII oldugu icin
-    # ConvertFrom-Json BASARILI olur, yalniz cwd/transcript_path gibi degerlerdeki
-    # Turkce karakterler bozulur (vault algilanmaz, transkript bulunamaz).
-    #
-    # NEDEN OpenStandardInput DEGIL: PS 5.1'de -File ile calisan bir betikte
-    # [Console]::OpenStandardInput() 0 BAYT dondurur (PowerShell handle'i kendisi
-    # sarmalar). Olculdu. O yuzden [Console]::In kullanip encoding'i kurtariyoruz.
-    #
-    # KURTARMA: tek baytlik kod sayfalari (IBM437, 1254 ...) her bayti bir
-    # karaktere birebir esler, yani mis-decode ROUND-TRIP edilebilir: yanlis
-    # encoding ile bayta cevir, UTF-8 olarak yeniden coz.
-    # 'source' (SessionStart: startup|resume|clear|compact) ve 'reason'
-    # (SessionEnd) 2026-09-10'da eklendi: resume/compact yeniden atesledinde
-    # prompt sayacinin sifirlanmasi uzun Codex thread'lerini dusuruyordu.
-    $obj = @{ session_id = ''; transcript_path = ''; cwd = ''; hook_event_name = ''; trigger = ''; source = ''; reason = '' }
 
-    # DIKKAT: [Console]::InputEncoding'e ATAMA YAPMA. Atama mevcut Console.In
-    # TextReader'ini gecersiz kilip yeniden kuruyor; stdin bir PIPE oldugunda
-    # tamponlanmis veri dusuyor ve payload BOS geliyor (olculdu). Encoding'i
-    # degistirmek yerine okuduktan sonra round-trip ile kurtariyoruz.
-    try {
-        $raw = [Console]::In.ReadToEnd()
-        if ([string]::IsNullOrWhiteSpace($raw)) { return $obj }
 
-        $enc = $null
-        try { $enc = [Console]::InputEncoding } catch { }
-        # IsSingleByte (2026-10-05): round-trip kurtarma yalniz tek baytli kod sayfalarinda
-        # kayipsizdir; UTF-16 (1200) ya da 932/949 gibi cok baytli girdide payload bozulurdu.
-        if ($enc -and $enc.CodePage -ne 65001 -and $enc.IsSingleByte) {
-            try {
-                $bytes = $enc.GetBytes($raw)
-                $raw = [System.Text.Encoding]::UTF8.GetString($bytes)
-            } catch { }
-        }
-
-        $p = $raw | ConvertFrom-Json
-        # 'source' ve 'reason' (2026-09-10, bagimsiz denetim): bu iki alan
-        # LISTEDE YOKTU, yani hicbir zaman kopyalanmiyordu. Sonuc olu koddu:
-        #
-        #   session-start.ps1:34  $devam = ($hook.source -eq 'resume' -or ...)
-        #
-        # $hook.source her zaman bos oldugu icin $devam HER ZAMAN $false idi ve
-        # prompt sayaci resume/compact sonrasinda da sifirlaniyordu. Sonucu:
-        # devam eden bir oturum "2 prompt'tan kisa" gorunup ozetlenmeden
-        # kapaniyordu. Koruma yazilmisti ama hic calismiyordu.
-        #
-        # 'reason' ayni sinif: SessionEnd'in neden atesledigini (exit / clear /
-        # logout) tasir; tani icin gerekli.
-        # 'prompt' / 'user_prompt': UserPromptSubmit'te kullanicinin yazdigi
-        # metin. Icerik-tabanli geri getirme bunu SORGU olarak kullanir.
-        # Bu alan yalniz bellekte skorlama icin okunur; hicbir yere YAZILMAZ
-        # (gunluk log, motor logu ve isaret dosyalari dahil).
-        foreach ($k in @('session_id','transcript_path','cwd','hook_event_name','trigger','source','reason','prompt','user_prompt')) {
-            $v = $p.PSObject.Properties[$k]
-            if ($v -and $null -ne $v.Value) { $obj[$k] = [string]$v.Value }
-        }
-        # VERBATIM ONEK (2026-09-16, denetim): Codex resume edilmis thread'lerde
-        # transcript_path '\\?\C:\...' bicimiyle geliyor. Olculdu: 6 rollout icin biri
-        # onekli biri duz iki ayri isaret/kuyruk kimligi olustu, ayni bayt araligi iki
-        # kez ozetlendi. Onek burada soyulur; Get-BeyinKey de ayni normalizasyonu yapar.
-        foreach ($k2 in @('transcript_path', 'cwd')) { $obj[$k2] = ConvertTo-BeyinDuzYol -Path ([string]$obj[$k2]) }
-    } catch { }
-    return $obj
-}
 
 # ============================================================================
 # KULTUR-BAGIMSIZ REGEX  (bu makine icin ZORUNLU)
@@ -1299,138 +844,44 @@ function Invoke-BeyinReplace {
 # desenler maskelenir ve maskelenen sayisi cagirana bildirilir.
 # ============================================================================
 
-function Protect-BeyinSecrets {
-    # -Vault istege bagli: verilirse maskeleme HATALARI engine.log'a yazilir.
-    # Geriye uyumlu - eski cagirilar (yalniz -Text) calismaya devam eder, ama
-    # o cagirilarda hata sessiz kalir, bu yuzden yeni cagirilar Vault gecmeli.
+function Remove-BeyinPrivate {
+    # Ozel bolumleri modelden ve kalici kayitlardan once cikarir. Basit tarayici
+    # ic ice etiketleri destekler; kapanmamis acilis etiketi girdinin sonuna uzar.
     param([string]$Text, [string]$Vault = '')
-
-    if ([string]::IsNullOrEmpty($Text)) {
-        return @{ Text = ''; Redactions = 0; Failed = 0; FailedPatterns = '' }
-    }
-
-    # TUM desenler kultur-bagimsiz calisir (tr-TR 'I' tuzagi icin bkz. yukarisi).
-    # Sira onemli: dar/spesifik desenler once, genis atama desenleri sonra.
-    $patterns = @(
-        # --- saglayici anahtarlari (spesifik) ---
-        @{ N = 'anthropic-key'; P = 'sk-ant-[A-Za-z0-9_\-]{8,}' }
-        @{ N = 'openai-key';    P = '\bsk-(?!ant-)[A-Za-z0-9_\-]{16,}' }
-        # stripe: live_/test_ sonrasi ALT CIZGI de olabilir -> [A-Za-z0-9_]
-        @{ N = 'stripe-key';    P = '\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9_]{8,}' }
-        @{ N = 'github-token';  P = '\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})' }
-        @{ N = 'gitlab-token';  P = '\bglpat-[A-Za-z0-9_\-]{16,}' }
-        @{ N = 'hf-token';      P = '\bhf_[A-Za-z0-9]{20,}' }
-        @{ N = 'npm-token';     P = '\bnpm_[A-Za-z0-9]{30,}' }
-        @{ N = 'sendgrid-key';  P = '\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}' }
-        @{ N = 'pypi-token';    P = '\bpypi-AgEI[A-Za-z0-9_\-]{20,}' }
-        @{ N = 'aws-secret';    P = '(?:aws_?secret[_a-z]*|secret_?access_?key)["'' \t]{0,6}[=:][ \t]*["'']?[A-Za-z0-9/+=]{40}' }
-        @{ N = 'google-key';    P = '\bAIza[A-Za-z0-9_\-]{30,}' }
-        @{ N = 'slack-token';   P = '\bxox[abeprs]-[A-Za-z0-9\-]{10,}' }
-        @{ N = 'aws-key-id';    P = '\b(?:AKIA|ASIA)[0-9A-Z]{16}\b' }
-        @{ N = 'jwt';           P = '\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}' }
-        @{ N = 'private-key';   P = '-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----' }
-        @{ N = 'bearer';        P = '\bbearer\s+[A-Za-z0-9._\-+/=]{20,}' }
-        # 2026-09-16 (denetim, olculdu: 6 sinif maskelenmiyordu)
-        @{ N = 'basic-auth';       P = '\bbasic\s+[A-Za-z0-9+/=]{16,}' }
-        @{ N = 'azure-account-key'; P = 'AccountKey=[A-Za-z0-9+/=]{40,}' }
-        @{ N = 'google-oauth';     P = '\bya29\.[A-Za-z0-9_\-]{20,}' }
-        @{ N = 'slack-app-token';  P = '\bxapp-[A-Za-z0-9\-]{20,}' }
-        # 2026-10-05 (avenoxbeyin/hafiza-os desen farki): Discord bot, Vercel, Stripe webhook.
-        @{ N = 'discord-bot';   P = '\b[MN][A-Za-z0-9_\-]{23,}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,}' }
-        @{ N = 'vercel-token';  P = '\bvck_[A-Za-z0-9]{20,}' }
-        @{ N = 'stripe-webhook'; P = '\bwhsec_[A-Za-z0-9]{20,}' }
-        # TURKCE ETIKET BAGLAMI (hafiza-os'tan alindi): "sifrem: ...", "parola = ...",
-        # "kurtarma kodu: ..." - asagidaki Ingilizce isimli atama desenleri bunlari
-        # gormuyordu. Deger en az 6 karakter ve en az bir harf/rakam icermeli.
-        @{ N = 'tr-etiket';     P = '(?<![\p{L}\p{Nd}])(?:[sş]ifre(?:m|si|niz|n)?|parola(?:m|s[ıi]|n[ıi]z|n)?|kurtarma kod(?:u|lar[ıi])|gizli anahtar(?:[ıi]m)?|anahtar[ıi]m)["'']?[ \t]*[=:][ \t]*["'']?(?=[^\s"'',;]*[0-9A-Za-z])[^\s"'',;]{6,}' }
-        # baglanti dizesindeki kimlik bilgisi: sema://kullanici:PAROLA@host
-        # yalniz parolayi maskele, host'u birak (tani icin host degerli)
-        @{ N = 'conn-cred';     P = '\b([A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@]+):[^\s@]{3,}@'; R = '$1:[REDAKTE:conn-cred]@' }
-        # --- hassas isimli atamalar (genis) ---
-        # Buyuk/kucuk harf duyarsiz + kultur-bagimsiz oldugu icin API_KEY, api_key,
-        # Api_Key hepsini yakalar. Onceki surum tr-TR yuzunden API_KEY'i KACIRIYORDU.
-        # ANKRAJ KALDIRILDI (2026-09-10): '^[ \t]*' yuzunden 'export DB_PASSWORD=',
-        # 'set API_KEY=', 'docker run -e POSTGRES_PASSWORD=', '$env:MY_API_KEY ='
-        # bicimlerinin HEPSI maskelenmeden geciyordu (7/17 sentetik vaka kacti).
-        # Artik isim oncesinde yalniz "kelime karakteri olmayan" bir sinir aranir.
-        @{ N = 'env-assign';    P = '(?<![A-Za-z0-9])[A-Za-z0-9_]*(?:SECRET|PASSWORD|PASSWD|PASSPHRASE|(?<=_)PASS(?![A-Za-z])|(?<=_)PWD(?![A-Za-z])|TOKEN|API[_-]?KEY|APIKEY|PRIVATE[_-]?KEY|CREDENTIAL|ACCESS[_-]?KEY)[A-Za-z0-9_]*[ \t]*[=:][ \t]*["'']?(?=[^\s"'',;]*[0-9_\-./+=]|[^\s"'',;]{20,})[^\s"'',;]{8,}' }
-        # \b yerine lookbehind: '_' bir kelime karakteri oldugu icin
-        # DB_PASSWORD / MY_API_KEY icinde \b YOKTU. Tirnak [=:] ONCESINE de
-        # izinli ki JSON bicimi ("password": "...") yakalansin.
-        @{ N = 'inline-assign'; P = '(?<![A-Za-z0-9])(?:secret|password|passwd|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|private[_-]?key)["'']?[ \t]*[=:][ \t]*["'']?(?=[^\s"'',;]*[0-9_\-./+=]|[^\s"'',;]{20,})[^\s"'',;]{8,}' }
-        # --- kisisel yol (denetim 2026-09-17: MEKANIK SAVUNMA YOKTU) ---
-        # Kaynak metninde 'C:\Users\<ad>\...' redaksiyondan AYNEN gecip
-        # 86-compiled\sources\*.md icine yaziliyor ve commit ediliyordu. Tek
-        # savunma istemdeki "mutlak dosya yolu yazma" satiriydi - yani MODELDEN
-        # RICA; sirlar icin acikca reddedilen yaklasimin aynisi.
-        #
-        # YALNIZ KULLANICI ADI maskelenir, yolun geri kalani BIRAKILIR: tani
-        # degeri (hangi klasor, hangi dosya) korunur, kimlik degeri gider.
-        #
-        # UCUZLUK SARTI (bu fonksiyon kanca yolunda da kosar): iki desen de
-        # sabit bir on eke ('Users\' / '/home/' / '/Users/') ankrajlidir, geri
-        # izleme yuzeyi yoktur, karakter sinifi tek gecislidir.
-        #
-        # YANLIS POZITIF SINIRI (OLCULDU): ad parcasi ALFANUMERIK BIR KARAKTERLE
-        # BASLAMAK ZORUNDADIR ve yol ayiricilari / dosya adinda yasak
-        # karakterleri disLAR. Boylece motorun KENDI yorumlarindaki yer
-        # tutucular eslesmez:
-        #   'C:\Users\<ad>\...'      -> '<' sinif disi
-        #   'C:\Users\...\86-compiled\...' -> '.' ile basliyor (denetle.ps1:94;
-        #                               ilk surum bunu SIZINTI sayip 'beyin
-        #                               yayinla' kuru kosusunu DURDURDU)
-        #   'C:\Users\$env:USERNAME\' -> '$' ile basliyor
-        #   'C:\...'                 -> icinde 'Users' yok
-        # yayinla.ps1 kendi yol tarayicisinda ayni elemeyi yapiyor; uslup ayni.
-        @{ N = 'win-user-path'; P = '(?<![A-Za-z0-9])([A-Za-z]:\\Users\\)([A-Za-z0-9][^\\/:*?"<>|\r\n \t]{0,63})(?=\\)'; R = '$1[REDAKTE:kullanici]' }
-        @{ N = 'posix-user-path'; P = '(?<![A-Za-z0-9])(/(?:home|Users)/)([A-Za-z0-9][A-Za-z0-9._\-]{0,63})(?=/)'; R = '$1[REDAKTE:kullanici]' }
-    )
-
-    $out = $Text
-    $failed = New-Object System.Collections.Generic.List[string]
-
-    foreach ($pat in $patterns) {
-        $repl = if ($pat.ContainsKey('R')) { $pat.R } else { "[REDAKTE:$($pat.N)]" }
-        $opt  = if ($pat.ContainsKey('M') -and $pat.M) { $script:BeyinRxCIM } else { $script:BeyinRxCI }
-        try {
-            # ZAMAN ASIMI: asilma -> RegexMatchTimeoutException -> asagidaki
-            # fail-closed catch. Zaman asimi olmadan katastrofik geri izleme
-            # bu satirda ASILIR ve catch hic atesLENMEZ (bkz. $script:BeyinRxZamanAsimi).
-            $out = [regex]::Replace($out, $pat.P, $repl, $opt, $script:BeyinRxZamanAsimi)
-        } catch {
-            # BU, MOTORUN EN TEHLIKELI SESSIZ YOLUYDU.
-            #
-            # Eskiden bu catch bostu. Bir desen icin [regex]::Replace firlatirsa
-            # (zaman asimi, geri izleme patlamasi, bicimsiz girdi) O SIR SINIFI
-            # MASKELENMEDEN gecerdi - ve bu fonksiyonun ciktisi dogrudan
-            # 85-daylogs'a yazilip git'e commit ediliyor.
-            #
-            # Yani tek bir sessiz regex hatasi, vault'un en sert kuralini
-            # ("sir benzeri hicbir degeri hicbir nota yazma") sessizce
-            # kaldiriyordu. Tek kanit, gunluk logda duran sirrin kendisi olurdu.
-            #
-            # Fonksiyon artik HANGI desenin dustugunu sayiyor ve donuyor;
-            # cagiran fail-closed karar verebilir.
-            $failed.Add([string]$pat.N)
-            if ($Vault) {
-                try {
-                    $m = 'bilinmiyor'
-                    if ($_ -and $_.Exception) { $m = $_.Exception.Message }
-                    Write-BeyinLog -Vault $Vault -Message ("Protect-BeyinSecrets: '$($pat.N)' deseni UYGULANAMADI -> " +
-                        "bu sir sinifi MASKELENMEDI | $m")
-                } catch { }
+    if ([string]::IsNullOrEmpty($Text)) { return @{ Text = ''; Removed = 0 } }
+    $tagRx = New-Object System.Text.RegularExpressions.Regex('<(/?)private\s*>', $script:BeyinRxCI, $script:BeyinRxZamanAsimi)
+    $privateTagMatches = $tagRx.Matches($Text)
+    $sb = New-Object System.Text.StringBuilder
+    $cursor = 0; $start = -1; $depth = 0; $removed = 0
+    foreach ($privateTag in $privateTagMatches) {
+        if ($depth -eq 0) {
+            [void]$sb.Append($Text.Substring($cursor, $privateTag.Index - $cursor))
+            if ($privateTag.Groups[1].Value -eq '/') {
+                [void]$sb.Append($privateTag.Value)
+                $cursor = $privateTag.Index + $privateTag.Length
+                continue
             }
-        }
+            $start = $privateTag.Index; $cursor = $privateTag.Index; $depth = 1; $removed++
+        } elseif ($privateTag.Groups[1].Value -eq '/') {
+            $depth--
+            if ($depth -eq 0) {
+                [void]$sb.Append('[ozel icerik cikarildi]')
+                $cursor = $privateTag.Index + $privateTag.Length
+            }
+        } else { $depth++ }
     }
-
-    $count = ([regex]::Matches($out, '\[REDAKTE:[a-z\-]+\]', $script:BeyinRxCI, $script:BeyinRxZamanAsimi)).Count
-    return @{
-        Text          = $out
-        Redactions    = $count
-        Failed        = $failed.Count
-        FailedPatterns = ($failed -join ', ')
+    if ($depth -gt 0) {
+        # Append text before the opening tag was not appended above when inside.
+        if ($start -gt $cursor) { [void]$sb.Append($Text.Substring($cursor, $start - $cursor)) }
+        [void]$sb.Append('[ozel icerik cikarildi]')
+        $cursor = $Text.Length
     }
+    if ($cursor -lt $Text.Length) { [void]$sb.Append($Text.Substring($cursor)) }
+    if ($removed -gt 0 -and $Vault) { try { Write-BeyinLog -Vault $Vault -Message "private icerik cikarildi: $removed bolum" } catch { } }
+    return @{ Text = $sb.ToString(); Removed = $removed }
 }
+
+
 
 function Test-BeyinInjection {
     # Transkriptin ozet ciktisini ele gecirmeye calisip calismadigini tespit eder.
@@ -2052,120 +1503,11 @@ $script:BeyinJenerikYaprak = @(
     'build', 'out', 'node_modules', 'home', 'users', 'user', 'appdata', 'local'
 )
 
-function Get-BeyinProjectAliases {
-    # 80-memory/proje-adlari.md icindeki 'klasor = Kanonik Ad' haritasi.
-    #
-    # KURATORLU dosya: motor buraya YAZMAZ, yalniz okur. Kullanici bir klasorun
-    # hangi projeye ait oldugunu biliyorsa burada soyler; motor tahmin etmez.
-    # Dosya yoksa bos harita doner ve her sey eskisi gibi calisir.
-    param([hashtable]$Paths)
-    if ($null -ne $script:BeyinAliasCache) { return $script:BeyinAliasCache }
-    $map = @{}
-    try {
-        $f = Join-Path $Paths.Memory 'proje-adlari.md'
-        if (Test-Path -LiteralPath $f) {
-            # KOD BLOKLARI ATLANIR. Dosya bir BELGEDIR ve icinde 'nasil yazilir'
-            # ornekleri var. Ilk surumde ayristirici o ornekleri GERCEK
-            # yapilandirma sandi: belgedeki 'ornek-source = ornek' satiri
-            # canli bir takma ad haline geldi ve test bunu yakaladi.
-            # Belgenin kendisi yapilandirmayi degistirememeli.
-            $kodBloku = $false
-            foreach ($ln in @(Get-Content -LiteralPath $f -Encoding UTF8 -ErrorAction SilentlyContinue)) {
-                $t = $ln.Trim()
-                if ($t.StartsWith('```')) { $kodBloku = -not $kodBloku; continue }
-                if ($kodBloku) { continue }
-                if (-not $t -or $t.StartsWith('#') -or $t.StartsWith('>') -or $t.StartsWith('|')) { continue }
-                $m = [regex]::Match($t, '^\s*(?<k>[^=]+?)\s*=\s*(?<v>.+?)\s*$')
-                if (-not $m.Success) { continue }
-                $k = $m.Groups['k'].Value.Trim().ToLowerInvariant()
-                $v = $m.Groups['v'].Value.Trim()
-                if ($k -and $v) { $map[$k] = $v }
-            }
-        }
-    } catch { }
-    $script:BeyinAliasCache = $map
-    return $map
-}
 
-function Resolve-BeyinProjectName {
-    # Ham yapragi kanonik proje adina cevirir.
-    # Sira: kullanici takma adi > jenerik elemesi > uzun ad kisaltma.
-    param([string]$Leaf, [hashtable]$Paths)
-    if ([string]::IsNullOrWhiteSpace($Leaf)) { return '' }
-    $ad = $Leaf.Trim()
 
-    # 1) Kullanici takma adi - her seyi gecer
-    if ($Paths) {
-        $map = Get-BeyinProjectAliases -Paths $Paths
-        $k = $ad.ToLowerInvariant()
-        if ($map.ContainsKey($k)) { return $map[$k] }
-    }
 
-    # 2) Jenerik yaprak / surucu koku -> proje degil
-    if ($script:BeyinJenerikYaprak -contains $ad.ToLowerInvariant()) { return 'genel' }
-    if ($ad -match '^kok-[A-Za-z]$') { return 'genel' }
 
-    # 3) Ajanin urettigi uzun klasor adi bir proje adi degil, bir istegin
-    #    ozetidir ('ornek-io-panelini-incele-ve-benim'). Ilk uc parcaya
-    #    kisaltilir; boylece hem okunur kalir hem ayni istekten dogan
-    #    klasorler ayni etikette toplanir.
-    if ($ad.Length -gt 28) {
-        $parca = @($ad -split '[-_ ]+' | Where-Object { $_ })
-        if ($parca.Count -gt 3) {
-            $ad = ($parca | Select-Object -First 3) -join '-'
-        } elseif ($ad.Length -gt 32) {
-            $ad = $ad.Substring(0, 32)
-        }
-    }
-    return $ad
-}
 
-function Get-BeyinProjectLeaf {
-    # Proje yolundan gunluk log basliginda kullanilacak kisa adi turetir.
-    # TEK KAYNAK: hem tarayici (Get-BeyinProjectFromTranscript) hem flush.ps1
-    # bunu cagirir; onceden flush ham Split-Path kullaniyordu.
-    #
-    # -Paths ISTEGE BAGLI: verilirse kullanici takma adlari (80-memory/
-    # proje-adlari.md) uygulanir. Verilmezse yalniz jenerik elemesi ve uzun ad
-    # kisaltmasi calisir - yani eski cagirilar bozulmadan calismaya devam eder.
-    param([string]$Path, [hashtable]$Paths)
-    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
-    # SURUCU KOKU - Split-Path'e HIC verme.
-    #   'C:\' -> Split-Path -Leaf onu oldugu gibi dondurur (baslikta cirkin)
-    #   'C:'   -> Split-Path onu GECERLI DIZINE gore cozer ve alakasiz bir
-    #            klasor adi dondurur (olculdu: '.claude'). Gunluk loga yanlis
-    #            proje etiketi yazdiran sessiz hata budur.
-    if ($Path -match '^[A-Za-z]:[\\/]?$') {
-        # Surucu koku bir proje DEGILDIR. Eskiden 'kok-C' diye bir etiket
-        # uretiliyordu ve son-durum tablosunda sahte bir proje satiri aciyordu
-        # (olculdu: 33 blok). Artik 'genel' kovasina dusuyor.
-        return 'genel'
-    }
-    # KULLANICI EV DIZINI de proje degildir (2026-09-16): aksi halde Windows hesap
-    # adi proje etiketi olarak gunluk loga ve son-durum tablosuna yaziliyordu.
-    try {
-        $norm0 = ($Path -replace '/', '\').TrimEnd('\')
-        foreach ($ev in @($env:USERPROFILE, $HOME)) {
-            if ($ev -and [string]::Equals($norm0, (([string]$ev) -replace '/', '\').TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { return 'genel' }
-        }
-    } catch { }
-    # WORKTREE NORMALIZASYONU (2026-09-10): Claude Code worktree oturumlarinda
-    # cwd '<proje>\.claude\worktrees\<task-id>' oluyor ve yaprak 'task-MTN98...'
-    # cikiyordu. Gunluk logda boyle bir proje etiketi yok; enjeksiyon o projenin
-    # gecmisini bulamiyor, flush blogu sahte bir proje adiyla yaziyordu.
-    # Yaprak, worktree kokunun UZERINDEKI gercek proje adina cozulur.
-    $norm = $Path -replace '/', '\'
-    $m = [regex]::Match($norm, '^(?<kok>.*?)\\\.claude[\\-]worktrees\\', $script:BeyinRxCI)
-    if (-not $m.Success) { $m = [regex]::Match($norm, '^(?<kok>.*?)\\worktrees\\', $script:BeyinRxCI) }
-    if ($m.Success -and $m.Groups['kok'].Value) {
-        $kokLeaf = Split-Path -Leaf $m.Groups['kok'].Value
-        if ($kokLeaf) { return (Resolve-BeyinProjectName -Leaf $kokLeaf -Paths $Paths) }
-    }
-    $leaf = Split-Path -Leaf $Path
-    if (-not $leaf) { $leaf = ($Path -replace '[:\\/]', '') }
-    # KIMLIK KATMANI: ham yaprak dogrudan etiket olmuyor.
-    return (Resolve-BeyinProjectName -Leaf $leaf -Paths $Paths)
-}
 
 function Get-BeyinProjectFromTranscript {
     param(
@@ -2275,16 +1617,7 @@ function Get-BeyinProjectFromTranscript {
 # Cozum: her transkript icin "kacinci satira kadar isledim" bilgisini tut.
 # ============================================================================
 
-function ConvertTo-BeyinDuzYol {
-    # Windows 'verbatim' oneklerini soyar: '\\?\C:\x' -> 'C:\x', '\\?\UNC\srv\p' -> '\\srv\p'.
-    # Ileri egik cizgiyi ters cevirir, sondaki ayraci atar. Ayni dosya = ayni anahtar.
-    param([string]$Path)
-    if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
-    $t = $Path
-    if ($t.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) { $t = '\\' + $t.Substring(8) }
-    elseif ($t.StartsWith('\\?\')) { $t = $t.Substring(4) }
-    return ($t.Replace('/', '\').TrimEnd('\'))
-}
+
 
 function Get-BeyinKey {
     # Bir yolu dosya adi olarak kullanilabilir kisa bir anahtara cevirir.
@@ -2736,141 +2069,11 @@ $script:BeyinTurkceEkler = @(
     'i','ı','u','ü'
 ) | Sort-Object { -$_.Length }
 
-function Get-BeyinKokle {
-    param([string]$W)
-    if (-not $W -or $W.Length -lt 6) { return $W }
-    foreach ($ek in $script:BeyinTurkceEkler) {
-        if (-not $W.EndsWith($ek) -or ($W.Length - $ek.Length) -lt 4) { continue }
-        # 'in/im' ailesi (2 harf) yalniz 7+ harfli kelimede: 'plugin', 'domain' gibi
-        # Ingilizce terimler 'plug'/'doma' olmasin; 'motorun' (7) yine 'motor'.
-        if ($ek.Length -eq 2 -and $ek -match '^[iıuü][nm]$' -and $W.Length -lt 7) { continue }
-        # 's'/'y' ile baslayan ekler (si, su, yi, yla...) yalniz UNLUDEN sonra gelir:
-        # 'indeksi' -> 'indeks' (i), 'arabasi' -> 'araba' (si). Olculdu: aksi halde
-        # 'indeksi' -> 'indek' oluyor ve 'indeks' ile eslesmiyordu.
-        $onceki = $W[$W.Length - $ek.Length - 1]
-        if (($ek[0] -eq 's' -or $ek[0] -eq 'y') -and ('aeiouAEIOUıöü' -notcontains $onceki) -and ([string]'aeıioöuü').IndexOf($onceki) -lt 0) { continue }
-        return $W.Substring(0, $W.Length - $ek.Length)
-    }
-    return $W
-}
 
-function Get-BeyinKelimeler {
-    # Metni eslesmeye uygun terimlere ayirir.
-    #
-    # ToLowerInvariant KULLANILIR ve bu BILINCLI: tr-TR'de 'I'.ToLower() = 'ı'
-    # olur; sorgu ile indeks AYNI donusumden gecmedikce eslesme sessizce
-    # bozulur. Dilbilimsel dogruluk degil, IKI TARAFTA AYNI davranis onemli.
-    param([string]$Text, [int]$MinUzunluk = 4)
-    if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
-    $temiz = [regex]::Replace($Text.ToLowerInvariant(), '[^\p{L}\p{Nd}]+', ' ')
-    $set = @{}
-    foreach ($w in ($temiz -split '\s+')) {
-        if ($w.Length -lt $MinUzunluk) { continue }
-        if ($script:BeyinDurdurmaKelimeleri -contains $w) { continue }
-        $w = Get-BeyinKokle -W $w
-        if ($w.Length -lt $MinUzunluk) { continue }
-        $set[$w] = $true
-    }
-    return @($set.psbase.Keys)
-}
 
-function Get-BeyinConceptIndex {
-    # Kavram notlarinin hafif indeksi. ONBELLEKLI.
-    #
-    # NEDEN ONBELLEK: bu fonksiyon UserPromptSubmit'ten cagriliyor, yani HER
-    # prompt'ta. 84 dosyayi her seferinde acmak 5 sn tavanini zorlar ve
-    # kullanicinin her mesajina gecikme ekler. Parmak izi = not sayisi + en
-    # yeni degisiklik zamani; degismediyse tek bir JSON okunur.
-    param([hashtable]$Paths)
-    $conceptDir = Join-Path $Paths.Compiled 'concepts'
-    if (-not (Test-Path -LiteralPath $conceptDir)) { return @() }
 
-    $dosyalar = @(Get-ChildItem -LiteralPath $conceptDir -Filter '*.md' -File -ErrorAction SilentlyContinue)
-    if ($dosyalar.Count -eq 0) { return @() }
 
-    $enYeni = ($dosyalar | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc.Ticks
-    # 'v2-' (2026-10-05): terimler artik ek soyucudan geciyor ve 'guncel' alani
-    # eklendi; eski onbellek ayni parmak iziyle bayat kalirdi.
-    $parmak = "v3-heading-$($dosyalar.Count)-$enYeni"
-    # UZANTI '.dat', '.json' DEGIL (2026-09-11).
-    #
-    # brain-cli vault'taki .json dosyalarini sema denetiminden geciriyor ve
-    # onbellekte tutulan kavram ozetlerinden biri GERCEK JSX kodu iceriyordu:
-    # 'style={{...}}'. Yer tutucu dedektoru bunu cozulmemis bir sablon sandi
-    # ve denetimi kirmiziya dusurdu - yanlis pozitif.
-    #
-    # Bu dosya MAKINE DURUMUDUR, denetlenecek bir not degil; icerigi de
-    # tamamen turetilmis (silinirse kendini yeniden kurar). Taranmayan bir
-    # uzantiya tasimak, tarayiciyi yaniltmadan onu kapsam disinda tutuyor.
-    $onbellek = Join-Path $Paths.ScrState 'kavram-indeks.dat'
 
-    if (Test-Path -LiteralPath $onbellek) {
-        try {
-            $o = Get-Content -LiteralPath $onbellek -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($o.parmak -eq $parmak -and $o.items) { return @($o.items) }
-        } catch { }
-    }
-
-    $items = New-Object System.Collections.Generic.List[object]
-    foreach ($f in $dosyalar) {
-        try {
-            # Yalniz BAS KISIM okunur: frontmatter + baslik + ilk paragraf.
-            # Tam govde eslesme icin gerekli degil ve maliyeti buyutur.
-            $ilk = @(Get-Content -LiteralPath $f.FullName -TotalCount 40 -Encoding UTF8 -ErrorAction SilentlyContinue)
-            if (-not $ilk) { continue }
-            $metin = $ilk -join "`n"
-
-            $baslik = ''
-            $m = [regex]::Match($metin, '(?m)^title:\s*"?([^"\r\n]+)"?\s*$')
-            if ($m.Success) { $baslik = $m.Groups[1].Value.Trim() }
-            if (-not $baslik) {
-                $m2 = [regex]::Match($metin, '(?m)^#\s+(.+)$')
-                if ($m2.Success) { $baslik = $m2.Groups[1].Value.Trim() }
-            }
-            if (-not $baslik) { $baslik = [IO.Path]::GetFileNameWithoutExtension($f.Name) }
-
-            # Govde: frontmatter'dan ve '# Baslik' satirindan SONRAKI ilk paragraf
-            $govde = ''
-            $fmSon = $metin.IndexOf("`n---", 4)
-            $kalan = if ($fmSon -gt 0) { $metin.Substring($fmSon + 4) } else { $metin }
-            foreach ($ln in ($kalan -split "`n")) {
-                $t = $ln.Trim()
-                if (-not $t -or $t.StartsWith('#') -or $t.StartsWith('---')) { continue }
-                $govde = $t
-                break
-            }
-
-            # TAZELIK (2026-10-05, hafiza-os kaynak-bagi fikrinin ucuz hali): notun
-            # 'updated' gunu enjeksiyon satirina yazilir; model eski bilgiyi
-            # guncel karardan ayirabilsin.
-            $guncel = ''
-            $mu = [regex]::Match($metin, '(?m)^updated:\s*"?(\d{4}-\d{2}-\d{2})')
-            if ($mu.Success) { $guncel = $mu.Groups[1].Value }
-            $chunkTerms = @()
-            if ($f.Length -le 1MB) {
-                $body = [IO.File]::ReadAllText($f.FullName) -replace '(?s)\A\uFEFF?---\r?\n.*?\r?\n---\r?\n', ''
-                $body = [regex]::Replace($body, $script:BeyinIlgiliBolumRx, '', $script:BeyinRxCIMS)
-                $chunkTerms = @(Split-BeyinHeadingChunks -Text $body | ForEach-Object { [pscustomobject]@{ terim=@(Get-BeyinKelimeler -Text $_) } })
-            }
-            $items.Add([pscustomobject]@{
-                dosya   = $f.Name
-                baslik  = $baslik
-                guncel  = $guncel
-                ozet    = $(if ($govde.Length -gt 240) { $govde.Substring(0, 240) } else { $govde })
-                # Baslik terimleri AYRI tutulur: baslikta gecen bir terim,
-                # govdede gecenden cok daha guclu bir alaka sinyalidir.
-                bterim  = @(Get-BeyinKelimeler -Text ($baslik + ' ' + [IO.Path]::GetFileNameWithoutExtension($f.Name)))
-                gterim  = @(Get-BeyinKelimeler -Text $govde)
-                parcalar = $chunkTerms
-            })
-        } catch { }
-    }
-
-    try {
-        Write-BeyinText -Path $onbellek -Text (@{ v = 1; parmak = $parmak; items = $items.ToArray() } | ConvertTo-Json -Depth 5 -Compress)
-    } catch { }
-    return @($items.ToArray())
-}
 
 # KULLANIM SONMESI (BB2, 2026-10-06; AgentSpace usage ledger + decay dersi).
 # 'beyin kullanim 14' (Pazar gorevi) .state\kullanim-sonme.dat yazar: son 14 gunde
@@ -2878,82 +2081,9 @@ function Get-BeyinConceptIndex {
 # taze not muaf). Kanca yolu yalniz bu dosyayi okur (ConvertFrom-Json yok, mtime
 # onbellekli). Esigi GECMIS adayin SIRASINI degistirir; esigi kendisi degistirmez.
 $script:BeyinSonmeOnbellek = $null; $script:BeyinSonmeDamga = 0
-function Get-BeyinKullanimSonme {
-    param([hashtable]$Paths)
-    $bos = @{}
-    try {
-        $ayar = 'acik'
-        try { $ayar = [string](Get-BeyinAyar 'BEYIN_SONME' (Get-BeyinAyarVars 'BEYIN_SONME')) } catch { }
-        if ($ayar -eq 'kapali') { return $bos }
-        $f = Join-Path $Paths.ScrState 'kullanim-sonme.dat'
-        if (-not (Test-Path -LiteralPath $f)) { return $bos }
-        $d = (Get-Item -LiteralPath $f).LastWriteTimeUtc.Ticks
-        if ($script:BeyinSonmeOnbellek -and $script:BeyinSonmeDamga -eq $d) { return $script:BeyinSonmeOnbellek }
-        $h = @{}
-        foreach ($s in [IO.File]::ReadAllLines($f)) {
-            $par = $s.Split([char]9)
-            if ($par.Count -lt 2) { continue }
-            $c = 0.0
-            if ([double]::TryParse($par[1], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$c) -and $c -gt 0 -and $c -lt 1) {
-                $h[$par[0].Trim([char]0xFEFF).ToLowerInvariant()] = $c
-            }
-        }
-        $script:BeyinSonmeOnbellek = $h; $script:BeyinSonmeDamga = $d
-        return $h
-    } catch { return $bos }
-}
 
-function Find-BeyinRelevantConcepts {
-    # Sorgu metnine en yakin kavramlari doner. Eslesme yoksa BOS dizi.
-    param(
-        [hashtable]$Paths,
-        [string]$Query,
-        [int]$EnFazla = 2,
-        [int]$Esik = 2,         # kac AYRI terim tutmali (baslik terimi 2 sayar)
-        [switch]$SonmeYok
-    )
-    $qt = @(Get-BeyinKelimeler -Text $Query)
-    if ($qt.Count -lt 2) { return @() }   # tek kelimelik prompt: sinyal yok
 
-    $idx = @(Get-BeyinConceptIndex -Paths $Paths)
-    if ($idx.Count -eq 0) { return @() }
 
-    $skorlu = New-Object System.Collections.Generic.List[object]
-    foreach ($it in $idx) {
-        $skor = 0; $tutan = @()
-        # Score one heading-bounded chunk at a time; unrelated sections cannot
-        # jointly satisfy the two-term relevance gate. Old caches remain readable.
-        $chunks = @([pscustomobject]@{terim=@($it.gterim)}) + @($it.parcalar | Where-Object { $_ })
-        foreach ($chunk in $chunks) {
-            $chunkScore = 0; $matched = @()
-            foreach ($t in $qt) {
-                if ($it.bterim -contains $t) { $chunkScore += 2; $matched += $t }
-                elseif ($chunk.terim -contains $t) { $chunkScore++; $matched += $t }
-            }
-            if ($chunkScore -gt $skor) { $skor=$chunkScore; $tutan=$matched }
-        }
-        # IKI KOSUL BIRDEN: hem agirlikli skor esigi hem EN AZ IKI AYRI TERIM.
-        #
-        # Tek basina skor esigi yetmiyor, cunku baslikta gecen bir terim 2 puan
-        # ediyor - yani TEK bir yaygin kelime esigi geciyordu. Olculdu: "bana
-        # bir kek tarifi ver" sorgusu, sirf 'tarifi' kelimesi yuzunden
-        # "MiniMax Music 3 Caption Tarifi" notunu getiriyordu.
-        #
-        # Iki ayri terim sarti bunu keser: gercek bir konu ortusmesinde birden
-        # fazla terim tutar, rastlantisal kelime eslesmesinde tutmaz.
-        if ($skor -ge $Esik -and $tutan.Count -ge 2) {
-            $skorlu.Add([pscustomobject]@{ Item = $it; Skor = $skor; Tutan = @($tutan) })
-        }
-    }
-    if ($skorlu.Count -eq 0) { return @() }
-    if (-not $SonmeYok) {
-        $sn = Get-BeyinKullanimSonme -Paths $Paths
-        if ($sn.Count -gt 0) {
-            foreach ($x in $skorlu) { $sk = ([string]$x.Item.dosya).ToLowerInvariant(); if ($sn.ContainsKey($sk)) { $x.Skor = [math]::Round($x.Skor * $sn[$sk], 2) } }
-        }
-    }
-    return @($skorlu.ToArray() | Sort-Object Skor -Descending | Select-Object -First $EnFazla)
-}
 
 function Get-BeyinTranscriptRoots {
     # Iki ajanin transkript kokleri. TEK KAYNAK: bu liste eskiden hem
@@ -3477,6 +2607,34 @@ function Stop-BeyinProcessTree {
     try { $pr = [System.Diagnostics.Process]::GetProcessById($ProcessId); if ($pr -and -not $pr.HasExited) { $pr.Kill() } } catch { }
 }
 
+function Invoke-BeyinGit {
+    param([string]$Vault = (Get-Location).Path, [Parameter(Mandatory = $true)][string[]]$ArgumentList, [ValidateRange(1,300)][int]$TimeoutSeconds = 15)
+    $git = (Get-Command git.exe -ErrorAction Stop).Source
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $git
+    $quote = { param($s) '"' + ([string]$s).Replace('"','\"') + '"' }
+    $psi.Arguments = '-C ' + (& $quote $Vault) + ' ' + (($ArgumentList | ForEach-Object { & $quote $_ }) -join ' ')
+    $psi.WorkingDirectory = $Vault
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $psi.StandardErrorEncoding = New-Object System.Text.UTF8Encoding($false)
+    $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+    $proc = $null
+    try {
+        $proc = [Diagnostics.Process]::Start($psi)
+        $proc.StandardInput.Close()
+        $outTask = $proc.StandardOutput.ReadToEndAsync(); $errTask = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
+            Stop-BeyinProcessTree -ProcessId $proc.Id
+            return @{ Ok = $false; TimedOut = $true; ExitCode = -2; Out = ''; Err = "git zaman asimi (${TimeoutSeconds}sn)" }
+        }
+        $proc.WaitForExit()
+        return @{ Ok = ($proc.ExitCode -eq 0); TimedOut = $false; ExitCode = $proc.ExitCode; Out = $outTask.Result; Err = $errTask.Result }
+    } catch { return @{ Ok = $false; TimedOut = $false; ExitCode = -3; Out = ''; Err = $_.Exception.Message } }
+    finally { if ($proc) { $proc.Dispose() } }
+}
+
 function Get-BeyinModelBackend {
     # Hangi arka uc kullanilacak. 'claude' | 'codex' | '' (hicbiri).
     $sec = $script:BeyinOzetleyici
@@ -3627,7 +2785,8 @@ function Get-BeyinFailDetail {
     # stderr ayiklamak gerekiyor. Yani buradaki yaklasim dogru, eksik olan
     # yalnizca dize listesiydi.
     # tr-TR: '(?i)' -match buyuk 'I' iceren mesajlari kacirir (RATE LIMIT). Test-BeyinMatch kultur-bagimsiz.
-    $kotaRx = 'usage limit|rate limit|quota|too many requests|429|overloaded|hit your [a-z]* ?limit|credit balance is too low|spend limit'
+    # 2026-11-30: "You've hit your 5-hour limit" '[a-z]*' ile eslesmiyordu (rakam+tire); 20 flush 'cikis-kodu' sayildi.
+    $kotaRx = 'usage limit|rate limit|quota|too many requests|429|overloaded|hit your [\w-]*\s?limit|credit balance is too low|spend limit'
     $kota = Test-BeyinMatch -Text $__metin -Pattern $kotaRx
     $parts = New-Object System.Collections.Generic.List[string]
     if ($errT) { $parts.Add('stderr: ' + $errT) }
@@ -4246,10 +3405,7 @@ function Get-BeyinTranscriptTime {
     return $sonuc
 }
 
-function Get-BeyinIsoNow {
-    # Vault semasi tam ISO-8601 + Z bekliyor: "2026-08-27T10:31:05.123Z"
-    return (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-}
+
 
 function New-BeyinNoteId {
     return 'brn_' + [guid]::NewGuid().ToString()
@@ -4611,15 +3767,7 @@ function Test-BeyinStateCompatible {
     return @{ Ok = ($bad.Count -eq 0); Checked = $checked; Mismatched = @($bad) }
 }
 
-function Test-BeyinInVault {
-    param([string]$Vault, [string]$Cwd)
-    if ([string]::IsNullOrWhiteSpace($Cwd)) { return $false }
-    try {
-        $v = (Resolve-Path -LiteralPath $Vault -ErrorAction Stop).Path.TrimEnd('\')
-        $c = (Resolve-Path -LiteralPath $Cwd -ErrorAction Stop).Path.TrimEnd('\')
-        return ($c -eq $v) -or $c.StartsWith($v + '\', [StringComparison]::OrdinalIgnoreCase)
-    } catch { return $false }
-}
+
 
 # ============================================================================
 # MAKBUZ  (Faz 1A, 2026-09-15)
@@ -4669,64 +3817,7 @@ function ConvertTo-BeyinMakbuzYol {
     return (Split-Path -Leaf $Path)
 }
 
-function Write-BeyinMakbuz {
-    # Tek satir makbuz. Asla firlatmaz. Dosya: makbuz\YYYY-MM-DD.jsonl (yerel gun).
-    param(
-        $Paths,
-        [string]$Script,
-        [string]$Outcome,
-        [string]$Agent = '',
-        [string]$Model = '',
-        [string]$Key = '',
-        [string]$Reason = '',
-        [string]$Src = '',
-        [object[]]$Files = @(),
-        [int]$Budget = 0,
-        [string[]]$Concepts = @(),
-        [long]$DurationMs = 0,
-        [string]$Note = ''
-    )
-    try {
-        if (-not $Paths -or -not $Paths.Makbuz) { return }
-        if (-not $Agent) { $Agent = Get-BeyinAgent }
-        if (-not $Src) {
-            $Src = if ($env:BEYIN_KAYNAK) { [string]$env:BEYIN_KAYNAK }
-                   elseif ($env:BEYIN_AGENT) { 'hook' }
-                   else { 'cli' }
-        }
-        $mkFiles = New-Object System.Collections.Generic.List[object]
-        foreach ($f in @($Files)) {
-            if ($null -eq $f) { continue }
-            $mkFiles.Add([ordered]@{ p = [string]$f.p; b = [long]$f.b; a = [long]$f.a })
-        }
-        $mkNote = [string]$Note
-        if ($mkNote.Length -gt 300) { $mkNote = $mkNote.Substring(0, 300) }
-        $satir = [ordered]@{
-            v        = 1
-            ts       = (Get-Date).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-            script   = [string]$Script
-            src      = [string]$Src
-            agent    = [string]$Agent
-            model    = [string]$Model
-            key      = [string]$Key
-            reason   = [string]$Reason
-            outcome  = [string]$Outcome
-            ms       = [long]$DurationMs
-            budget   = [int]$Budget
-            files    = @($mkFiles.ToArray())
-            concepts = @($Concepts | Where-Object { $_ } | ForEach-Object { [string]$_ })
-            note     = $mkNote
-        }
-        $mkSatir = (ConvertTo-Json -InputObject $satir -Compress -Depth 5) -replace '\r?\n', ' '
-        $mkDir = $Paths.Makbuz
-        if (-not (Test-Path -LiteralPath $mkDir)) { New-Item -ItemType Directory -Force -Path $mkDir | Out-Null }
-        $mkDosya = Join-Path $mkDir ((Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) + '.jsonl')
-        $mkEnc = New-Object System.Text.UTF8Encoding($false)
-        Invoke-BeyinWithLock -LockPath (Join-Path $mkDir 'makbuz.lock') -TimeoutSeconds 2 -Action {
-            [System.IO.File]::AppendAllText($mkDosya, $mkSatir + "`n", $mkEnc)
-        }
-    } catch { }
-}
+
 
 function Read-BeyinMakbuz {
     # Son N gunun makbuz satirlari (PSCustomObject). Bozuk satir atlanir.
@@ -4835,57 +3926,13 @@ function Get-BeyinNiyet {
 # kayitlar handoff\arsiv altina tasinir. Turetilmis gorunum:
 # 10-command-center\aktarimlar.md (her mutasyonda yeniden yazilir).
 # ============================================================================
-function Test-BeyinHandoffId {
-    param([string]$Id)
-    return [bool]($Id -and $Id -match '^\d{8}T\d{6}-[a-f0-9]{4}$')
-}
 
-function Get-BeyinHandoff {
-    param([hashtable]$Paths, [string]$Id)
-    if (-not (Test-BeyinHandoffId -Id $Id)) { return $null }
-    foreach ($dir in @($Paths.Handoff, (Join-Path $Paths.Handoff 'arsiv'))) {
-        $f = Join-Path $dir "$Id.json"
-        if (Test-Path -LiteralPath $f) {
-            try { return (Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
-        }
-    }
-    return $null
-}
 
-function Set-BeyinHandoff {
-    # Yazar ve @{ Ok; Hata } doner. Asla firlatmaz.
-    param([hashtable]$Paths, $Kayit)
-    try {
-        if (-not (Test-BeyinHandoffId -Id ([string]$Kayit.id))) { return @{ Ok = $false; Hata = "gecersiz kimlik: $($Kayit.id)" } }
-        New-Item -ItemType Directory -Force -Path $Paths.Handoff -ErrorAction Stop | Out-Null
-        $f = Join-Path $Paths.Handoff "$($Kayit.id).json"
-        $archived = Join-Path (Join-Path $Paths.Handoff 'arsiv') "$($Kayit.id).json"
-        if (-not (Test-Path -LiteralPath $f) -and (Test-Path -LiteralPath $archived)) { $f = $archived }
-        Write-BeyinText -Path $f -Text (ConvertTo-Json -InputObject $Kayit -Depth 4 -Compress)
-        if (-not (Test-Path -LiteralPath $f)) { return @{ Ok = $false; Hata = 'dosya olusmadi' } }
-        return @{ Ok = $true; Hata = '' }
-    } catch { return @{ Ok = $false; Hata = $_.Exception.Message } }
-}
 
-function Get-BeyinHandoffListe {
-    # Acik kayitlar (ts'ye gore eski->yeni); -Hepsi ile arsiv dahil kapalilar da.
-    param([hashtable]$Paths, [switch]$Hepsi)
-    $liste = New-Object System.Collections.Generic.List[object]
-    $dirs = @($Paths.Handoff)
-    if ($Hepsi) { $dirs += (Join-Path $Paths.Handoff 'arsiv') }
-    foreach ($dir in $dirs) {
-        if (-not (Test-Path -LiteralPath $dir)) { continue }
-        foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
-            try {
-                $o = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-                if (-not $o -or -not $o.id -or -not $o.question) { continue }
-                if (-not $Hepsi -and $o.status -eq 'tamam') { continue }
-                $liste.Add($o)
-            } catch { }
-        }
-    }
-    return @($liste | Sort-Object -Property ts)
-}
+
+
+
+
 
 function Get-BeyinHandoffBayat {
     # Selection only. Labels are not paths; do not guess a real project's location.
@@ -4970,12 +4017,24 @@ function Get-BeyinHandoffTriyaj {
                 elseif ([string]$h.ts -lt [string]$sonDevir["$($h.to)|$($h.from.project)"]) { $neden = 'yerine daha yeni devir geldi' }
                 elseif ($gun -gt 7) { $neden = 'bayat devir (7 gunden eski)' }
             }
+            'bilgi' {
+                # 2026-11-30: durum/ilerleme raporu turu - yanit beklemez, alici gorunce kapanir
+                if ($gordu) { $neden = 'bilgi teslim edildi' }
+                elseif ($gun -gt 7) { $neden = 'bayat bilgi (7 gunden eski)' }
+            }
             'yanit' {
                 if ($gordu) { $neden = 'yanit teslim edildi' }
                 elseif ($gun -gt 7) { $neden = 'bayat yanit (7 gunden eski)' }
             }
             default {
-                if ($gordu -and $gun -gt 3) { $neden = 'teslim edildi, 3 gundur kapatilmadi' }
+                # 2026-11-30 (olculdu: 97 acik, 83'u Codex durum raporu, 4'u '--help'): yardim bayragi
+                # metin sanilip kaydedilen bos mesaj hemen; soru isareti tasimayan durum raporu 2 gunde kapanir.
+                $q = ([string]$h.question).Trim()
+                if ($q -match '^(-{1,2}|/)?(help|h|\?|yardim)$' -or $q.Length -lt 3) { $neden = 'bos/yardim cagrisi (mesaj degil)' }
+                # gorulmemis mesaj erken kapanmaz: alici hic gormeden kaybolmasin (teslim edildiyse 2 gun, edilmediyse 7 gun)
+                # yalniz Codex durum raporu; istek kelimesi tasiyan mesaj (Turkce soru isaretsiz yazilir) KALIR
+                elseif ($q -notmatch '\?' -and [string]$h.from.agent -eq 'codex' -and -not (Test-BeyinMatch -Text $q -Pattern 'l[uü]tfen|yap|bak|kontrol|onay|bekl[iİı]y|karar|soru|gerek|[iİı]ster|yan[ıiİ]tla|cevap') -and (($gordu -and $gun -gt 2) -or $gun -gt 7)) { $neden = 'bilgi raporu (soru yok), teslim edildi ya da 7 gunden eski' }
+                elseif ($gordu -and $gun -gt 3) { $neden = 'teslim edildi, 3 gundur kapatilmadi' }
                 elseif (-not $gordu -and $gun -gt 14) { $neden = 'bayat (14 gundur teslim edilemedi)' }
             }
         }
@@ -5005,116 +4064,8 @@ function Invoke-BeyinHandoffTopla {
     return $r
 }
 
-function Get-BeyinHandoffAcik {
-    # Hedef ajana (ve istenirse projeye) gore acik aktarimlar.
-    # -KonumProje: oturumun BULUNDUGU projenin adi (vault icinde de verilir). -Hedef'li bir mesaj
-    # yalniz o projede gosterilir; eskiden vault icinde ($Proje bos) bu suzgec hic uygulanmiyor,
-    # baska projeye yazilmis mesaj Beyin oturumuna dusuyordu (canli olculdu 2026-10-08).
-    # -Isci / -OturumKey (2026-10-12, takim modu, sema v3): isci oturumu (AGENTCHEF_TEAM_TASK)
-    # YALNIZ kendi kartina (toWorker) ya da kendi oturumuna (toSession) adresli mesaji alir;
-    # genel '-Kime codex' mesaji 4 isciye birden dusmesin. Isci olmayan oturum toWorker'li
-    # mesaji ALMAZ, toSession'li mesaji yalniz kendi anahtariysa alir. v2 kayitlar degismez.
-    param([hashtable]$Paths, [string]$Kime = '', [string]$Proje = '', [string]$KonumProje = '', [string]$Isci = '', [string]$OturumKey = '')
-    $acik = @(Get-BeyinHandoffListe -Paths $Paths)
-    if ($Kime)  { $acik = @($acik | Where-Object { [string]$_.to -eq $Kime }) }
-    $acik = @($acik | Where-Object {
-        $tw = $(if ($_.PSObject.Properties['toWorker'])  { [string]$_.toWorker }  else { '' })
-        $ts = $(if ($_.PSObject.Properties['toSession']) { [string]$_.toSession } else { '' })
-        if ($Isci) { ($tw -and $tw -eq $Isci) -or ($ts -and $OturumKey -and $ts -eq $OturumKey) }
-        else { (-not $tw) -and ((-not $ts) -or ($OturumKey -and $ts -eq $OturumKey)) }
-    })
-    $konum = $(if ($KonumProje) { $KonumProje } else { $Proje })
-    if ($konum) {
-        $acik = @($acik | Where-Object {
-            $hp = $(if ($_.PSObject.Properties['toProject']) { [string]$_.toProject } else { '' })
-            (-not $hp) -or $hp -eq '*' -or [string]::Equals($hp, $konum, [StringComparison]::OrdinalIgnoreCase)
-        })
-    }
-    # TESLIM SUZGECI (2026-10-07): eskiden vault disinda yalniz from.project == bu proje
-    # gosteriliyordu; bir ajana ACIKCA yazilmis mesaj, gonderenin klasoru farkliysa HIC
-    # ulasmiyordu (olculdu: Claude'un Beyin/agentchef etiketli iki aktarimini codex-chef
-    # klasorundeki Codex hic gormedi). Simdi: devir yalniz kendi projesinde; diger turler
-    # toProject verilmisse yalniz o projede, verilmemisse ('' ya da '*') her yerde.
-    if ($Proje) {
-        $acik = @($acik | Where-Object {
-            $hp = $(if ($_.PSObject.Properties['toProject']) { [string]$_.toProject } else { '' })
-            if ([string]$_.kind -eq 'devir') { [string]$_.from.project -eq $Proje }
-            elseif ($hp -and $hp -ne '*') { $hp -eq $Proje }
-            else { $true }
-        })
-    }
-    return $acik
-}
 
-function Update-BeyinAktarimlarMd {
-    # Turetilmis gorunum + arsivleme. Kuratorlu alana yazmaz (10-command-center turetilmis dosya).
-    param([hashtable]$Paths)
-    $r = @{ Ok = $false; Yol = ''; Acik = 0; Kapali = 0 }
-    try {
-        # 7 gunden eski kapali kayitlari arsive tasi
-        $arsiv = Join-Path $Paths.Handoff 'arsiv'
-        if (Test-Path -LiteralPath $Paths.Handoff) {
-            foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Handoff -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
-                try {
-                    $o = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
-                    if ($o.status -ne 'tamam' -or -not $o.doneTs) { continue }
-                    $dts = [datetime]::Parse([string]$o.doneTs, [Globalization.CultureInfo]::InvariantCulture)
-                    if (((Get-Date) - $dts).TotalDays -gt 7) {
-                        New-Item -ItemType Directory -Force -Path $arsiv | Out-Null
-                        Move-Item -LiteralPath $f.FullName -Destination (Join-Path $arsiv $f.Name) -Force
-                    }
-                } catch { }
-            }
-        }
-        $hepsi = @(Get-BeyinHandoffListe -Paths $Paths -Hepsi)
-        $acik = @($hepsi | Where-Object { $_.status -ne 'tamam' })
-        $kapali = @($hepsi | Where-Object { $_.status -eq 'tamam' } | Sort-Object -Property doneTs -Descending | Select-Object -First 30)
-        $r.Acik = $acik.Count; $r.Kapali = $kapali.Count
-        $inv = [Globalization.CultureInfo]::InvariantCulture
-        # Guvenilmez metin vault notuna yaziliyor: tablo ayiricisi, satir sonu, wikilink ve
-        # HTML acilisi notrlestirilir (Obsidian'da baglanti/etiket uretmesin).
-        function Kisa([string]$T, [int]$N) { $t = [string]$T; if ($t.Length -gt $N) { $t = $t.Substring(0, $N - 3) + '...' }; return ((($t -replace '\|', '/') -replace '\r?\n', ' ') -replace '\[\[', '[ [' -replace '\]\]', '] ]' -replace '<', '&lt;') }
-        function Zaman([string]$T) { try { return ([datetime]::Parse($T, $inv)).ToString('yyyy-MM-dd HH:mm', $inv) } catch { return '' } }
-        # v3 (takim): isciden gelen 'codex/TASK-012', isciye giden 'codex@TASK-012'.
-        function Taraf($H) {
-            $f = [string]$H.from.agent; if ($H.from.PSObject.Properties['worker'] -and $H.from.worker) { $f += '/' + [string]$H.from.worker }
-            $t = [string]$H.to; if ($H.PSObject.Properties['toWorker'] -and $H.toWorker) { $t += '@' + [string]$H.toWorker }
-            return "$f -> $t"
-        }
-        $sb = New-Object System.Text.StringBuilder
-        [void]$sb.AppendLine('---')
-        [void]$sb.AppendLine('type: "derived"')
-        [void]$sb.AppendLine('title: "Ajanlar arasi aktarimlar"')
-        [void]$sb.AppendLine("updated: `"$((Get-Date).ToString('o', $inv))`"")
-        [void]$sb.AppendLine('---')
-        [void]$sb.AppendLine('# Ajanlar arasi aktarimlar')
-        [void]$sb.AppendLine('')
-        [void]$sb.AppendLine('> **Turetilmis dosya** - `beyin aktar` her kayit/kapatmada yeniden yazar; elle duzenleme. Kaynak: `motor/scripts/.state/handoff/`.')
-        [void]$sb.AppendLine('> Kaydet: `beyin aktar "soru" -Kime claude|codex` - kapat: `beyin aktar -Tamam <id>`')
-        [void]$sb.AppendLine('')
-        [void]$sb.AppendLine("## Acik ($($acik.Count))")
-        [void]$sb.AppendLine('')
-        if ($acik.Count -eq 0) { [void]$sb.AppendLine('(acik aktarim yok)') }
-        else {
-            [void]$sb.AppendLine('| Kimlik | Kimden -> Kime | Proje | Zaman | Soru / handoff | Kanit | Sonraki |')
-            [void]$sb.AppendLine('| --- | --- | --- | --- | --- | --- | --- |')
-            foreach ($h in $acik) { [void]$sb.AppendLine("| ``$($h.id)`` | $(Taraf $h) |$(Kisa $h.from.project 24) | $(Zaman $h.ts) | $(Kisa $h.question 220) | $(Kisa $h.evidence 120) | $(Kisa $h.next 120) |") }
-        }
-        [void]$sb.AppendLine('')
-        [void]$sb.AppendLine("## Kapali (son $($kapali.Count))")
-        [void]$sb.AppendLine('')
-        if ($kapali.Count -eq 0) { [void]$sb.AppendLine('(henuz kapanan yok)') }
-        else {
-            [void]$sb.AppendLine('| Kimlik | Kimden -> Kime | Proje | Kapatan | Kapanis | Soru / handoff |')
-            [void]$sb.AppendLine('| --- | --- | --- | --- | --- | --- |')
-            foreach ($h in $kapali) { [void]$sb.AppendLine("| ``$($h.id)`` | $(Taraf $h) |$(Kisa $h.from.project 24) | $($h.doneBy) | $(Zaman $h.doneTs) | $(Kisa $h.question 160) |") }
-        }
-        $yol = Join-Path (Join-Path $Paths.Vault '10-command-center') 'aktarimlar.md'
-        Write-BeyinText -Path $yol -Text $sb.ToString()
-        $r.Yol = $yol; $r.Ok = (Test-Path -LiteralPath $yol)
-    } catch { }
-    return $r
-}
+
 
 function Add-BeyinHandoff {
     param([hashtable]$Paths, [string]$Metin, [string]$Kime, [string]$Kanit = '', [string]$Kapsam = '', [string]$Risk = '',
@@ -5166,7 +4117,8 @@ function Add-BeyinHandoffCore {
     $sinir = @{ question = 600; evidence = 300; scope = 300; risk = 300; next = 300 }
     $alanlar = [ordered]@{}
     foreach ($ad in @($hamAlan.Keys)) {
-        $deger = ([string]$hamAlan[$ad] -replace '\s+', ' ').Trim()
+        $private = Remove-BeyinPrivate -Text ([string]$hamAlan[$ad]) -Vault $Paths.Vault
+        $deger = ([string]$private.Text -replace '\s+', ' ').Trim()
         if ($deger) {
             $prot = Protect-BeyinSecrets -Text $deger -Vault $Paths.Vault
             if ([int]$prot.Failed -gt 0) { $r.Kod = 'REDAKSIYON_DUSTU'; $r.Hata = "$($prot.Failed) desen uygulanamadi"; return $r }
@@ -5213,37 +4165,9 @@ function Add-BeyinHandoffCore {
     return $r
 }
 
-function Get-BeyinHandoffState {
-    param($Kayit)
-    if ($Kayit.PSObject.Properties['a2aStatus'] -and $Kayit.a2aStatus) { return [string]$Kayit.a2aStatus }
-    if ($Kayit.status -eq 'tamam') { return 'completed' }
-    return 'submitted'
-}
 
-function Set-BeyinHandoffState {
-    param([hashtable]$Paths, [string]$Id,
-          [ValidateSet('submitted','working','input-required','completed','failed','canceled')][string]$State,
-          [string]$Agent = '', [string]$DoneBy = '')
-    if (-not (Test-Path -LiteralPath $Paths.Handoff)) { return $false }
-    if (-not $Agent) { $Agent = Get-BeyinAgent }
-    Invoke-BeyinWithLock -LockPath (Join-Path $Paths.Handoff 'events.lock') -Action {
-        $h = Get-BeyinHandoff -Paths $Paths -Id $Id
-        if (-not $h -or $h.to -ne $Agent) { return $false }
-        $current = Get-BeyinHandoffState $h
-        if ($current -eq $State) { return $true }
-        if ($current -in @('completed','failed','canceled') -or $State -eq 'submitted') { return $false }
-        $h | Add-Member -NotePropertyName a2aStatus -NotePropertyValue $State -Force
-        if ($State -in @('completed','failed','canceled')) {
-            $h.status = 'tamam'
-            # Older channel notices omit completion metadata on the JSON object.
-            $h | Add-Member -NotePropertyName doneBy -NotePropertyValue $(if ($DoneBy) { $DoneBy } else { $Agent }) -Force
-            $h | Add-Member -NotePropertyName doneTs -NotePropertyValue (Get-BeyinIsoNow) -Force
-        } else { $h.status = 'acik' }
-        $ok = [bool](Set-BeyinHandoff -Paths $Paths -Kayit $h).Ok
-        if ($ok) { Write-BeyinMakbuz -Paths $Paths -Script 'aktar' -Outcome $(if ($h.status -eq 'tamam') { 'KAPANDI' } else { 'DURUM' }) -Agent $Agent -Note "$Id $State" }
-        return $ok
-    }
-}
+
+
 
 function Read-BeyinHandoff {
     param([hashtable]$Paths, [string]$Id, [string]$Agent = '')
@@ -5267,10 +4191,14 @@ function Read-BeyinHandoff {
 function Get-BeyinAtaZinciri {
     # Verilen PID'den yukari ata zinciri: @(@{ Pid; Ad }) (kendisi dahil). CIM, seviye basina ~40 ms.
     param([int]$ProcessId = $PID, [int]$Derinlik = 8)
+    # 2026-11-30 (olculdu): seviye basina CIM sorgusu ~500 ms, 8 seviye 4-7 sn; session-start 15 sn
+    # tavanini bu yuzden asiyordu. Simdi TEK sorgu (~0.5-1 sn) alinip zincir bellekte yurunur.
     $z = New-Object System.Collections.Generic.List[object]
+    $tum = @{}
+    try { foreach ($q in @(Get-CimInstance -ClassName Win32_Process -Property ProcessId, ParentProcessId, Name -ErrorAction Stop)) { $tum[[int]$q.ProcessId] = $q } } catch { return $z }
     $cur = $ProcessId
     for ($i = 0; $i -lt $Derinlik -and $cur -gt 0; $i++) {
-        try { $w = Get-CimInstance Win32_Process -Filter "ProcessId = $cur" -ErrorAction Stop } catch { break }
+        $w = $tum[[int]$cur]
         if (-not $w) { break }
         $z.Add(@{ Pid = [int]$w.ProcessId; Ad = [string]$w.Name })
         $ust = [int]$w.ParentProcessId
@@ -5323,54 +4251,13 @@ function Get-BeyinKorunanPid {
 # listesi vardi: acilista gosterilen ilk arac cagrisinda tekrar geliyordu, paralel arac
 # cagrilari ayni mesaji iki kez veriyordu (kod incelemesi, 2026-10-07).
 # ============================================================================
-function Get-BeyinTeslimDizini {
-    param([hashtable]$Paths, [string]$SessionKey)
-    return (Join-Path (Join-Path $Paths.ScrState 'handoff-teslim') $SessionKey)
-}
 
-function Get-BeyinTeslimEdilen {
-    # Bu oturumda gosterilmis aktarim kimlikleri (isaret dosyalari).
-    param([hashtable]$Paths, [string]$SessionKey)
-    try {
-        $d = Get-BeyinTeslimDizini -Paths $Paths -SessionKey $SessionKey
-        if (-not (Test-Path -LiteralPath $d)) { return @() }
-        return @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.damga' } | ForEach-Object { $_.Name })
-    } catch { return @() }
-}
 
-function Request-BeyinTeslimHakki {
-    # $true: isaret bu cagriyla olusturuldu, goster. $false: baskasi zaten gosterdi ya da hata.
-    param([hashtable]$Paths, [string]$SessionKey, [string]$Id)
-    try {
-        if (-not (Test-BeyinHandoffId -Id $Id) -or -not $SessionKey) { return $false }
-        $d = Get-BeyinTeslimDizini -Paths $Paths -SessionKey $SessionKey
-        New-Item -ItemType Directory -Force -Path $d -ErrorAction Stop | Out-Null
-        $fs = [IO.File]::Open((Join-Path $d $Id), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-        $fs.Dispose()
-        return $true
-    } catch { return $false }
-}
 
-function Close-BeyinHandoff {
-    # Acik aktarimi kapatir (status=tamam). Zaten kapaliysa $false.
-    param([hashtable]$Paths, [string]$Id, [string]$DoneBy = '', [string]$Agent = '')
-    try {
-        $h = Get-BeyinHandoff -Paths $Paths -Id $Id
-        if (-not $h -or [string]$h.status -ne 'acik') { return $false }
-        if (-not $Agent) {
-            # A single-shot self-devir is consumed by the memory engine on
-            # behalf of its stored owner, including cross-agent summarizers.
-            # Ordinary messages and explicit callers retain recipient checks.
-            if ($h.kind -eq 'devir' -and $h.to -in @('claude','codex') -and $h.from.agent -eq $h.to) { $Agent = [string]$h.to }
-            else { $Agent = Get-BeyinAgent }
-        }
-        if (-not (Set-BeyinHandoffState -Paths $Paths -Id $Id -State completed -Agent $Agent -DoneBy $DoneBy)) { return $false }
-        # Any successful status change must refresh the derived view. session-start
-        # closes one-shot handoffs here, outside the CLI's explicit refresh path.
-        $null = Update-BeyinAktarimlarMd -Paths $Paths
-        return $true
-    } catch { return $false }
-}
+
+
+
+
 
 function Get-BeyinDevirMetni {
     # Flush ozetindeki '**Devir:**' bolumu (sonraki '**Baslik:**' satirina ya da sona kadar).
@@ -5490,55 +4377,12 @@ function Sync-BeyinPanoBrifing {
 # TAM eslesir ('onaylamam TASK-1' ya da 'onayla TASK-1 ve digeri' onay DEGILDIR). Kimlik harf/rakamla BITER: sondaki
 # nokta kimlige yapismaz. Cagiran yalniz kullanicinin KENDI mesajini verir (sentetik turlar disarida kalir).
 $script:BeyinOnayKartRx = 'TASK-[A-Za-z0-9](?:[A-Za-z0-9-]{0,46}[A-Za-z0-9])?'
-function Get-BeyinOnayKomutlari([string]$Metin) {
-    $L = New-Object System.Collections.Generic.List[object]
-    if (-not $Metin) { return ,$L }
-    $q1 = '["''\u201C\u2018]?'; $q2 = '["''\u201D\u2019]?'
-    $kart = $script:BeyinOnayKartRx
-    $rxOnay = "(?im)^[ \t]*$q1[ \t]*onayla[ \t]+($kart(?:[ \t]*,?[ \t]*$kart)*)[ \t]*[.!]?[ \t]*$q2[ \t]*[.!]?[ \t]*\r?$"
-    foreach ($m in [regex]::Matches($Metin, $rxOnay)) {
-        foreach ($t in [regex]::Matches($m.Groups[1].Value, "(?i)$kart")) { $L.Add(@{ Tur = 'onayla'; Id = $t.Value.ToUpperInvariant() }) }
-    }
-    $rxTakim = "(?im)^[ \t]*$q1[ \t]*(?:takim[ \t]+)?(baslat|birlestir)[ \t]+([A-Za-z0-9](?:[A-Za-z0-9._-]{1,62}[A-Za-z0-9])?)[ \t]*[.!]?[ \t]*$q2[ \t]*[.!]?[ \t]*\r?$"
-    foreach ($m in [regex]::Matches($Metin, $rxTakim)) { $L.Add(@{ Tur = $m.Groups[1].Value.ToLowerInvariant(); Id = $m.Groups[2].Value }) }
-    return ,$L
-}
-function Test-BeyinOnayKimligi {
-    param([string]$Id, [string]$Tur = '')
-    if (-not $Tur) { return [bool]($Id -cmatch ('^' + ($script:BeyinOnayKartRx -creplace 'a-z', '') + '$')) }   # buyuk harfli kart kimligi (TASK-12, TASK-VP-TR2)
-    if ($Tur -ne 'baslat' -and $Tur -ne 'birlestir') { return $false }
-    return [bool]($Id -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$')
-}
 
-function Get-BeyinOnayYolu {
-    param([hashtable]$Paths, [string]$Id, [string]$Tur = '')
-    $dir = Join-Path $Paths.ScrState 'approvals'
-    if ($Tur) { return (Join-Path $dir "$Id.$Tur.json") }
-    return (Join-Path $dir "$Id.json")
-}
 
-function Add-BeyinOnay {
-    param([hashtable]$Paths, [string]$TaskId, [string]$Kanal = 'sohbet', [string]$Ajan = '', [string]$Session = '', [string]$Tur = '')
-    $r = @{ Ok = $false; Hata = ''; Yol = '' }
-    try {
-        if ($Tur -and $Tur -ne 'baslat' -and $Tur -ne 'birlestir') { $r.Hata = "gecersiz onay turu: $Tur"; return $r }
-        if (-not (Test-BeyinOnayKimligi -Id $TaskId -Tur $Tur)) { $r.Hata = $(if ($Tur) { "gecersiz kosu kimligi: $TaskId" } else { "gecersiz kart kimligi: $TaskId" }); return $r }
-        $dir = Join-Path $Paths.ScrState 'approvals'
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $inv = [Globalization.CultureInfo]::InvariantCulture
-        if ($Tur) {
-            $o = [ordered]@{ v = 2; taskId = $TaskId; runId = $TaskId; tur = $Tur; nonce = [guid]::NewGuid().ToString('N').Substring(0, 12); approvedAt = (Get-Date).ToString('o', $inv)
-                             kanal = $Kanal; ajan = $Ajan; session = $Session; kullanildi = ''; kullanan = '' }
-        } else {
-            $o = [ordered]@{ v = 1; taskId = $TaskId; nonce = [guid]::NewGuid().ToString('N').Substring(0, 12); approvedAt = (Get-Date).ToString('o', $inv)
-                             kanal = $Kanal; ajan = $Ajan; session = $Session; kullanildi = ''; kullanan = '' }
-        }
-        $f = Get-BeyinOnayYolu -Paths $Paths -Id $TaskId -Tur $Tur
-        Write-BeyinText -Path $f -Text (ConvertTo-Json -InputObject $o -Compress)
-        $r.Ok = [bool](Test-Path -LiteralPath $f); $r.Yol = $f
-    } catch { $r.Hata = $_.Exception.Message }
-    return $r
-}
+
+
+
+
 
 function Get-BeyinOnay {
     # Gecerli (Gun icinde, kullanilmamis) onay kaydi ya da $null.
@@ -5773,6 +4617,8 @@ function Update-BeyinPanoMd {
         $tum = @($(if ($st) { $st.tasks } else { @() }))
         function Kisa([string]$T, [int]$N) { $t = [string]$T; if ($t.Length -gt $N) { $t = $t.Substring(0, $N - 3) + '...' }; return ($t -replace '\|', '/') -replace '\r?\n', ' ' }
         function Zaman([string]$T) { if (-not $T) { return '-' }; try { return ([datetime]::Parse($T, $inv)).ToLocalTime().ToString('MM-dd HH:mm', $inv) } catch { return $T } }
+
+
         $sb = New-Object System.Text.StringBuilder
         [void]$sb.AppendLine('---')
         [void]$sb.AppendLine('type: "derived"')
@@ -6080,21 +4926,10 @@ function Update-BeyinTakimMd {
 # edilmez (maskesiz metin sizmaz) ve engine.log'a dusulur. Sayaclar makbuz notu icin.
 $script:BeyinMaskeSayac = 0
 $script:BeyinMaskeDusen = 0
-function Protect-BeyinBlok {
-    param([string]$Text, [string]$Vault = '', [string]$Ad = 'blok')
-    if ([string]::IsNullOrEmpty($Text)) { return $Text }
-    $pr = Protect-BeyinSecrets -Text $Text -Vault $Vault
-    if ([int]$pr.Failed -gt 0) {
-        $script:BeyinMaskeDusen++
-        if ($Vault) { try { Write-BeyinLog -Vault $Vault -Message "maske: '$Ad' blogu dusuruldu (uygulanamayan desen: $($pr.FailedPatterns))" } catch { } }
-        return $null
-    }
-    $script:BeyinMaskeSayac += [int]$pr.Redactions
-    return [string]$pr.Text
-}
+
 
 function Get-BeyinKaynakOzeti {
-    param([hashtable]$Paths, [int]$CommitEsik = 85, [int]$BostaDk = 120, [string]$SessionKey = '', [int]$OnbellekDk = 10, [switch]$SaltOkunur)
+    param([hashtable]$Paths, [int]$CommitEsik = 95, [int]$BostaDk = 120, [string]$SessionKey = '', [int]$OnbellekDk = 10, [switch]$SaltOkunur)
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $r = @{ Ok = $false; CommitYuzde = -1; CommitGB = 0.0; CommitTavanGB = 0.0; BosRamGB = -1.0; OnerilenAjan = 0; OlcumYasiDk = 0; BostaOturum = 0; AktifOturum = 0; Esik = $false; Satir = ''; Ms = 0 }
     try {
@@ -6109,7 +4944,7 @@ function Get-BeyinKaynakOzeti {
                 $o = Get-Content -LiteralPath $onbF -Raw -Encoding UTF8 | ConvertFrom-Json
                 $ots = [datetime]::Parse([string]$o.ts, [Globalization.CultureInfo]::InvariantCulture)
                 $yasDk = ((Get-Date) - $ots).TotalMinutes
-                if ($yasDk -ge 0 -and $yasDk -lt $OnbellekDk) { $onb = $o; $r.OlcumYasiDk = [int]$yasDk }
+                if ($OnbellekDk -gt 0 -and $yasDk -ge 0 -and $yasDk -lt ([math]::Min(2,$OnbellekDk))) { $onb = $o; $r.OlcumYasiDk = [int]$yasDk }
             } catch { }
         }
         if ($onb) {
@@ -6154,13 +4989,13 @@ function Get-BeyinKaynakOzeti {
         # ONERILEN ES ZAMANLI AJAN (2026-10-19): tek formul Get-BeyinKapasiteOneri - merkez "N ajana yer var",
         # bekci ve AgentChef takim kosusu (kapasite.json) AYNI sayiyi okur. Eski formul (bos RAM GB, 2-6) commit
         # %88'de bile 4 oneriyordu; artik commit esigi asildiysa 0-1.
-        $ko = Get-BeyinKapasiteOneri -CommitYuzde $r.CommitYuzde -BosRamGB $r.BosRamGB -CommitEsik $CommitEsik
+        $ko = Get-BeyinKapasiteOneri -CommitYuzde $r.CommitYuzde -BosRamGB $r.BosRamGB -CommitEsik 95 -CommitGB $r.CommitGB -CommitTavanGB $r.CommitTavanGB
         $r.OnerilenAjan = $ko.Onerilen; $r.OneriNeden = $ko.Neden; $r.KapasiteTavan = $ko.Tavan
         if ($r.Ok -and $Paths -and $Paths.ScrState -and -not $SaltOkunur) { try { Write-BeyinKapasite -Paths $Paths -Kaynak $r } catch { } }
-        $r.Esik = (($r.CommitYuzde -ge $CommitEsik) -or ($r.BostaOturum -ge 5))
+        $r.Esik = (($r.CommitYuzde -ge 95) -or ($r.BosRamGB -lt 4) -or ($r.BostaOturum -ge 5))
         if ($r.Esik) {
             $saat = [math]::Round($BostaDk / 60.0, 1)
-            $r.Satir = "[Hafiza] UYARI kaynak: commit %$($r.CommitYuzde) ($($r.CommitGB)/$($r.CommitTavanGB) GB$(if ($r.OlcumYasiDk -gt 0) { ", $($r.OlcumYasiDk) dk onceki olcum" }))" +
+        $r.Satir = "[Hafiza] UYARI kaynak: bos RAM $($r.BosRamGB) GB (en az 4) · commit %$($r.CommitYuzde) ($($r.CommitGB)/$($r.CommitTavanGB) GB; %95 siniri$(if ($r.OlcumYasiDk -gt 0) { ", $($r.OlcumYasiDk) dk onceki olcum" }))" +
                        $(if ($r.BostaOturum -gt 0) { ", son 24 saatte acilmis $($r.BostaOturum) oturum ${saat}+ saattir sessiz (kapanmis olabilir)" } else { '' }) +
                        $(if ($r.OnerilenAjan -gt 0) { "; onerilen es zamanli ajan: $($r.OnerilenAjan) (bos RAM $($r.BosRamGB) GB)" } else { '' }) +
                        " - liste: beyin bekci (yalniz gosterir, hicbir sureci kapatmaz)."
@@ -6178,16 +5013,15 @@ function Get-BeyinKaynakOzeti {
 # tahminine duser. Sozlesme: {"v":1,"ts","onerilen","tavan","bosRamGB","commitYuzde","neden"}.
 $script:BeyinKapasiteTavan = 8
 function Get-BeyinKapasiteOneri {
-    param([int]$CommitYuzde = -1, [double]$BosRamGB = -1, [int]$CommitEsik = 85)
+    param([int]$CommitYuzde = -1, [double]$BosRamGB = -1, [int]$CommitEsik = 95, [double]$CommitGB = -1, [double]$CommitTavanGB = -1)
     $t = $script:BeyinKapasiteTavan
     if ($BosRamGB -lt 0) { return @{ Onerilen = 0; Tavan = $t; Neden = 'kaynak ölçülemedi' } }
-    if ($CommitYuzde -ge $CommitEsik) {
-        $n = $(if ($CommitYuzde -ge $CommitEsik + 5) { 0 } else { 1 })
-        return @{ Onerilen = $n; Tavan = $t; Neden = "commit %$CommitYuzde >= $CommitEsik (bellek dolu)" }
-    }
+    $minRam = 4.0; try { $minRam = [double](Get-BeyinAyar 'BEYIN_KAPASITE_MIN_RAM_GB' '4') } catch { }
+    if ($BosRamGB -lt $minRam -or $CommitYuzde -ge $CommitEsik) { return @{ Onerilen = 0; Tavan = $t; Neden = "kapasite durduruldu: bos RAM $BosRamGB < $minRam GB veya commit %$CommitYuzde >= $CommitEsik" } }
     $n = [int][math]::Floor(([double]$BosRamGB - 2.0) / 1.5)
+    if ($CommitGB -ge 0 -and $CommitTavanGB -ge 0) { $n = [math]::Min($n, [math]::Max(0, [int][math]::Floor(($CommitTavanGB - $CommitGB) / 1.5))) }
     $n = [math]::Max(0, [math]::Min($t, $n))
-    return @{ Onerilen = [int]$n; Tavan = $t; Neden = ("boş RAM {0} GB · 2 GB yedek, işçi başına 1,5 GB" -f ([string]$BosRamGB).Replace('.', ',')) }
+    return @{ Onerilen = [int]$n; Tavan = $t; Neden = ("boş RAM {0} GB · 2 GB yedek, commit headroom ve işçi başına 1,5 GB" -f ([string]$BosRamGB).Replace('.', ',')) }
 }
 function Get-BeyinKapasiteKayit {
     param([hashtable]$Kaynak)
@@ -6239,220 +5073,35 @@ function Write-BeyinBytes {
     } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
 }
 
-function Invoke-BeyinOllamaJson {
-    # Ollama HTTP: GET/POST, JSON doner; hata/zaman asiminda $null. Invoke-RestMethod
-    # yerine HttpWebRequest: milisaniye zaman asimi kanca yolunda sart.
-    param([string]$Yol, [string]$Method = 'GET', [string]$Body = '', [int]$TimeoutMs = 800)
-    try {
-        $req = [System.Net.HttpWebRequest]::Create($script:BeyinOllamaUrl + $Yol)
-        $req.Method = $Method; $req.Timeout = $TimeoutMs; $req.ReadWriteTimeout = [math]::Max($TimeoutMs, 2000)
-        $req.Proxy = $null
-        if ($Method -eq 'POST') {
-            $req.ContentType = 'application/json'
-            $b = [System.Text.Encoding]::UTF8.GetBytes($Body)
-            $req.ContentLength = $b.Length
-            $rs = $req.GetRequestStream(); $rs.Write($b, 0, $b.Length); $rs.Close()
-        }
-        $resp = $req.GetResponse()
-        $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
-        $txt = $sr.ReadToEnd(); $sr.Close(); $resp.Close()
-        return ($txt | ConvertFrom-Json)
-    } catch { return $null }
+function Start-BeyinOllamaGerekirse {
+    # OLLAMA KALKMAZSA (2026-11-30, olculdu): sunucu yuk altinda dustu, gece geri-getirme olcumu
+    # vektor 'bos=1.0' ile kod 5 verdi ve kimse fark etmedi. Kanca yolunda CAGIRMA (bekler);
+    # yalniz zamanli/arka plan isleri. Donus: $true = API yanit veriyor.
+    param([int]$BekleSn = 90)
+    if (Invoke-BeyinOllamaJson -Yol '/api/tags' -TimeoutMs 2000) { return $true }
+    $app = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama app.exe'
+    if (-not (Test-Path -LiteralPath $app)) { return $false }
+    if (-not (Get-Process -Name 'ollama app' -ErrorAction SilentlyContinue)) { try { Start-Process -FilePath $app -WindowStyle Hidden } catch { return $false } }
+    $bitis = (Get-Date).AddSeconds($BekleSn)
+    while ((Get-Date) -lt $bitis) { Start-Sleep -Seconds 3; if (Invoke-BeyinOllamaJson -Yol '/api/tags' -TimeoutMs 2000) { return $true } }
+    return $false
 }
 
-function Invoke-BeyinOllamaEmbed {
-    # Metinleri gomer. Donus: @{ Ok; Vectors = @(float[] ...) } - hata/zaman asiminda Ok=$false.
-    param([string[]]$Texts, [int]$TimeoutMs = 800)
-    $sonuc = @{ Ok = $false; Vectors = @() }
-    try {
-        $body = ConvertTo-Json -InputObject @{ model = $script:BeyinEmbedModel; input = @($Texts); keep_alive = '24h' } -Compress -Depth 3
-        $o = Invoke-BeyinOllamaJson -Yol '/api/embed' -Method 'POST' -Body $body -TimeoutMs $TimeoutMs
-        if (-not $o -or -not $o.embeddings) { return $sonuc }
-        $vs = New-Object System.Collections.Generic.List[object]
-        foreach ($e in $o.embeddings) { $vs.Add([float[]]$e) }
-        if ($vs.Count -ne $Texts.Count) { return $sonuc }
-        $sonuc.Ok = $true; $sonuc.Vectors = @($vs.ToArray())
-    } catch { }
-    return $sonuc
-}
 
-function ConvertTo-BeyinUnitVector {
-    param([float[]]$V)
-    $n = 0.0
-    for ($i = 0; $i -lt $V.Length; $i++) { $n += [double]$V[$i] * [double]$V[$i] }
-    $n = [math]::Sqrt($n)
-    $u = New-Object float[] $V.Length
-    if ($n -le 0) { return $u }
-    for ($i = 0; $i -lt $V.Length; $i++) { $u[$i] = [float]($V[$i] / $n) }
-    return $u
-}
 
-function Get-BeyinVectorIndex {
-    # .dat + .bin -> @{ Meta; All=float[] (n*dim, birim); N; Dim }. Yoksa/bozuksa $null. Surec ici onbellek.
-    param([hashtable]$Paths)
-    if ($script:BeyinVecCache) { return $script:BeyinVecCache }
-    try {
-        $dat = Join-Path $Paths.ScrState 'kavram-vektor.dat'
-        $bin = Join-Path $Paths.ScrState 'kavram-vektor.bin'
-        if (-not (Test-Path -LiteralPath $dat) -or -not (Test-Path -LiteralPath $bin)) { return $null }
-        $meta = Get-Content -LiteralPath $dat -Raw -Encoding UTF8 | ConvertFrom-Json
-        $n = @($meta.items).Count; $dim = [int]$meta.dim
-        if ($n -le 0 -or $dim -le 0) { return $null }
-        $bytes = [System.IO.File]::ReadAllBytes($bin)
-        if ($bytes.Length -ne ($n * $dim * 4)) { return $null }
-        $all = New-Object float[] ($n * $dim)
-        [System.Buffer]::BlockCopy($bytes, 0, $all, 0, $bytes.Length)
-        $script:BeyinVecCache = @{ Meta = $meta; All = $all; N = $n; Dim = $dim }
-        return $script:BeyinVecCache
-    } catch { return $null }
-}
 
-function Test-BeyinVectorReady {
-    param([hashtable]$Paths)
-    $vi = Get-BeyinVectorIndex -Paths $Paths
-    return [bool]($vi -and $vi.N -gt 0 -and ([string]$vi.Meta.model -eq $script:BeyinEmbedModel))
-}
 
-function Start-BeyinEmbedWarmup {
-    # ISITMA (2026-09-15; DUZELTME 2026-09-16, denetim): Ollama modeli bosta kalinca
-    # bellekten atiyor; ilk sorgu gomme 3-10 sn suruyor, kanca 800 ms'de kelime
-    # yoluna dusuyor. Ilk surum BeginGetResponse + surec cikisi kullaniyordu:
-    # baglanti kopunca Ollama istegi ATIYOR, model yuklenmiyordu (olculdu: 60
-    # isitma, /api/ps hep bos, gun boyu 'yol=kelime(vektor-dusme)').
-    # Simdi: govde dosyaya yazilir, cevabi BEKLEYEN ayri bir curl.exe sureci
-    # baslatilir (kanca omrunden bagimsiz, ~200 ms). 120 sn damgasi firtinayi
-    # onler. Vektor indeksi yoksa hic ugrasilmaz.
-    param([hashtable]$Paths)
-    try {
-        if (-not (Test-BeyinVectorReady -Paths $Paths)) { return }
-        $damga = Join-Path $Paths.ScrState 'embed-warm.txt'
-        if ((Test-Path -LiteralPath $damga) -and ((Get-Item -LiteralPath $damga).LastWriteTime -gt (Get-Date).AddSeconds(-120))) { return }
-        try { [System.IO.File]::WriteAllText($damga, (Get-Date).ToString('o')) } catch { }
-        $govde = Join-Path $Paths.ScrState 'embed-warm.json'
-        [System.IO.File]::WriteAllText($govde, (ConvertTo-Json -InputObject @{ model = $script:BeyinEmbedModel; input = @('isitma'); keep_alive = '24h' } -Compress -Depth 3), $script:BeyinUtf8NoBom)
-        # OLCULDU (2026-09-16): 'powershell -WindowStyle Hidden -ExecutionPolicy
-        # Bypass -Command "... New-Object System.Net.WebClient ... UploadString"'
-        # birlesimini bazi guvenlik urunleri kotucul bir kalip sayip ENGELLIYOR
-        # (hedef localhost olsa bile). Bu yuzden inline PowerShell YOK: yalniz
-        # Windows'un kendi curl.exe'si. curl yoksa isitma yapilmaz (kelime yolu
-        # zaten calisir).
-        $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-        if (-not (Test-Path -LiteralPath $curl)) { return }
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $curl
-        $psi.Arguments = '-s -m 180 -o NUL -H "Content-Type: application/json" -d "@' + $govde + '" "' + $script:BeyinOllamaUrl + '/api/embed"'
-        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-        $psi.EnvironmentVariables['BEYIN_CHILD'] = '1'
-        $psi.EnvironmentVariables['AGENTCHEF_ROUTING_HINT'] = 'off'   # AgentChef yonlendirme satiri motorun kendi model cagrilarinda gereksiz
-        [void][System.Diagnostics.Process]::Start($psi)
-    } catch { }
-}
 
-function Get-BeyinRetrievalFusion {
-    if ((Get-BeyinAyar 'BEYIN_GETIRME_RRF' '0') -eq '1') { return 'rrf60' }
-    return 'hibrit'
-}
 
-function Find-BeyinRelevantConceptsVec {
-    # Vektor + anahtar kelime hibrit geri getirme. Donus: @{ Ok; Sonuc=@(...) }.
-    # Ok=$false -> vektor yolu kullanilamadi, cagiran kelime yoluna duser.
-    # Sonuc ogeleri Find-BeyinRelevantConcepts ile AYNI sekil: Item, Skor, Tutan (+ Cos).
-    param(
-        [hashtable]$Paths,
-        [string]$Query,
-        [int]$EnFazla = 2,
-        [int]$TopK = 6,
-        [double]$MinBenzerlik = 0.42,   # olculdu: dogru not 0.45-0.67, medyan 0.33-0.40 (bge-m3)
-        [int]$TimeoutMs = 800,
-        # F2: RRF uses the union of independent vector and keyword rankings.
-        # Frozen holdout 2026-10-28: hybrid and rrf60 rank-1 both 0.969 (32 cases).
-        [string]$Fusion = '',
-        [switch]$SonmeYok
-    )
-    $r = @{ Ok = $false; Sonuc = @() }
-    if (-not $Fusion) { $Fusion = Get-BeyinRetrievalFusion }
-    try {
-        $vi = Get-BeyinVectorIndex -Paths $Paths
-        if (-not $vi) { return $r }
-        # Ham prompt HTTP'ye gider (BEYIN_OLLAMA_URL uzak olabilir): once sir maskele (2026-09-16).
-        $q = [string]$Query
-        if ($q.Length -gt 1000) { $q = $q.Substring(0, 1000) }
-        # Redaksiyon duserse sorgu MASKELENMEMIS olur; bu metin kavram
-        # eslestirmede kullanilip makbuz notuna dusebilir. Dusen desende
-        # sorguyu kullanma - geri getirme bir kolayliktir, sir sizdirmaya
-        # degmez. (2026-09-18 sozlesme tutarliligi turu.)
-        try {
-            $pr = Protect-BeyinSecrets -Text $q
-            if ($pr.Failed -gt 0) { $q = '' } else { $q = $pr.Text }
-        } catch { $q = '' }
-        $emb = Invoke-BeyinOllamaEmbed -Texts @($q) -TimeoutMs $TimeoutMs
-        if (-not $emb.Ok) { return $r }
-        $qv = ConvertTo-BeyinUnitVector ([float[]]$emb.Vectors[0])
-        if ($qv.Length -ne $vi.Dim) { return $r }
-        $r.Ok = $true
 
-        # Kosinus = birim vektorlerin ic carpimi (saf PowerShell; 114x1024 ~ 0.2 sn)
-        $all = $vi.All; $dim = $vi.Dim; $n = $vi.N
-        $skor = New-Object double[] $n
-        for ($i = 0; $i -lt $n; $i++) {
-            $acc = 0.0; $b = $i * $dim
-            for ($j = 0; $j -lt $dim; $j++) { $acc += $all[$b + $j] * $qv[$j] }
-            $skor[$i] = $acc
-        }
-        $sira = @(0..($n - 1) | Sort-Object { -$skor[$_] } | Select-Object -First $TopK)
 
-        # Hibrit: kelime tutusu
-        $qt = @(Get-BeyinKelimeler -Text $Query)
-        $idx = @(Get-BeyinConceptIndex -Paths $Paths)
-        $idxMap = @{}
-        foreach ($it in $idx) { $idxMap[[IO.Path]::GetFileNameWithoutExtension($it.dosya).ToLowerInvariant()] = $it }
-        $secilen = New-Object System.Collections.Generic.List[object]
-        foreach ($i in $sira) {
-            $cos = [double]$skor[$i]
-            if ($cos -lt $MinBenzerlik) { continue }
-            $slug = ([string]$vi.Meta.items[$i].slug).ToLowerInvariant()
-            if (-not $idxMap.ContainsKey($slug)) { continue }   # not silinmis; gom yenilenince duser
-            $it = $idxMap[$slug]
-            $bt = 0; $gt = 0; $tutan = New-Object System.Collections.Generic.List[string]
-            foreach ($t in $qt) {
-                if ($it.bterim -contains $t) { $bt++; $tutan.Add($t) }
-                elseif ($it.gterim -contains $t) { $gt++; $tutan.Add($t) }
-            }
-            # KADEMELI ESIK (2026-09-18, kosarak olculdu).
-            # Eski kural: "hic kelime tutmuyorsa 0.60, tutuyorsa 0.42". Yani
-            # TEK bir genel kelime (ornek: 'eski', 'test') 0.18'lik bir cos
-            # indirimi satin aliyordu ve alakasiz notlar 0.52'de geciyordu.
-            # Olculdu: uc gercek istemde gelen alti notun besi boyle gecmisti.
-            #
-            # Simdi indirim KANITIN GUCUYLE oransal:
-            #   iki+ BASLIK terimi  -> 0.42  (baslik terimleri kuratorlu, guclu)
-            #   bir  BASLIK terimi  -> 0.50
-            #   iki+ GOVDE terimi   -> 0.55
-            #   digeri (0 ya da 1)  -> 0.60  (yalniz yuksek benzerlik gecer)
-            $esik = if ($bt -ge 2) { $MinBenzerlik }
-                    elseif ($bt -eq 1) { [math]::Max($MinBenzerlik, 0.55) }
-                    elseif ($gt -ge 2) { [math]::Max($MinBenzerlik, 0.55) }
-                    else { 0.60 }
-            if ($cos -lt $esik) { continue }
-            $hibrit = [math]::Round($cos * 10 + $bt * 2 + $gt, 2)
-            $secilen.Add([pscustomobject]@{ Item = $it; Skor = $hibrit; Tutan = @($tutan.ToArray()); Cos = [math]::Round($cos, 3); Kel = ($bt * 2 + $gt) })
-        }
-        $liste = @($secilen.ToArray())
-        if ($Fusion -match '^rrf(\d+)$') {
-            $rrfK = [int]$Matches[1]
-            $keywords = @(Find-BeyinRelevantConcepts -Paths $Paths -Query $Query -EnFazla $TopK -SonmeYok)
-            $liste = @(Merge-BeyinRanks -Vector @($liste | Sort-Object Cos -Descending) -Keyword $keywords -K $rrfK)
-        }
-        if (-not $SonmeYok) {
-            $sn = Get-BeyinKullanimSonme -Paths $Paths
-            if ($sn.Count -gt 0) {
-                foreach ($x in $liste) { $sk = ([string]$x.Item.dosya).ToLowerInvariant(); if ($sn.ContainsKey($sk)) { $x.Skor = [math]::Round($x.Skor * $sn[$sk], 3) } }
-            }
-        }
-        $r.Sonuc = @($liste | Sort-Object Skor -Descending | Select-Object -First $EnFazla)
-    } catch { }
-    return $r
-}
+
+
+
+
+
+
+
 
 # ============================================================================
 # KAVRAM NOTU YAZIMI / GUNCELLEME  (2.3, 2026-09-17)
@@ -6905,43 +5554,9 @@ function ConvertTo-BeyinSlug {
     return $t
 }
 
-function Merge-BeyinRanks {
-    param([object[]]$Vector, [object[]]$Keyword, [ValidateRange(1,10000)][int]$K = 60)
-    $scores = @{}; $items = @{}
-    foreach ($ranking in @(@{ Rows=$Vector }, @{ Rows=$Keyword })) {
-        $seen = @{}; $rank = 0
-        foreach ($row in @($ranking.Rows)) {
-            if (-not $row -or -not $row.Item.dosya) { continue }
-            $key = [string]$row.Item.dosya
-            if ($seen.ContainsKey($key)) { continue }
-            $seen[$key] = $true; $rank++
-            $scores[$key] = [double]$scores[$key] + 1.0 / ($K + $rank)
-            if (-not $items.ContainsKey($key)) { $items[$key] = $row }
-        }
-    }
-    $rows = foreach ($key in $scores.Keys) {
-        [pscustomobject]@{ Item=$items[$key].Item; Skor=$scores[$key]; Tutan=@($items[$key].Tutan); Cos=$items[$key].Cos }
-    }
-    return @($rows | Sort-Object -Property @{Expression={$_.Skor};Descending=$true}, @{Expression={$_.Item.dosya}})
-}
 
-function Split-BeyinHeadingChunks {
-    param([string]$Text, [ValidateRange(32,65536)][int]$MaxChars = 2000)
-    $section = New-Object Text.StringBuilder
-    $fenced = $false
-    foreach ($line in ($Text -split '\r?\n')) {
-        $heading = (-not $fenced -and $line -match '^#{1,6}\s+')
-        if ($heading -and $section.Length) {
-            $body = $section.ToString().Trim()
-            for ($offset=0; $offset -lt $body.Length; $offset += $MaxChars) { $body.Substring($offset, [math]::Min($MaxChars, $body.Length - $offset)) }
-            [void]$section.Clear()
-        }
-        if ($line -match '^\s*(```|~~~)') { $fenced = -not $fenced }
-        [void]$section.AppendLine($line)
-    }
-    $body = $section.ToString().Trim()
-    for ($offset=0; $offset -lt $body.Length; $offset += $MaxChars) { $body.Substring($offset, [math]::Min($MaxChars, $body.Length - $offset)) }
-}
+
+
 
 function Get-BeyinNodeReplReport {
     param([object[]]$Processes, [int]$Limit = 4)
@@ -7182,33 +5797,4 @@ function Sync-BeyinRunReports {
         $target = Write-BeyinProjectReport -Project ([string]$Run.repo) -Task ([string]$worker.taskId) -Text ([IO.File]::ReadAllText($source))
         Write-BeyinText -Path $receipt -Text $target
     }
-}
-
-function Write-BeyinLog {
-    # motorun kendi tanilama logu (kullanici notu degil)
-    param([string]$Vault, [string]$Message)
-    try {
-        $dir = Join-Path $Vault 'motor\scripts\.state'
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $p = Join-Path $dir 'engine.log'
-        # LOG DONDURME (2026-09-10). Onceki surum 500 KB'de dosyayi SON 200
-        # SATIRA indiriyordu; doktor'un 7 gunluk sayimlari (buyuk transkript,
-        # Codex SessionEnd, injection uyarisi) o an sifirlanip YESIL raporluyordu
-        # - yani kirpma, tani katmanini sessizce korlestiriyordu. Artik dosya
-        # engine.1.log'a donuyor: tarihce bir tur daha yasiyor, doktor iki
-        # dosyayi birlikte okuyabiliyor.
-        if ((Test-Path -LiteralPath $p) -and ((Get-Item -LiteralPath $p).Length -gt 1MB)) {
-            try {
-                $eski = Join-Path $dir 'engine.1.log'
-                Move-Item -LiteralPath $p -Destination $eski -Force -ErrorAction Stop
-            } catch {
-                # Dondurulemedi (dosya kilitli): son care olarak kirp.
-                try {
-                    $tail = @(Get-Content -LiteralPath $p -Tail 500 -Encoding UTF8)
-                    Write-BeyinText -Path $p -Text (($tail -join "`n") + "`n")
-                } catch { }
-            }
-        }
-        Add-BeyinText -Path $p -Text ("{0}  {1}`n" -f ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)), $Message)
-    } catch { }
 }

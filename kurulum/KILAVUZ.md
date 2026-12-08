@@ -368,6 +368,13 @@ Asagidaki liste `kurulum\beyin.ps1` icindeki `Yaz-Yardim` fonksiyonunun tamamidi
 | `skill-aday [gun]` | Tekrar eden yordamsal bilgiden **skill adayi** listesi (2026-10-06): son 30 gunde 3+ farkli oturuma ve 2+ farkli gune enjekte edilmis, liste iceren (3+ numarali adim, 4+ madde ya da 'Adimlar' basligi) kavram notlari. Cikti `86-compiled/skill-adaylari.md` (turetilmis). Skill otomatik acilmaz: listeden secip `ai-skill-create` ile taslagi ac. Pazar 05:30 gece gorevi. `-KuruCalisma` yazmaz. | Evet (`86-compiled/skill-adaylari.md`) |
 | `kullanim [gun]` | Enjekte edilen kavram notlari kullanici/asistan duz metninde anildi mi? Arac girdisi/ciktisi, reasoning ve sistem metni okunmaz; `acildi` alani eski raporlarla uyum icin korunur, yeni olcum arac kullanimini kanitlamaz. Retrieval makbuzlarini Claude transkriptiyle eslestirir; Codex oturumlari 'transkript yok' sayilir. Varsayilan 7 gun; `-Json`. Rapor `.state/kullanim-son.json`. | Yalniz `.state` ve makbuz |
 | `geri-getirme-olc` | Geri getirme regresyon kapisi: kavram notlarindan uretilen sorgularla vektor (bge-m3) ve kelime yolunun rank-1 / ilk-2 / bos donus oranlari. `-Dondur` fixture'i (`motor/scripts/fixtures/geri-getirme-holdout.json`, SHA-256'li) yeniden uretir - bilerek yapilir; `-Esik 0.8` altinda cikis 5. Doktor tam taramada son sonucu gosterir. | Yalniz `.state` ve -Dondur ile fixture |
+| `ara "sorgu"` | Hafizada istek uzerine arama: kavram notlari, aktarim gecmisi ve gunluk bloklari. Once kisa indeks sonucu, `-Id <slug|aktarim-id>` ile secilen kaydin tam metni. `-Bolum kavram|aktarim|gunluk`, `-EnFazla 1-50`, `-Json`. Salt okunur; yeni indeks veya makbuz yazmaz. | Hayir |
+| `motor/scripts/test-motor.ps1 -Degisen` | Yalniz degisen motor/kurulum dosyalarina eslesen Pester/Node testlerini calistirir; secim ve gerekceyi yazar. Kapsamli degisiklikte tam kapida kalir. | Hayir |
+| `motor/scripts/test-motor.ps1 -AtlaKanitliysa` | Tam Pester basarisindan uretilen agac/Pester/PowerShell kaniti eslesirse calistirmadan dogrulanmis tarihini yazar. Varsayilan davranis tam testtir. | Yalniz test kaniti |
+| `pano tara` | Suresi gecen kira, uzun sure review ve etkinliksiz in_progress kartlarini salt okunur raporlar; onerilen sonraki komutlari gosterir. | Hayir |
+| `codex gonder|ac -Kart TASK-x` | Worker kaydina pano karti baglar. | Kanal kaydi |
+
+Paralel worker sayisi icin canli kaynak `.state/kapasite.json` (`beyin kapasite`); tavsiye edilen siniri asma, hicbir durumda 8'i gecme. Gorev basina varsayilan 2 worker'dir; kullanici paralel calisma istemedikce paralel is baslatma.
 | `canli [dk]` | Su an ne oluyor: aktif oturumlar, kuyruk, calisan is, butce, niyet. Varsayilan pencere 30 dakika. | Hayir |
 | `merkez [-Sekme]` | **Tum sistemin canli izleme ekrani** (1.4.0; 1.5.0 sekmeli): liderler (Claude/Codex oturumlari), takim kosulari ve iscileri, onay bekleyen satirlar, pano, aktarimlar, kaynak, maliyet, bugun/dun ve teshis. Dort sekme (Genel, Ajanlar, Kosular, Olaylar), ajan ayrintisi, `c` ile secili satirin komutunu panoya kopyalama; 1.6.0: `?` yardim, `f` filtre, `g` ilk soruna atla, istege bagli ses (`BEYIN_MERKEZ_SES`, `BEYIN_MERKEZ_SESSIZ`). `-Sekme` yeni Windows Terminal sekmesinde acar. Ayrinti: 13.4. | Hayir |
 
@@ -613,6 +620,8 @@ soyler - "ayari degistirdim ama bir sey degismedi" durumunun tanisi budur
 | --- | --- | --- |
 | `BEYIN_OZETLEYICI` | Ozetleyici arka uc. `auto` uygun olani secer. Secenekler: `auto`, `claude`, `codex`. | `auto` |
 | `BEYIN_CODEX_MODEL` | Codex arka ucunun model adi. Bos birakilirsa Codex'in kendi varsayilani. | (bos) |
+| `BEYIN_KANAL_TIMEOUT` | Codex kanali tur zaman asimi, saniye (60-3600). | `900` |
+| `BEYIN_KAPASITE_MIN_RAM_GB` | Ajan onerisi icin gereken bos RAM esigi. Kapasite ayrica commit %95'te durur. | `4` |
 | `BEYIN_EMBED_MODEL` | Ollama gomme modeli. | `bge-m3` |
 | `BEYIN_OLLAMA_URL` | Ollama adresi. `localhost` **yazma**: IPv6 denemesi yaklasik 2 saniye ekler, IP yaz. | `http://127.0.0.1:11434` |
 | `BEYIN_KILL_GUARD` | **Surec oldurme korumasi** (2026-10-06): kayitliysa PreToolUse kancasi ajanlari AD ile toptan olduren komutlari (`taskkill /IM node.exe`, `Stop-Process -Name claude`, `Get-Process node | Stop-Process`, `pkill node`...) ve KORUNAN bir PID'i (ajan oturumlari, onlarin ata surecleri, `.state\korunan-pid.json`) hedefleyen komutlari reddeder; insan onayi kayitlarina (`.state\approvals`) dokunan komutlari da. Belirli, korunmayan PID'e izin verir. Kayit opt-in: once `kur.ps1 -KillGuard -KuruCalisma` ile onizle, sonra `kur.ps1 -KillGuard` (Claude); Codex icin `-CodexZorla` eklenir ve ardindan Codex TUI'de `/hooks` ile onay SARTTIR. Kayitli komut node on filtresidir (`~\.beyin\kill-guard-on.mjs`): zararsiz komutta PowerShell acilmaz, her Bash cagrisina ~220-310 ms ekler (olculdu 2026-10-06); oldurme deseni gorulurse asil koruma (`pre-tool-use.ps1`) calisir (~0,9 sn). Sinir: desen komut METNINE bakar, tirnak icindeki veri de yakalanir (ornek: `echo "taskkill /IM node.exe"` reddedilir). Hata olursa acik gecer (fail-open). | `acik` |
@@ -626,7 +635,8 @@ soyler - "ayari degistirdim ama bir sey degismedi" durumunun tanisi budur
 | `BEYIN_MERKEZ_ZEMIN` | Merkez zemini: `osc`, `boya` ya da `kapali`. Ayrinti: 13.4. | `osc` |
 | `BEYIN_PANO_ONAY` | Pano karti `done` icin insan onayi: `zorunlu` ya da `kapali` (eski davranis). | `zorunlu` |
 | `BEYIN_BRIFING_KIME` | Sahipsiz pano kartinin brifingi kime gider (`claude` ya da `codex`). Sahipli kartta karsi ajan secilir. | `claude` |
-| `BEYIN_CLAUDE_TAVAN` | Claude Code acilis baglami toplam tavani, karakter (4000-9800). Claude Code 10.000 karakteri asan kanca ciktisini dosyaya atip modele yalniz ~2 KB onizleme verir ve dosyayi okumasini istemez (resmi belge; 2026-10-05'te 58 KB'lik acilis boyle kayboldu). Codex tavani sabit 7000. | `9500` |
+| `BEYIN_CLAUDE_TAVAN` | Claude Code acilis baglami toplam tavani, karakter (4000-9800). Claude Code 10.000 karakteri asan kanca ciktisini dosyaya atip modele yalniz ~2 KB onizleme verir ve dosyayi okumasini istemez (resmi belge; 2026-10-05'te 58 KB'lik acilis boyle kayboldu). Codex tavani sabit 7000. Resmi kanca belgesi: https://code.claude.com/docs/en/hooks. | `9500` |
+| `BEYIN_CODEX_TAVAN` | Codex SessionStart/UserPromptSubmit baglam tavani, karakter (4000-7000); 6500 varsayilan yaklasik 2500 tokenlik kanca butcesinin altinda kalacak sekilde secilmistir. Resmi belge: https://learn.chatgpt.com/docs/hooks. | `6500` |
 | `BEYIN_FLUSH_BUTCE` | Gunluk model cagrisi tavani (1-1000). Derleyici rezervi her zaman bunun 10 ustudur. | `200` |
 | `BEYIN_BRAIN_CLI` | `brain-cli.mjs` yolu (istege bagli harici arac). Verilirse `beyin yedek` motorun kendi yedegi yerine onu kullanir; doktor'un `-Derin` sema kontrolu de bunu arar. Yol o an cozulemiyorsa motor bunu **belirsiz** sayar ve zamanlanmis yedek gorevine dokunmaz. | (otomatik arama) |
 | `BEYIN_DEPO` | Motor guncelleme deposu. Motoru fork ettiysen kendi adresini yaz. Hem `beyin guncelle` hem doktor'un `motor guncelligi` satiri bunu okur. Sondaki `/` ve `.git` kirpilir. GitHub disi bir adres **uyari verir ama kabul edilir** (o durumda surum karsilastirmasi yapilamaz, guncelleme yine calisir). Oncelik: `beyin guncelle -Depo <adres>` **>** bu ayar **>** varsayilan. | `https://github.com/ucsahinn/dual-agent-brain` |
@@ -1086,6 +1096,15 @@ oturumu kapaliyken bile calisirlar.
 ---
 
 ## 10. Gizlilik ve guvenlik
+
+Ozel kalmasini istedigin metni `<private>...</private>` icine al. Etiketler
+buyuk/kucuk harfe duyarsizdir ve cok satirli icerikte calisir. Ic ice veya
+tekrarlanan etiketler tek ozel bolum sayilir; kapanis etiketi eksikse mesajin
+kalaninin tamami cikarilir. Kod bloklarindaki etiketler de uygulanir. Icerik
+ozetleme, `beyin al`, sohbet gecmisi ice aktarma veya aktarim kaydindan once
+`[ozel icerik cikarildi]` ile degistirilir; engine.log yalniz cikarilan bolum
+sayisini kaydeder, metni kaydetmez. Etiket disindaki metin normal gizlilik ve
+sir redaksiyonu kurallarina tabidir.
 
 - **Notlarin makinede kalir.** Vault duz Markdown'dir ve hicbir yere gonderilmez.
   Disariya cikan tek sey ozetleme sirasinda ajan CLI'ina giden metindir - yani

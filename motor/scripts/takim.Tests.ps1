@@ -55,6 +55,8 @@ Describe 'beyin takim sarmalayicisi (2026-10-12)' {
         $script:tv = Join-Path $TestDrive ('vault-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
         New-Item -ItemType Directory -Force -Path (Join-Path $script:tv 'motor\hooks'), (Join-Path $script:tv 'motor\scripts\.state'), (Join-Path $script:tv '10-command-center') | Out-Null
         Copy-Item (Join-Path $vault 'motor\hooks\lib.ps1') (Join-Path $script:tv 'motor\hooks\lib.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\lib-hizli.ps1') (Join-Path $script:tv 'motor\hooks\lib-hizli.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\gizli-desenler.json') (Join-Path $script:tv 'motor\hooks\gizli-desenler.json')
         Copy-Item $takimScript (Join-Path $script:tv 'motor\scripts\takim.ps1')
         Copy-Item (Join-Path $PSScriptRoot 'takim-uyum.ps1') (Join-Path $script:tv 'motor\scripts\takim-uyum.ps1')
         Copy-Item (Join-Path $PSScriptRoot 'takim-izle.ps1') (Join-Path $script:tv 'motor\scripts\takim-izle.ps1')

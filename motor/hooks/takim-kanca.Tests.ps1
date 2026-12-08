@@ -12,7 +12,8 @@ $vault = Split-Path -Parent (Split-Path -Parent $here)
 function New-TakimVault {
     $tv = Join-Path $env:TEMP ('beyin-takim-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path (Join-Path $tv 'motor\hooks'), (Join-Path $tv 'motor\scripts\.state\sessions'), (Join-Path $tv 'motor\scripts\.state\team-runs'), (Join-Path $tv '80-memory'), (Join-Path $tv '10-command-center') | Out-Null
-    foreach ($f in @('lib.ps1', 'session-start.ps1', 'prompt-counter.ps1', 'session-end.ps1', 'kill-guard-on.mjs')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
+    foreach ($f in @('lib.ps1', 'lib-hizli.ps1', 'session-start.ps1', 'prompt-counter.ps1', 'session-end.ps1', 'kill-guard-on.mjs')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
+    foreach ($f in @('lib.ps1', 'gizli-desenler.json', 'session-start.ps1', 'prompt-counter.ps1', 'session-end.ps1', 'kill-guard-on.mjs')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
     Set-Content -Path (Join-Path $tv '.beyin-version') -Value '1.0.0'
     Set-Content -Path (Join-Path $tv '80-memory\rules.md') -Value "# Kurallar`n`n- **kural:** test kurali."
     return $tv

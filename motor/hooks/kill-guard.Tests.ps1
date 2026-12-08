@@ -8,6 +8,8 @@ $p = Get-BeyinPaths -Vault $vault
 $kgVault = Join-Path $env:TEMP ('beyin-kg-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path (Join-Path $kgVault 'motor\hooks'), (Join-Path $kgVault 'motor\scripts\.state\sessions') | Out-Null
 Copy-Item (Join-Path $here 'lib.ps1') (Join-Path $kgVault 'motor\hooks\lib.ps1')
+Copy-Item (Join-Path $here 'lib-hizli.ps1') (Join-Path $kgVault 'motor\hooks\lib-hizli.ps1')
+Copy-Item (Join-Path $here 'gizli-desenler.json') (Join-Path $kgVault 'motor\hooks\gizli-desenler.json')
 Copy-Item (Join-Path $here 'pre-tool-use.ps1') (Join-Path $kgVault 'motor\hooks\pre-tool-use.ps1')
 Set-Content -Path (Join-Path $kgVault '.beyin-version') -Value '1.0.0'
 

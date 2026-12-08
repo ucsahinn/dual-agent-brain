@@ -9,6 +9,8 @@ Describe 'beyin skill-aday (BB4)' {
         $cd = Join-Path $tv '86-compiled\concepts'
         New-Item -ItemType Directory -Force -Path (Join-Path $tv 'motor\hooks'), $mk, $cd | Out-Null
         Copy-Item (Join-Path $vault 'motor\hooks\lib.ps1') (Join-Path $tv 'motor\hooks\lib.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\lib-hizli.ps1') (Join-Path $tv 'motor\hooks\lib-hizli.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\gizli-desenler.json') (Join-Path $tv 'motor\hooks\gizli-desenler.json')
         Copy-Item (Join-Path $vault 'motor\scripts\skill-aday.ps1') (Join-Path $tv 'motor\scripts\skill-aday.ps1')
         Set-Content -Path (Join-Path $tv '.beyin-version') -Value '1.0.0'
         $utf8 = New-Object System.Text.UTF8Encoding($false)

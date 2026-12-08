@@ -481,7 +481,8 @@ if ($parcalar.Count -eq 0) {
 $hamMetin = ($parcalar.ToArray() -join "`n`n")
 
 # ---- SIR REDAKSIYONU: MODEL GORMEDEN ONCE, FAIL CLOSED ----
-$prot = Protect-BeyinSecrets -Text $hamMetin -Vault $Vault
+$privateSource = Remove-BeyinPrivate -Text $hamMetin -Vault $Vault
+$prot = Protect-BeyinSecrets -Text $privateSource.Text -Vault $Vault
 $kaynakMetin = $prot.Text
 if ($prot.Failed -gt 0) {
     # Bir desen bile uygulanamadiysa metin TEMIZ SAYILAMAZ. Modele gonderilmez,
@@ -731,7 +732,8 @@ if (-not $res.Ok) {
 }
 
 # ---- CIKTI REDAKSIYONU: YAZMADAN ONCE, FAIL CLOSED ----
-$protOut = Protect-BeyinSecrets -Text ([string]$res.Out) -Vault $Vault
+$privateOut = Remove-BeyinPrivate -Text ([string]$res.Out) -Vault $Vault
+$protOut = Protect-BeyinSecrets -Text $privateOut.Text -Vault $Vault
 $cikti = $protOut.Text
 if ($protOut.Failed -gt 0) {
     $script:mkNote = "cikti redaksiyonu eksik ($($protOut.FailedPatterns))"

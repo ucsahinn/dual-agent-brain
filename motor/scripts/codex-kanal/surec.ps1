@@ -60,7 +60,8 @@ function Get-KanalOwnerSession {
 function Test-KanalProcessIdentity([int]$ProcessId,[string]$Started) {
     if(-not $ProcessId -or -not $Started){return $false}
     $p=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
-    return [bool]($p -and [math]::Abs(($p.StartTime.ToUniversalTime()-[datetime]::Parse($Started).ToUniversalTime()).TotalSeconds) -lt 1)
+    $startedAt = ConvertTo-KanalUtc $Started
+    return [bool]($p -and $startedAt -and [math]::Abs(($p.StartTime.ToUniversalTime()-$startedAt).TotalSeconds) -lt 1)
 }
 function Register-KanalProcess($Context,$Record,$Process) {
     $values=@{OwnerSession=(Get-KanalOwnerSession);HostPid=$PID;HostStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o');RootPid=$Process.Id;RootStart=$Process.StartTime.ToUniversalTime().ToString('o');JobName=$Process.ChannelJob.Name}

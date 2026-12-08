@@ -3,7 +3,7 @@
 # AgentChef'e bagimli DEGIL: sahte bir coordination-board.mjs aldigi argumanlari JSON
 # olarak geri yazar; boylece --state/--json enjeksiyonu, koordinator varsayilani,
 # hata gecisi ve pano.md turetimi AgentChef kurulu olmadan da dogrulanir.
-# Okuma katmani (Get-BeyinPanoDurum) gercek sema v3 ornegiyle test edilir.
+# Okuma katmani (Get-BeyinPanoDurum) sema v3-v5 ornekleriyle test edilir.
 
 $panoScript = Join-Path $PSScriptRoot 'pano.ps1'
 $vault = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -13,6 +13,7 @@ $powershell = (Get-Command powershell.exe -ErrorAction Stop).Source
 function New-SahteAgentChef {
     param([string]$Kok)
     New-Item -ItemType Directory -Force -Path (Join-Path $Kok 'scripts') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $Kok 'package.json'), '{"name":"agentchef","version":"1.10.0"}', (New-Object Text.UTF8Encoding $false))
     # .mjs = ESM: require() yok, import kullanilir (ilk surum require ile exit 1 veriyordu).
     $js = @'
 import fs from "node:fs";
@@ -45,7 +46,11 @@ Describe 'beyin pano sarmalayicisi' {
         # gercek motoru kullanan sahte vault: lib + pano + bos state klasoru
         New-Item -ItemType Directory -Force -Path (Join-Path $script:testVault 'motor\hooks'), (Join-Path $script:testVault 'motor\scripts\.state'), (Join-Path $script:testVault '10-command-center') | Out-Null
         Copy-Item (Join-Path $vault 'motor\hooks\lib.ps1') (Join-Path $script:testVault 'motor\hooks\lib.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\lib-hizli.ps1') (Join-Path $script:testVault 'motor\hooks\lib-hizli.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\gizli-desenler.json') (Join-Path $script:testVault 'motor\hooks\gizli-desenler.json')
         Copy-Item $panoScript (Join-Path $script:testVault 'motor\scripts\pano.ps1')
+        New-Item -ItemType Directory -Force -Path (Join-Path $script:testVault 'motor\scripts\codex-kanal') | Out-Null
+        Copy-Item (Join-Path $vault 'motor\scripts\codex-kanal\*.ps1') (Join-Path $script:testVault 'motor\scripts\codex-kanal')
         Set-Content -Path (Join-Path $script:testVault '.beyin-version') -Value '1.0.0'
         $env:BEYIN_AGENTCHEF_KOK = $script:kok
     }
@@ -98,6 +103,50 @@ Describe 'beyin pano sarmalayicisi' {
         $d.BuProje[0].id | Should Be 'TASK-A'
         $d.Satir | Should Match '^Pano: 2 acik, 1 bu projede \(TASK-A codex/in_progress\)\.$'
     }
+
+    It 'Get-BeyinPanoDurum v4 ve v5 panolarini okur' {
+        $p = Get-BeyinPaths -Vault $script:testVault
+        foreach ($surum in 4, 5) {
+            $state = @{ schemaVersion = $surum; revision = 1; tasks = @(
+                @{ id = "TASK-V$surum"; title = 'ileri sema'; status = 'blocked'; owner = $null; writeScope = $null; leaseUntil = $null; brief = $null; evidence = @() }
+            ) } | ConvertTo-Json -Depth 6
+            [IO.File]::WriteAllText($p.Board, $state, (New-Object Text.UTF8Encoding $false))
+            $d = Get-BeyinPanoDurum -Paths $p
+            $d.Var | Should Be $true
+            $d.Acik | Should Be 1
+            $d.Kartlar[0].id | Should Be "TASK-V$surum"
+        }
+    }
+
+    It 'tara reports expired lease, old review/history and dead channel pid without transitions' {
+        $p=Get-BeyinPaths -Vault $script:testVault
+        $old=[datetime]::UtcNow.AddDays(-3).ToString('o')
+        $tasks=@(
+            @{id='TASK-LEASE';title='lease';status='in_progress';leaseUntil=[datetime]::UtcNow.AddDays(-1).ToString('o');createdAt=$old;updatedAt=[datetime]::UtcNow.ToString('o');history=@(@{at=[datetime]::UtcNow.ToString('o')})},
+            @{id='TASK-REVIEW';title='review';status='review';leaseUntil=$null;createdAt=$old;updatedAt=$old;history=@(@{at=$old})},
+            @{id='TASK-IDLE';title='idle';status='in_progress';leaseUntil=$null;createdAt=$old;updatedAt=$old;history=@(@{at=$old})}
+        )
+        $state=@{schemaVersion=5;revision=3;tasks=$tasks}|ConvertTo-Json -Depth 8
+        [IO.File]::WriteAllText($p.Board,$state,(New-Object Text.UTF8Encoding $false))
+        $channelState=Join-Path $script:testVault 'motor/scripts/.state/codex-kanal';New-Item -ItemType Directory -Force $channelState|Out-Null
+        $id='CK-11111111111111111111111111111111'
+        $record=@{Owner='beyin-codex-kanal-v1';Id=$id;Status='running';Pid=2147483647;ProcessStart='2000-01-01T00:00:00Z';RootPid=2147483647;RootStart='2000-01-01T00:00:00Z';Engine='codex';Backend='exec';ArchivedAt=$null;Error=''}|ConvertTo-Json -Depth 5
+        [IO.File]::WriteAllText((Join-Path $channelState ($id+'.json')),$record,(New-Object Text.UTF8Encoding $false))
+        $out=& $powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:testVault 'motor/scripts/pano.ps1') -Vault $script:testVault tara 2>&1 | Out-String
+        $LASTEXITCODE | Should Be 0
+        $out | Should Match 'TASK-LEASE'; $out | Should Match 'lease expired'
+        $out | Should Match 'TASK-REVIEW'; $out | Should Match 'review > 2 days'
+        $out | Should Match 'TASK-IDLE'; $out | Should Match 'no event > 1 day'
+        $out | Should Match $id; $out | Should Match 'dead PID'
+        (Get-Content $p.Board -Raw) | Should Be $state
+        ((Get-Content (Join-Path $channelState ($id+'.json')) -Raw)|ConvertFrom-Json).Status | Should Be 'running'
+    }
+
+    It 'Get-BeyinAgentChefKok package.json surumunu okur' {
+        $kok = Get-BeyinAgentChefKok
+        $kok.Yol | Should Be $script:kok
+        $kok.Surum | Should Be '1.10.0'
+    }
 }
 
 Describe 'beyin pano insan onayi kapisi (2026-10-06)' {
@@ -107,6 +156,8 @@ Describe 'beyin pano insan onayi kapisi (2026-10-06)' {
         $script:testVault = Join-Path $TestDrive ('vault-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
         New-Item -ItemType Directory -Force -Path (Join-Path $script:testVault 'motor\hooks'), (Join-Path $script:testVault 'motor\scripts\.state'), (Join-Path $script:testVault '10-command-center') | Out-Null
         Copy-Item (Join-Path $vault 'motor\hooks\lib.ps1') (Join-Path $script:testVault 'motor\hooks\lib.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\lib-hizli.ps1') (Join-Path $script:testVault 'motor\hooks\lib-hizli.ps1')
+        Copy-Item (Join-Path $vault 'motor\hooks\gizli-desenler.json') (Join-Path $script:testVault 'motor\hooks\gizli-desenler.json')
         Copy-Item $panoScript (Join-Path $script:testVault 'motor\scripts\pano.ps1')
         Set-Content -Path (Join-Path $script:testVault '.beyin-version') -Value '1.0.0'
         $env:BEYIN_AGENTCHEF_KOK = $script:kok

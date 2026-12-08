@@ -139,6 +139,8 @@ only in `CLAUDE.md`.
   channels (ADR-013); `beyin gecmis` shows the durable session chain; `beyin rapor
   liste|kaydet` manages a project's single `.beyin/raporlar` root; `beyin ipucu-denetle`
   statically checks documented commands and flags against the installed CLI (read-only).
+  `beyin ara "sorgu"` searches the vault's concept notes, relays and day logs
+  (`-Id <slug|aktarim-id>` full text, `-Bolum kavram|aktarim|gunluk`, `-EnFazla n`, `-Json`; read-only).
   Moving a board card to `done` requires HUMAN APPROVAL: the user types a line that is
   only `onayla TASK-x` in the chat; agent messages and the phrase inside a sentence do
   not count. The `**Devir:**` section of a flush summary is shown once at the same

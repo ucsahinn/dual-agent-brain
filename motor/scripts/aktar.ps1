@@ -9,7 +9,7 @@
 #
 # Kullanim:
 #   beyin aktar                                      acik aktarimlari listele (-Hepsi: kapananlar da)
-#   beyin aktar "soru/handoff" -Kime claude          kaydet (Kanit/Kapsam/Risk/Sonraki istege bagli)
+#   beyin aktar "soru/handoff" -Kime claude          kaydet (Kanit/Kapsam/Risk/Sonraki istege bagli; durum raporu: -Tur bilgi)
 #   beyin aktar "..." -Kime codex -Proje x -Kanit "..." -Kapsam "..." -Risk "..." -Sonraki "..."
 #   beyin aktar -Tamam <id>                          kapat (kapatan ajan ve zaman yazilir)
 #   beyin aktar -Topla [-Uygula] [-Hepsi]            teslim edilmis/yetim/bayat olanlari toplu kapat (varsayilan kuru)
@@ -96,6 +96,12 @@ $gonderenIsci = ([string]$env:AGENTCHEF_TEAM_TASK).Trim().ToUpperInvariant()
 if ($gonderenIsci -cnotmatch '^TASK-\d+$') { $gonderenIsci = '' }
 $Isci = ([string]$Isci).Trim().ToUpperInvariant()
 if ($Isci -and $Isci -cnotmatch '^TASK-\d+$') { Hata "-Isci TASK-<sayi> olmali (verilen: '$Isci')" }
+
+# YARDIM (2026-11-30): 'beyin aktar --help' metin sanilip aktarim olarak kaydediliyordu (4 bos kayit olculdu).
+if (([string]$Metin).Trim() -match '^(-{1,2}|/)(help|h|\?|yardim)$') {
+    Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 19 | Select-Object -Skip 9 | ForEach-Object { Yaz ($_ -replace '^#\s?', '') }
+    exit 0
+}
 
 # Celisen bayraklar acikca reddedilir (eskiden biri sessizce yok sayiliyordu).
 if ($Bekle -and $Yanit) { Hata '-Bekle ve -Yanit birlikte verilemez (once yanitla, bekleme soranin isidir).' }
@@ -277,7 +283,9 @@ $proje = ([string]$Proje).Trim()
 if (-not $proje) { try { $proje = Get-BeyinProjectLeaf -Path (Get-Location).Path -Paths $p } catch { $proje = '' } }
 $tur = ([string]$Tur).Trim().ToLowerInvariant()
 if (-not $tur) { $tur = 'soru' }
-if ($tur -ne 'soru' -and $tur -ne 'devir') { Hata "-Tur soru ya da devir olmali (verilen: '$Tur')" }
+# bilgi (2026-11-30): yanit beklemeyen durum/ilerleme raporu; alici gorunce topla kapatir
+if ($tur -notin @('soru', 'devir', 'bilgi')) { Hata "-Tur soru, devir ya da bilgi olmali (verilen: '$Tur')" }
+if ($VeBekle -and $tur -eq 'bilgi') { Hata '-VeBekle bilgi ile kullanilmaz (bilgiye yanit gelmez).' }
 # DEVIR AYNI AJANA (2026-10-06): devir yalniz ayni ajanin AYNI projedeki acilisinda
 # gosterilir ve gosterilince kapanir. Baska ajana yazilan devir sessizce gorunmez
 # kalirdi (olculdu: Codex'e giden kart bildirimi bu yuzden dustu). Acikca reddet.

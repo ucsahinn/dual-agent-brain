@@ -34,7 +34,8 @@ function Invoke-Kanca([string]$Betik, [hashtable]$Payload) {
 function New-KancaVault {
     $tv = Join-Path $env:TEMP ('beyin-kanca-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path (Join-Path $tv 'motor\hooks'), (Join-Path $tv 'motor\scripts\.state\sessions') | Out-Null
-    foreach ($f in @('lib.ps1', 'session-start.ps1', 'prompt-counter.ps1')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
+    foreach ($f in @('lib.ps1', 'lib-hizli.ps1', 'session-start.ps1', 'prompt-counter.ps1')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
+    foreach ($f in @('lib.ps1', 'gizli-desenler.json', 'session-start.ps1', 'prompt-counter.ps1')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
     Set-Content -Path (Join-Path $tv '.beyin-version') -Value '1.0.0'
     return $tv
 }
@@ -307,25 +308,31 @@ Describe 'Faz A (2026-10-06): pano gorunumu, cakisma, kaynak onerisi, maske, sen
         $tv = Join-Path $env:TEMP ("beyin-kay-" + [guid]::NewGuid().ToString('N'))
         $tp = Get-BeyinPaths -Vault $tv
         New-Item -ItemType Directory -Force -Path $tp.ScrState | Out-Null
+        $oldMinRam = $env:BEYIN_KAPASITE_MIN_RAM_GB
+        $env:BEYIN_KAPASITE_MIN_RAM_GB = '4'
         try {
+            Mock Get-CimInstance { [pscustomobject]@{ TotalVirtualMemorySize = 46 * 1MB; FreeVirtualMemory = 3 * 1MB; FreePhysicalMemory = 12 * 1MB } }
             $k = Get-BeyinKaynakOzeti -Paths $tp -OnbellekDk 0
-            ($k.BosRamGB -ge 0) | Should Be $true
-            $beklenen = Get-BeyinKapasiteOneri -CommitYuzde $k.CommitYuzde -BosRamGB $k.BosRamGB
+            $k.CommitYuzde | Should Be 93
+            $k.BosRamGB | Should Be 12
+            $k.OnerilenAjan | Should Be 2
+            $beklenen = Get-BeyinKapasiteOneri -CommitYuzde $k.CommitYuzde -BosRamGB $k.BosRamGB -CommitGB $k.CommitGB -CommitTavanGB $k.CommitTavanGB
             $k.OnerilenAjan | Should Be $beklenen.Onerilen
             $j = Get-Content -LiteralPath (Join-Path $tp.ScrState 'kapasite.json') -Raw | ConvertFrom-Json
             $j.v | Should Be 1; $j.onerilen | Should Be $k.OnerilenAjan; $j.tavan | Should Be 8
             [string]$j.neden | Should Not BeNullOrEmpty
             (@($j.PSObject.Properties.Name) -join ',') | Should Be 'v,ts,onerilen,tavan,bosRamGB,commitYuzde,neden'
-        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+        } finally { if ($null -eq $oldMinRam) { Remove-Item Env:BEYIN_KAPASITE_MIN_RAM_GB -ErrorAction SilentlyContinue } else { $env:BEYIN_KAPASITE_MIN_RAM_GB = $oldMinRam }; Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'kapasite onerisi (2026-10-19 regresyon): commit esigi asildiysa 0-1; bos RAM ile olcekli; tavan 8' {
         # eski formul (bos RAM GB, 2-6) commit %88 + 6 GB bos RAM'de 6 oneriyordu
-        (Get-BeyinKapasiteOneri -CommitYuzde 88 -BosRamGB 6).Onerilen | Should Be 1
-        (Get-BeyinKapasiteOneri -CommitYuzde 90 -BosRamGB 6).Onerilen | Should Be 0
-        (Get-BeyinKapasiteOneri -CommitYuzde 88 -BosRamGB 6).Neden | Should Match 'commit %88 >= 85'
+        (Get-BeyinKapasiteOneri -CommitYuzde 88 -BosRamGB 6).Onerilen | Should Be 2
+        (Get-BeyinKapasiteOneri -CommitYuzde 95 -BosRamGB 6).Onerilen | Should Be 0
+        (Get-BeyinKapasiteOneri -CommitYuzde 88 -BosRamGB 6 -CommitGB 43 -CommitTavanGB 46).Onerilen | Should Be 2
         (Get-BeyinKapasiteOneri -CommitYuzde 60 -BosRamGB 8).Onerilen | Should Be 4
         (Get-BeyinKapasiteOneri -CommitYuzde 40 -BosRamGB 40).Onerilen | Should Be 8
         (Get-BeyinKapasiteOneri -CommitYuzde 60 -BosRamGB 2.5).Onerilen | Should Be 0
+        (Get-BeyinKapasiteOneri -CommitYuzde 60 -BosRamGB 6 -CommitGB 44 -CommitTavanGB 46).Onerilen | Should Be 1
         (Get-BeyinKapasiteOneri -CommitYuzde -1 -BosRamGB -1).Onerilen | Should Be 0
     }
     It 'Protect-BeyinBlok: sir maskelenir ve sayac artar; bos metin aynen doner' {
@@ -345,13 +352,22 @@ Describe 'Faz A (2026-10-06): pano gorunumu, cakisma, kaynak onerisi, maske, sen
         ([string]$m[0].outcome) | Should Be 'ATLANDI'
     }
     It 'prompt-counter: Ollama erisilemez ve kelime yedegi bos -> OLCULEMEDI (bulamadim degil)' {
+        # Hermetic: the vector path only runs when a vector index for the configured embed model exists
+        # (Test-BeyinVectorReady). On a fresh machine the real vault has none, so the hook took the word
+        # path and logged ESIK_ALTI. Use a temp vault with a minimal 1-item index; Ollama stays unreachable.
+        $tv = New-KancaVault
+        $tp = Get-BeyinPaths -Vault $tv
+        $model = Get-BeyinAyar 'BEYIN_EMBED_MODEL' 'bge-m3'
+        [IO.File]::WriteAllText((Join-Path $tp.ScrState 'kavram-vektor.dat'), (@{ v = 1; model = $model; dim = 4; ts = '2026-01-01'; items = @(@{ slug = 'x'; hash = 'h' }) } | ConvertTo-Json -Depth 4 -Compress))
+        $vb = New-Object byte[] 16; [BitConverter]::GetBytes([single]1.0).CopyTo($vb, 0)
+        [IO.File]::WriteAllBytes((Join-Path $tp.ScrState 'kavram-vektor.bin'), $vb)
         $sid = "kanca-test-olc-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
         $eski = $env:BEYIN_OLLAMA_URL
         $env:BEYIN_OLLAMA_URL = 'http://127.0.0.1:9'
-        try { $null = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = 'zxqvwplork mnbvcqazx lkjhgpoiu qwertzuiop yxcvbmnasd' } }
+        try { $null = Invoke-KancaIn $tv 'prompt-counter.ps1' @{ session_id = $sid; cwd = $tv; prompt = 'zxqvwplork mnbvcqazx lkjhgpoiu qwertzuiop yxcvbmnasd' } }
         finally { $env:BEYIN_OLLAMA_URL = $eski }
-        $m = @(Read-BeyinMakbuz -Paths $p -Gun 1 | Where-Object { $_.script -eq 'retrieval' -and $_.key -eq $sid })
-        Remove-Oturum $sid
+        $m = @(Read-BeyinMakbuz -Paths $tp -Gun 1 | Where-Object { $_.script -eq 'retrieval' -and $_.key -eq $sid })
+        Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue
         $m.Count | Should Be 1
         ([string]$m[0].outcome) | Should Be 'OLCULEMEDI'
         ([string]$m[0].reason) | Should Be 'vektor-dusme'
@@ -610,6 +626,8 @@ Describe 'Faz A BA9 (2026-10-06): insan onayi kanali' {
     $obVault = Join-Path $env:TEMP ('beyin-onay-kanca-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path (Join-Path $obVault 'motor\hooks'), (Join-Path $obVault 'motor\scripts\.state\sessions') | Out-Null
     Copy-Item $lib (Join-Path $obVault 'motor\hooks\lib.ps1')
+    Copy-Item (Join-Path $here 'lib-hizli.ps1') (Join-Path $obVault 'motor\hooks\lib-hizli.ps1')
+    Copy-Item (Join-Path $here 'gizli-desenler.json') (Join-Path $obVault 'motor\hooks\gizli-desenler.json')
     Copy-Item (Join-Path $here 'prompt-counter.ps1') (Join-Path $obVault 'motor\hooks\prompt-counter.ps1')
     Set-Content -Path (Join-Path $obVault '.beyin-version') -Value '1.0.0'
     $op = Get-BeyinPaths -Vault $obVault
@@ -717,6 +735,15 @@ Describe 'onay satiri ayristirici (2026-10-19): harfli kart kimligi, sondaki nok
         & $o 'baslat R20261019-4384.' | Should Be 'baslat R20261019-4384'
         & $o "  birlestir R-abc1  `r`n" | Should Be 'birlestir R-abc1'
     }
+    It 'kultur: tr-TR altinda buyuk I iceren kimlikler dusmez (2026-11-30: 22 satirdan 6si kaydediliyordu)' {
+        $eski = [Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]'tr-TR'
+            $m = "onayla TASK-SW-CI-STORE`nonayla TASK-TR-HR-SERVICES`r`nonayla TASK-MV2-I18N-VIEWS"
+            (@((Get-BeyinOnayKomutlari $m).ToArray() | ForEach-Object { $_.Id }) -join '|') | Should Be 'TASK-SW-CI-STORE|TASK-TR-HR-SERVICES|TASK-MV2-I18N-VIEWS'
+            (Get-BeyinOnayKomutlari 'baslat R20261110-CIIX').Count | Should Be 1
+        } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $eski }
+    }
     It 'olumsuz: fiil ve kimlik tam esler; cumle ici ya da kuyruklu satir onay degildir' {
         (Get-BeyinOnayKomutlari 'onaylamam TASK-12').Count | Should Be 0
         (Get-BeyinOnayKomutlari 'onayla TASK-12 ve digerini de').Count | Should Be 0
@@ -769,5 +796,41 @@ Describe 'derleyici deneme sayaci ve kopuk baslatma (2026-11-07)' {
         foreach ($k in 'session-start.ps1','session-end.ps1','pre-compact.ps1') {
             [IO.File]::ReadAllText((Join-Path $here $k)) | Should Match "compile\.ps1'\) -Vault \`$vault -Params @\{ Vault = \`$vault \} -Kopuk"
         }
+    }
+}
+Describe 'Session state reaper and hook context budgets (2026-12-08)' {
+    It 'preserves held locks and fresh temp files, removes stale locks and old temps' {
+        $dir = Join-Path $TestDrive 'sessions'; New-Item -ItemType Directory -Force $dir | Out-Null
+        $paths = @{ Sessions = $dir }
+        $held = Join-Path $dir 'held.lock'; $stale = Join-Path $dir 'stale.lock'; $fresh = Join-Path $dir 'fresh.tmp-x'; $oldTmp = Join-Path $dir 'old.tmp-x'
+        [IO.File]::WriteAllText($held, ''); [IO.File]::WriteAllText($stale, ''); [IO.File]::WriteAllText($fresh, ''); [IO.File]::WriteAllText($oldTmp, '')
+        (Get-Item $held).LastWriteTime = (Get-Date).AddDays(-3); (Get-Item $stale).LastWriteTime = (Get-Date).AddDays(-3); (Get-Item $oldTmp).LastWriteTime = (Get-Date).AddHours(-2)
+        $lease = [IO.File]::Open($held, 'Open', 'ReadWrite', 'None')
+        try { $r = Invoke-BeyinSessionStateReaper -Paths $paths -Apply } finally { $lease.Dispose() }
+        (Test-Path $held) | Should Be $true; (Test-Path $stale) | Should Be $false; (Test-Path $fresh) | Should Be $true; (Test-Path $oldTmp) | Should Be $false
+        $exceptionLock = Join-Path $dir 'exception.lock'
+        { Invoke-BeyinWithLock -LockPath $exceptionLock -Action { throw 'expected' } } | Should Throw
+        $released = [IO.File]::Open($exceptionLock, 'Open', 'ReadWrite', 'None'); $released.Dispose()
+    }
+    It 'emits context on one channel and uses a short compact recovery block' {
+        $lib = Get-Content (Join-Path $PSScriptRoot 'lib-hizli.ps1') -Raw
+        $lib | Should Match 'hookSpecificOutput\s*=\s*@\{'
+        $lib | Should Match 'additionalContext\s*=\s*\$Context'
+        $lib | Should Not Match 'stdout\s*=\s*\$Context'
+        $start = Get-Content (Join-Path $PSScriptRoot 'session-start.ps1') -Raw
+        $start | Should Match "source -eq 'compact'"
+        $start | Should Match 'Sikistirma sonrasi toparlanma'
+        $start | Should Match 'BEYIN_CODEX_TAVAN'
+        $start | Should Match 'session-reaper\.lock'
+        $prompt = Get-Content (Join-Path $PSScriptRoot 'prompt-counter.ps1') -Raw
+        $prompt | Should Match 'Limit-BeyinCodexHookContext'
+        $prompt | Should Match 'Write-BeyinHookContext -EventName ''UserPromptSubmit'''
+    }
+    It 'bounds oversized Codex hook context and leaves short context unchanged' {
+        $long = ('x' * 9000)
+        $bounded = Limit-BeyinCodexHookContext -Context $long -Limit 6500
+        $bounded.Length | Should BeLessThan 6501
+        $bounded | Should Match 'Codex baglam tavani'
+        (Limit-BeyinCodexHookContext -Context 'short') | Should Be 'short'
     }
 }

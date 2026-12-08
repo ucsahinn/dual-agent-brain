@@ -154,7 +154,7 @@ if ($komut -eq 'maliyet') {
 }
 
 if (-not $nodeExe) { Write-Output 'HATA: node bulunamadi (PATH). Takim kosusu AgentChef team-run.mjs ile calisir.'; exit 2 }
-if (-not $engineVar) { Write-Output "HATA: $(Get-BeyinAgentChefYokMesaji -Kok $acKok -Gereken 'AgentChef 1.5.0+, takim motoru scripts\team-run.mjs')"; exit 2 }
+if (-not $engineVar) { Write-Output "HATA: $(Get-BeyinAgentChefYokMesaji -Kok $acKok -Gereken 'AgentChef 1.9.0+, takim motoru scripts\team-run.mjs')"; exit 2 }
 
 # 'durdur <id>' -> abort; 'durum <id>' -> status
 if ($komut -eq 'durdur') { $args2[0] = 'abort'; $komut = 'abort' }

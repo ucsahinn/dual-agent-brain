@@ -7,6 +7,8 @@ function New-AktarVault {
     $tv = Join-Path $env:TEMP ('beyin-aktar-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path (Join-Path $tv 'motor\hooks'), (Join-Path $tv 'motor\scripts\.state'), (Join-Path $tv '10-command-center') | Out-Null
     Copy-Item (Join-Path $vault 'motor\hooks\lib.ps1') (Join-Path $tv 'motor\hooks\lib.ps1')
+    Copy-Item (Join-Path $vault 'motor\hooks\lib-hizli.ps1') (Join-Path $tv 'motor\hooks\lib-hizli.ps1')
+    Copy-Item (Join-Path $vault 'motor\hooks\gizli-desenler.json') (Join-Path $tv 'motor\hooks\gizli-desenler.json')
     Copy-Item (Join-Path $vault 'motor\scripts\aktar.ps1') (Join-Path $tv 'motor\scripts\aktar.ps1')
     Set-Content -Path (Join-Path $tv '.beyin-version') -Value '1.2.0'
     return $tv
@@ -80,20 +82,26 @@ Describe 'aktar -Topla (2026-11-06): teslim edilmis, yetim ve bayat aktarimlar t
                 cokEski       = & $yap 'cokEski' 'soru' 'codex' 'claude' 'p' 15 $false
                 yanit         = & $yap 'yanit' 'yanit' 'codex' 'claude' 'p' 0.2 $true
                 taze          = & $yap 'taze' 'soru' 'codex' 'claude' 'p' 1 $true
+                # 2026-11-30: teslim edilmis bilgi raporu (soru isareti yok) 2 gunden sonra; '--help' bos kaydi hemen kapanir
+                bilgiGoruldu  = & $yap 'bilgiGoruldu' 'soru' 'claude' 'codex' 'p' 2.5 $true
             }
+            $hr = Add-BeyinHandoff -Paths $tp -Metin '--help' -Kime 'claude' -FromAgent 'codex' -Proje 'p' -Kind 'soru' -GorunumYok
+            $id['yardim'] = $hr.Id
             $kuru = Invoke-Aktar $tv codex @('-Topla')
             $kuru.Kod | Should Be 0
-            $kuru.Metin | Should Match '6 kapatilacak, 3 kalacak'
+            $kuru.Metin | Should Match '8 kapatilacak, 3 kalacak'
             $kuru.Metin | Should Match 'KURU'
-            @(Get-BeyinHandoffListe $tp).Count | Should Be 9
+            @(Get-BeyinHandoffListe $tp).Count | Should Be 11
             $uy = Invoke-Aktar $tv codex @('-Topla', '-Uygula')
             $uy.Kod | Should Be 0
-            $uy.Metin | Should Match 'kapandi: 6'
-            foreach ($k in @('yetim', 'eskiDevir', 'bayatDevir', 'gorulduEski', 'cokEski', 'yanit')) { (Get-BeyinHandoff $tp $id[$k]).status | Should Be 'tamam'; (Get-BeyinHandoff $tp $id[$k]).doneBy | Should Match 'topla' }
+            $uy.Metin | Should Match 'kapandi: 8'
+            (Get-BeyinHandoff $tp $id.yardim).doneBy | Should Match 'yardim'
+            (Get-BeyinHandoff $tp $id.bilgiGoruldu).doneBy | Should Match 'bilgi raporu'
+            foreach ($k in @('yetim', 'eskiDevir', 'bayatDevir', 'gorulduEski', 'cokEski', 'yanit', 'bilgiGoruldu', 'yardim')) { (Get-BeyinHandoff $tp $id[$k]).status | Should Be 'tamam'; (Get-BeyinHandoff $tp $id[$k]).doneBy | Should Match 'topla' }
             foreach ($k in @('yeniDevir', 'gorulmediEski', 'taze')) { (Get-BeyinHandoff $tp $id[$k]).status | Should Be 'acik' }
             (Get-BeyinHandoff $tp $id.yetim).doneBy | Should Match 'yetim'
             (Get-BeyinHandoff $tp $id.eskiDevir).doneBy | Should Match 'yeni devir'
-            @(Get-BeyinHandoffListe $tp -Hepsi).Count | Should Be 9   # gecmis silinmez
+            @(Get-BeyinHandoffListe $tp -Hepsi).Count | Should Be 11   # gecmis silinmez
             (Invoke-Aktar $tv codex @('-Topla', '-Kime', 'claude')).Kod | Should Be 2   # celisen bayrak reddedilir
         } finally { Remove-Item -LiteralPath $tv -Recurse -Force }
     }
@@ -265,6 +273,8 @@ Describe 'beyin aktar dinle (2026-10-19): canli uyandirma - yeni aktarim 5 sn ic
         $fx = Join-Path ([IO.Path]::GetTempPath()) ('dinle-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force -Path (Join-Path $fx 'motor\hooks'), (Join-Path $fx 'motor\scripts') | Out-Null
         Copy-Item (Join-Path $kaynak 'motor\hooks\lib.ps1') (Join-Path $fx 'motor\hooks')
+        Copy-Item (Join-Path $kaynak 'motor\hooks\lib-hizli.ps1') (Join-Path $fx 'motor\hooks')
+        Copy-Item (Join-Path $kaynak 'motor\hooks\gizli-desenler.json') (Join-Path $fx 'motor\hooks')
         Copy-Item (Join-Path $PSScriptRoot 'aktar.ps1'), (Join-Path $PSScriptRoot 'aktar-dinle.ps1') (Join-Path $fx 'motor\scripts')
         $cikti = Join-Path $fx 'dinle.out'; $proc = $null; $previousAgent = $env:BEYIN_AGENT
         try {

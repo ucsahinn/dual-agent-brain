@@ -220,4 +220,6 @@ if ($prompts -ge 5 -and -not $modified -and -not $seKart) {   # isci oturumu yan
 }
 
 Remove-BeyinSessionState -Paths $p -SessionId $hook.session_id
+$rr = Invoke-BeyinSessionStateReaper -Paths $p -Apply
+if ($rr.RemovedLocks -or $rr.RemovedTemps) { Write-BeyinLog -Vault $vault -Message "session-end reaper: locks=$($rr.RemovedLocks), tmp=$($rr.RemovedTemps)" }
 exit 0

@@ -59,6 +59,30 @@ if ($args2.Count -eq 0) {
     "Turetilmis gorunum: $(Join-Path (Join-Path $Vault '10-command-center') 'pano.md')"
     exit 0
 }
+$komut = [string]$args2[0]
+if ($komut -eq 'tara') {
+    $cards = @()
+    if (Test-Path -LiteralPath $p.Board) { try { $state=Get-Content -LiteralPath $p.Board -Raw | ConvertFrom-Json; $cards=@($state.tasks) } catch { Write-Output "HATA: pano okunamadi: $($_.Exception.Message)"; exit 2 } }
+    $now=[datetime]::UtcNow; $rows=New-Object System.Collections.Generic.List[object]
+    foreach ($card in $cards) {
+        $why=''; $next=''
+        if ($card.leaseUntil -and ([datetime]::Parse([string]$card.leaseUntil).ToUniversalTime() -lt $now)) { $why='lease expired'; $next=$(if($card.status -eq 'in_progress'){"beyin pano renew-lease --task $($card.id) --minutes 90"}else{"beyin pano show --task $($card.id)"}) }
+        elseif ($card.status -eq 'review' -and $card.updatedAt -and ($now-[datetime]::Parse([string]$card.updatedAt).ToUniversalTime()).TotalDays -gt 2) { $why='review > 2 days'; $next="beyin pano show --task $($card.id)" }
+        elseif ($card.status -eq 'in_progress') { $history=@($card.history); $last=$null; if($history.Count){$last=$history | Sort-Object at -Descending | Select-Object -First 1}; $at=$(if($last){$last.at}else{$card.updatedAt}); if($at -and ($now-[datetime]::Parse([string]$at).ToUniversalTime()).TotalDays -gt 1){$why='no event > 1 day';$next="beyin pano show --task $($card.id)"} }
+        if($why){$rows.Add([pscustomobject]@{Card=$card.id; Status=$card.status; Finding=$why; Next=$next})}
+    }
+    foreach($engine in @('codex','claude')) {
+        try {
+            . (Join-Path $Vault 'motor/scripts/codex-kanal/core.ps1')
+            $ctx=New-KanalContext $Vault; if($engine -eq 'claude'){$ctx.State=Join-Path $Vault 'motor/scripts/.state/claude-kanal'}
+            foreach($worker in @(Get-KanalRecords $ctx -Hepsi | Where-Object {$_.Status -eq 'interrupted' -and $_.Error -like 'Owner process ended*'})) {
+                $rows.Add([pscustomobject]@{Card=$worker.Id; Status='interrupted'; Finding="$engine worker dead PID"; Next="beyin $engine durum $($worker.Id)"})
+            }
+        } catch { Write-Output "UYARI: $engine worker taramasi yapilamadi: $($_.Exception.Message)" }
+    }
+    if($rows.Count){$rows | Format-Table -AutoSize | Out-String | Write-Output} else {Write-Output 'Pano tara: sorunlu kart yok.'}
+    exit 0
+}
 # INSAN ONAYI - TERMINAL KANALI (2026-10-06): 'beyin pano onayla TASK-x'. Ajan kabugu
 # etkilesimsizdir (stdin yonlendirilmis); bu yol yalniz gercek terminalde calisir ve
 # ekrandaki kodun yazilmasini ister. Sohbet kanali: kullanici tek satir 'onayla TASK-x'.
@@ -87,7 +111,6 @@ if ([string]$args2[0] -eq 'onayla') {
 if (-not $nodeExe) { Write-Output 'HATA: node bulunamadi (PATH). Pano AgentChef coordination-board.mjs ile calisir.'; exit 2 }
 if (-not (Test-Path -LiteralPath $board -PathType Leaf)) { Write-Output "HATA: $(Get-BeyinAgentChefYokMesaji -Kok $acKok -Gereken 'AgentChef 1.3.3+')"; exit 2 }
 
-$komut = [string]$args2[0]
 $gecilen = @($args2)
 $stateVar = $false; $jsonVar = $false
 foreach ($a in $gecilen) { if ($a -eq '--state') { $stateVar = $true }; if ($a -eq '--json') { $jsonVar = $true } }
@@ -158,7 +181,7 @@ if ($kod -eq 0 -and $onayGerek) {
     }
 }
 
-$mutasyon = @('init', 'create', 'transition', 'handoff', 'attach-report', 'brief', 'renew-lease', 'add-evidence')
+$mutasyon = @('init', 'create', 'transition', 'handoff', 'attach-report', 'brief', 'renew-lease', 'add-evidence', 'assign', 'resolve-handoff')
 $mdNot = ''
 if ($kod -eq 0 -and $mutasyon -contains $komut -and -not $stateVar) {
     $md = Update-BeyinPanoMd -Paths $p
@@ -168,7 +191,7 @@ if ($kod -eq 0 -and $mutasyon -contains $komut -and -not $stateVar) {
     try {
         $bs = Sync-BeyinPanoBrifing -Paths $p -Tetik 'pano'
         if ($bs.Yeni -gt 0) { $mdNot += "; brifing $($bs.Yeni)"; Write-Host "[pano] koordinatore $($bs.Yeni) brifing aktarimi yazildi (beyin aktar)" -ForegroundColor DarkGray }
-    } catch { }
+    } catch { $warning = "pano brifing yenilenemedi: $($_.Exception.Message)"; Write-BeyinLog -Vault $Vault -Message $warning; [Console]::Error.WriteLine("UYARI: $warning") }
 }
 Write-BeyinMakbuz -Paths $p -Script 'pano' -Outcome $(if ($kod -eq 0) { 'PANO_OK' } else { 'PANO_HATA' }) -DurationMs $sw.ElapsedMilliseconds -Note "$komut exit=$kod $mdNot"
 exit $kod

@@ -148,6 +148,8 @@ foreach ($conv in @($data)) {
     }
 
     $metin = $sb.ToString().Trim()
+    $privateImport = Remove-BeyinPrivate -Text $metin -Vault $Vault
+    $metin = $privateImport.Text
     # SESSIZ ELEME YOK (2026-09-17, olculdu): bu esik eskiden sayilmadan
     # `continue` ediyordu. Bir yillik gecmisini alan kullanici 'Konusma: 12'
     # gorup 388 konusmasinin nereye gittigini ogrenemiyordu. Eleme meshru,
@@ -216,7 +218,8 @@ foreach ($k in $konusmalar) {
     $inj = Test-BeyinInjection -Text $k.Metin -Vault $Vault
     if ($inj.Banner) { $injSayisi++ }
 
-    $pre = Protect-BeyinSecrets -Text $k.Metin -Vault $Vault
+    $privateInput = Remove-BeyinPrivate -Text $k.Metin -Vault $Vault
+    $pre = Protect-BeyinSecrets -Text $privateInput.Text -Vault $Vault
     $toplamRedaksiyon += $pre.Redactions
     # FAIL-CLOSED (2026-09-18 denetimi): redaksiyon desenlerinden biri duserse
     # (regex zaman asimi) maskelenmemis metin ureten bir sonuc doner. Bu yol
@@ -247,7 +250,8 @@ foreach ($k in $konusmalar) {
         continue
     }
 
-    $post = Protect-BeyinSecrets -Text $ozet -Vault $Vault
+    $privateOutput = Remove-BeyinPrivate -Text $ozet -Vault $Vault
+    $post = Protect-BeyinSecrets -Text $privateOutput.Text -Vault $Vault
     if ($post.Failed -gt 0) {
         $basarisiz++
         Write-BeyinLog -Vault $Vault -Message "gecmis-import: $($k.Tarih) ozeti YAZILMADI - cikti redaksiyonu duştu ($($post.Failed) desen)"

@@ -66,6 +66,20 @@ function GelenSatir($L, [string]$tur, [string]$an, $nesne, [string]$govde, [bool
     $L.Add((Row (Vurgu $satir $ic $sc $an) $w))
     return $sc
 }
+function BolumIslerPano($L, $bolumBas, $a) {
+    $w = $script:w
+    Bolum $L $bolumBas 'PANO' "📋 PANO ($(@($a.Kartlar).Count))"
+    if (-not @($a.Kartlar).Count) { $L.Add((Row "$cOk✓$RS ${cFaint}açık kart yok · beyin pano list$RS" $w)); return }
+    foreach ($kt in @($a.Kartlar | Select-Object -First 12)) {
+        $st = [string]$kt.status; $stAd = switch ($st) { 'todo' { 'bekliyor' } 'in_progress' { 'sürüyor' } 'review' { 'incelemede' } 'blocked' { 'engelli' } default { $st } }
+        $sahip = ''; if ($kt.owner -and $kt.owner.agent) { $sahip = Protect-MerkezSatir ([string]$kt.owner.agent) 10 }
+        $yas = ''; try { $at = [datetime]$kt.updatedAt; if (-not $kt.updatedAt) { $at = [datetime]$kt.createdAt }; if ($at -gt [datetime]::MinValue) { $yas = KisaYas ((Get-Date) - $at).TotalSeconds } } catch { }
+        $lease = ''; try { if ($kt.leaseUntil) { $kalan = ([datetime]::Parse([string]$kt.leaseUntil) - (Get-Date)).TotalSeconds; $lease = ' · kira ' + $(if ($kalan -gt 0) { KisaYas $kalan } else { 'süresi doldu' }) } } catch { }
+        $bas = Protect-MerkezSatir ([string]$kt.title) 70
+        if ($w -lt 120) { $sahip = ''; $yas = ''; $lease = '' }
+        $L.Add((Row "$cMuted$stAd$RS $cText$(Protect-MerkezSatir ([string]$kt.id) 12)$RS $(if ($sahip) { "$cFaint$sahip · $RS" })$cText$bas$RS$(if ($yas) { " $cFaint· $yas$RS" })$cFaint$lease$RS" $w))
+    }
+}
 function BolumGelen($L, $bolumBas, $a) {
     $w = $script:w; $ic = $w - 4
     # ust serit: ne kadar is bekliyor, oto durumu, onay bicimi
@@ -78,9 +92,15 @@ function BolumGelen($L, $bolumBas, $a) {
     if (-not $script:etkilesimli) { $L.Add((Row "${cWarn}bu pencere etkileşimsiz: eylemler kapalı (yalnız izleme)$RS" $w)) }
     $L.Add((Blank $w))
 
-    # 1) ONAY BEKLEYENLER: kosu kapilari + incelemedeki kartlar
     $kapilar = @($a.Onaylar | Where-Object { [string]$_.Satir -match '^(baslat|birlestir) ' })
     $inc = @($a.Kartlar | Where-Object { [string]$_.status -eq 'review' })
+    $takili = @($a.Teshis | Where-Object { $_.Seviye -eq 'err' })
+    $kos = @($a.Kosular | Where-Object { -not $_.Bitmis -and [string]$_.Durum -notin @('merged', 'aborted', 'failed') })
+    $tes = @(@($a.Teshis | Where-Object { $_.Seviye -eq 'warn' }) + @($a.Teshis | Where-Object { $_.Seviye -notin @('err', 'warn') }))
+    if (-not ($kapilar.Count + $inc.Count + $takili.Count + $kos.Count + $tes.Count)) {
+        $L.Add((Row "$cOk✓$RS ${cFaint}onay yok · koşu yok · teşhis temiz$RS" $w)); $L.Add((Blank $w))
+    } else {
+    # 1) ONAY BEKLEYENLER: kosu kapilari + incelemedeki kartlar
     Bolum $L $bolumBas 'ONAY BEKLİYOR' "🔔 ONAY BEKLİYOR ($($kapilar.Count + $inc.Count))" $(if ($kapilar.Count + $inc.Count) { $cWarn } else { $cFaint })
     foreach ($g in $kapilar) { [void](GelenSatir $L 'onay' "onay:$($g.Satir)" $g "$cWarn$BOLD◐ $(Protect-MerkezSatir $g.Satir 40)$RS  $cMuted$(Protect-MerkezSatir $g.Neden 60)$RS") }
     foreach ($kt in $inc) {
@@ -96,7 +116,6 @@ function BolumGelen($L, $bolumBas, $a) {
     $L.Add((Blank $w))
 
     # 1b) TAKILI: hata seviyesindeki teshisler (is akisini durduran) onaylarin hemen altinda
-    $takili = @($a.Teshis | Where-Object { $_.Seviye -eq 'err' })
     if ($takili.Count) {
         Bolum $L $bolumBas 'TAKILI' "⛔ TAKILI ($($takili.Count))" $cErr
         foreach ($t in $takili) { TeshisSatiri $L $t }
@@ -104,7 +123,6 @@ function BolumGelen($L, $bolumBas, $a) {
     }
 
     # 2) SEF SIRASI: kosularin calistirilabilir sonraki adimi
-    $kos = @($a.Kosular | Where-Object { -not $_.Bitmis -and [string]$_.Durum -notin @('merged', 'aborted', 'failed') })
     Bolum $L $bolumBas 'KOŞULAR' "🏃 KOŞULAR · SIRADAKİ ADIM ($($kos.Count))" $cAccent
     foreach ($k in $kos) {
         $snr = switch ([string]$k.Sonraki.Renk) { 'ok' { $cOk } 'warn' { $cWarn } 'err' { $cErr } default { $cMuted } }
@@ -114,11 +132,12 @@ function BolumGelen($L, $bolumBas, $a) {
     $L.Add((Blank $w))
 
     # 3) TESHIS: neden -> etki -> duzeltme
-    $tes = @(@($a.Teshis | Where-Object { $_.Seviye -eq 'warn' }) + @($a.Teshis | Where-Object { $_.Seviye -notin @('err', 'warn') }))
     Bolum $L $bolumBas 'TEŞHİS' "🩺 TEŞHİS · DÜZELT ($($tes.Count))" $(if ($tes.Count) { $cWarn } else { $cFaint })
     foreach ($t in $tes) { TeshisSatiri $L $t }
     if (-not $tes.Count) { $L.Add((Row "$cOk✓$RS ${cFaint}$(if ($takili.Count) { 'uyarı yok (hatalar yukarıda, TAKILI)' } else { 'teşhis temiz' })$RS" $w)) }
     $L.Add((Blank $w))
+    }
+    OnbBolum $L $bolumBas 'islerPano' { BolumIslerPano $L $bolumBas $a }; $L.Add((Blank $w))
 
     # 4) AKTARIMLAR
     $akt = @($a.Aktarimlar | Sort-Object -Property @{ Expression = { [string]$_.ts } } | Select-Object -First 12)

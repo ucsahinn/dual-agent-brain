@@ -291,7 +291,9 @@ function AjanSatirHam($ag, [int]$gen, [bool]$secili, [bool]$idGoster, [int]$ekGe
         $rol = $(if ($ag.Prompt) { "$cFaint$($ag.Prompt) mesaj$RS" } else { "${cFaint}yeni oturum$RS" })
         $yasSn = $ag.NabizSn
     } else {
-        $ad = "$cFaint↳$RS $cText$BOLD$(Protect-MerkezSatir ([string]$ag.Ad) 16)$RS"
+        $adMetin = [string]$ag.Ad
+        if ($gen -lt 110 -and $ag.Kaynak -eq 'kanal' -and $adMetin -match '^(.*?) …([\w-]{4})$') { $kisaAd = $Matches[1]; if ($kisaAd.Length -ge 12) { $adMetin = $kisaAd } }
+        $ad = "$cFaint↳$RS $cText$BOLD$(Protect-MerkezSatir $adMetin 16)$RS"
         $rol = "$cMuted$(Protect-MerkezSatir (RolTr $ag.Rol) 24)$RS"
         $yasSn = $(if ($ag.Basladi) { $bitis = $(if ($ag.Bitti) { $ag.Bitti } else { Get-Date }); ($bitis - $ag.Basladi).TotalSeconds } else { -1 })
     }
@@ -310,6 +312,7 @@ function AjanSatirHam($ag, [int]$gen, [bool]$secili, [bool]$idGoster, [int]$ekGe
     # Balon: calisan ajanda canli (soluk degil), digerlerinde "son yaptigi" olarak soluk; bostaki ajanin yarim kalmis
     # "düşünüyor" kaydi su an dusunuyormus gibi okunuyordu, gosterilmez.
     $bm = (Get-CizGuvenliMetin ([string]$ag.Balon)) -replace '\*\*|__', '' -replace '\s*\|\s*', ' · ' -replace '\s{2,}', ' '; if ($d -ne 'calisiyor' -and $bm -match '^… düşünüyor') { $bm = '' }
+    if ($gen -lt 110 -and $ag.Kaynak -eq 'kanal' -and $bm -match '·\s*(\d+ (?:dk|sa|gün) önce)') { $bm = $Matches[1] }
     $bm = $bm -replace '(?i)(/c/Users/|[A-Z]:[\\/]Users[\\/])[^/\\\s]+', '~'   # ev dizini ~
     if (-not $bm -and $ag.Tur -eq 'lider' -and $d -eq 'calisiyor') { $bm = $(if ($ag.Transkript) { '◌ henüz araç adımı yok · ilk yanıt bekleniyor' } elseif ($ag.Transkript -eq $false) { '◌ etkinlik kaydı okunamıyor (transkript bu makinede yok)' } else { '◌ etkinlik okunuyor…' }) }
     $balon = $(if ($bm -and $balonGen -gt 6) { "$(if ($d -eq 'calisiyor') { $cText } else { $cFaint })$(if ($bm.StartsWith('▸')) { CutMid $bm $balonGen } else { Cut $bm $balonGen })$RS" } else { '' })
@@ -456,6 +459,7 @@ function BolumIsSeridi($L, $a) {
     # Genel/Ajanlar/Kosular: bekleyen insan isi varsa tek satir yonlendirme (5 Isler); yoksa hicbir sey cizilmez
     if (-not $script:EylemVar -or $script:sekmeAktif -eq 'Isler') { return }
     $n = GelenSayisi $a; if ($n -le 0) { return }
+    if ($script:w -lt 120) { $L.Add((Row "$bgWait$BOLD ◐ $n iş seni bekliyor $RS $cText→$RS $cAccent${BOLD}5 İşler$RS$cFaint · satırda$RS $cAccent${BOLD}o$RS ${cText}onayla ·$RS $cAccent${BOLD}e$RS ${cText}eylemler$RS" $script:w)); return }
     $L.Add((Row "$bgWait$BOLD ◐ $n iş seni bekliyor $RS $cText satırı seç → $RS$cAccent${BOLD}o$RS ${cText}onayla ·$RS $cAccent${BOLD}n$RS ${cText}sıradaki adım ·$RS $cAccent${BOLD}d$RS ${cText}düzelt ·$RS $cAccent${BOLD}e$RS ${cText}eylemler$RS$cFrame  ·  $RS${cFaint}hepsi tek ekranda:$RS $cAccent${BOLD}5 İşler$RS" $script:w))
 }
 function BolumRozet($L, $a) {
@@ -466,11 +470,18 @@ function BolumRozet($L, $a) {
     # histerezis: hata 2 dk boyunca hic gorulmezse sifirlanir; kisa kesintiden sonra nabiz bastan baslamaz
     if ($hata) { $script:hataSon = $sm; if (-not $script:hataBas) { $script:hataBas = $sm } } elseif (-not $script:hataSon -or ($sm - $script:hataSon).TotalSeconds -ge 120) { $script:hataBas = $null }
     if ($a.Onaylar.Count) { if (-not $script:onayBas) { $script:onayBas = $sm } } else { $script:onayBas = $null }
+    # DIKKAT (2026-11-30): kota/bellek esigi asildiginda rozet 'SAGLIKLI' demesin (kartlarla ayni esikler: %90 / %85)
+    $dikkat = ''
+    try {
+        $kmx = 0.0; if ($a.Kota -and $a.Kota.Ok) { foreach ($kp in @($a.Kota.Oturum, $a.Kota.Hafta)) { if ($kp -and [double]$kp.Yuzde -gt $kmx) { $kmx = [double]$kp.Yuzde } } }
+        if ($kmx -ge 90) { $dikkat = "kota %$([int]$kmx)" }
+        elseif ($a.Kaynak -and $a.Kaynak.Ok -and [int]$a.Kaynak.CommitYuzde -ge 85) { $dikkat = "bellek %$([int]$a.Kaynak.CommitYuzde)" }
+    } catch { }
     $hataAt = $hata -and ($sm - $script:hataBas).TotalSeconds -lt 60; $onayAt = $a.Onaylar.Count -and ($sm - $script:onayBas).TotalSeconds -lt 30
     $rozet = $(if ($hata) { "$(if ($hataAt) { BgKaris (CizKarisRgb $rgbErr $rgbZemin 0.70) (CizKarisRgb $rgbErr $rgbZemin 0.40) ((([Math]::Sin($script:tik * 0.7) + 1) / 2)) } else { CizBG (CizKarisRgb $rgbErr $rgbZemin 0.45) })$cText$BOLD ✕ $hata HATA $RS" }
-        elseif ($a.Onaylar.Count) { "$(if ($onayAt) { BgKaris (CizKarisRgb $CizRgb.Baslik $rgbZemin 0.78) (CizKarisRgb $rgbWarn $rgbZemin 0.55) ((([Math]::Sin($script:tik * 0.3) + 1) / 2)) } else { $bgWait })$cText$BOLD ◐ $($a.Onaylar.Count) ONAY BEKLİYOR $RS" } elseif ($uyari) { "$bgIdle$BOLD ▲ $uyari UYARI $RS" } else { "$bgRun$BOLD ● SAĞLIKLI $RS" })
+        elseif ($a.Onaylar.Count) { "$(if ($onayAt) { BgKaris (CizKarisRgb $CizRgb.Baslik $rgbZemin 0.78) (CizKarisRgb $rgbWarn $rgbZemin 0.55) ((([Math]::Sin($script:tik * 0.3) + 1) / 2)) } else { $bgWait })$cText$BOLD ◐ $($a.Onaylar.Count) ONAY BEKLİYOR $RS" } elseif ($uyari) { "$bgIdle$BOLD ▲ $uyari UYARI $RS" } elseif ($dikkat) { "$bgIdle$BOLD ▲ DİKKAT · $dikkat $RS" } else { "$bgRun$BOLD ● SAĞLIKLI $RS" })
     $sayac = @()
-    foreach ($d in @('calisiyor', 'inceleme', 'engelli', 'duraklatildi', 'bekliyor', 'bosta')) { $v = & $n $d; if ($v -gt 0) { $sayac += "$($durumRenk[$d])$BOLD$v$RS $cMuted$($durumAd[$d])$RS" } }
+    foreach ($d in @('calisiyor', 'inceleme', 'engelli', 'duraklatildi', 'bekliyor')) { $v = & $n $d; if ($v -gt 0) { $sayac += "$($durumRenk[$d])$BOLD$v$RS $cMuted$($durumAd[$d])$RS" } }
     if (-not $sayac.Count) { $sayac += "$cFaint etkin ajan yok$RS" }
     $etk = [double[]]@($a.Etkinlik); $etkN = [int]($etk | Measure-Object -Sum).Sum   # motor makbuzlari (kanca/komut), ajan mesaji degil
     $etkS = $(if ($etkN) { "${cFaint}motor son 2 sa$RS $(Spark $etk 12 $rgbInfo $rgbAcc) ${cFaint}$etkN olay$RS" } else { "${cFaint}motor son 2 sa sessiz$RS" })
@@ -479,12 +490,12 @@ function BolumRozet($L, $a) {
 }
 function DunS($dun, [string]$bicim = '') {
     # "dun N": dunun AYNI SAATINE kadarki deger (maliyette tam gun); yoksa bos
-    if ($null -eq $dun) { return '' }
+    if ($null -eq $dun -or [double]$dun -le 0) { return '' }
     return " ${cFaint}dün $(if ($bicim -eq 'usd') { Usd ([double]$dun) } else { [int]$dun })$RS"
 }
 function Fark([double]$bugun, $dun, [bool]$azIyi = $false) {
     # dunun AYNI SAATINE gore fark: ↑ / ↓ ve sayi; renk anlam tasir (maliyette azalma iyi)
-    if ($null -eq $dun) { return '' }
+    if ($null -eq $dun -or [double]$dun -le 0) { return '' }
     $d = [double]$dun; if ($bugun -eq $d) { return "$cFaint =$RS" }
     $yukari = $bugun -gt $d
     $renk = $(if (-not $azIyi) { $cFaint } elseif ($yukari) { $cWarn } else { $cOk })   # etkinlikte yon deger yargisi degil: notr
@@ -500,13 +511,13 @@ function BolumBugun($L, $a) {
         $par += "$cPeach$BOLD$(Usd ([double]$b.Usd))$RS$bayatS$(if ($yasSa -le 2) { DunS $b.UsdDun 'usd' })"   # sabahki kismi rakam dunun tam gunuyle kiyaslanmaz
     }
     $yu = { param($ad, $v) [int][Math]::Round((Get-CizTween $script:tween "bugun:$ad" ([double]$v) 0.3)) }   # sayi degisince yeni degere yuvarlanir
-    if ($null -eq $b.Usd) { $par += "${cFaint}$(if ($w -ge 120) { 'bugünkü maliyet henüz hesaplanmadı' } else { 'maliyet bekliyor' })$(if ($null -ne $b.UsdDun) { ' · dün ' + (Usd ([double]$b.UsdDun)) })$RS" }   # yeni gun: tarama sabah/elle (beyin maliyet)
+    if ($null -eq $b.Usd) { $par += "${cFaint}$(if ($w -ge 120) { 'bugünkü maliyet henüz hesaplanmadı' } else { 'maliyet hesaplanmadı' })$(if ($null -ne $b.UsdDun) { ' · dün ' + (Usd ([double]$b.UsdDun)) })$RS" }   # yeni gun: tarama sabah/elle (beyin maliyet)
     $par += "$cText$BOLD$(& $yu 'oturum' $b.Oturum)$RS ${cMuted}oturum$RS$(DunS $b.OturumDun)"
     $par += "$cText$BOLD$(& $yu 'ozet' $b.Ozet)$RS ${cMuted}özet$RS$(DunS $b.OzetDun)"
     $par += "$cText$BOLD$(& $yu 'commit' $b.Commit)$RS ${cMuted}commit$RS$(DunS $b.CommitDun)"
     if ([int]$b.Yayin -or [int]$b.YayinDun) { $par += "$cText$BOLD$([int]$b.Yayin)$RS ${cMuted}yayın$RS" }
-    if ([int]$b.Hata) { $par += "$cErr$BOLD$([int]$b.Hata)$RS ${cErr}hata$RS" }
-    if ([int]$b.Engel) { $par += "$cWarn$BOLD$([int]$b.Engel)$RS ${cWarn}engel$RS" }
+    if ([int]$b.Hata) { $par += "$cErr$BOLD$([int]$b.Hata)$RS ${cErr}hata olayı$RS" }   # 'olayi': ustteki ✕ N HATA (guncel teshis) ile karismasin
+    if ([int]$b.Engel) { $par += "$cWarn$BOLD$([int]$b.Engel)$RS ${cWarn}engel olayı$RS" }
     $sl = [double[]]@($(if ($b.Son24) { $b.Son24 } else { $b.Saatlik }))
     $hucre = $(if ($w -ge 170) { 24 } else { 12 }); if ($sl.Count -gt $hucre) { $sl = [double[]]@($sl | Select-Object -Last $hucre) }
     $sagS = "${cFaint}dün: aynı saate kadar · son $hucre sa$RS $(Spark $sl $hucre $rgbInfo $rgbAcc)"
@@ -537,9 +548,10 @@ function BolumKartlar($L, $a) {
     $nClaude = @($etkin | Where-Object { $_.Ajan -eq 'claude' }).Count; $nCodex = @($etkin | Where-Object { $_.Ajan -eq 'codex' }).Count
     $sonBiten = @($a.Kosular | Where-Object { $_.Bitmis } | Sort-Object -Property @{ Expression = { $_.KayitGuncel }; Descending = $true } | Select-Object -First 1)
     $oranAjan = Get-CizTween $script:tween 'ajan' $(if ($toplam) { $calisan / [double]$toplam } else { 0 })
+    $bos = @($a.Ajanlar | Where-Object { $_.Durum -eq 'bosta' }).Count; $bittiA = @($a.Ajanlar | Where-Object { $_.Durum -eq 'bitti' }).Count
     $kartlar = @(
-        @{ t = '🤖 AJANLAR'; l = @("$(Bar $oranAjan 12 $cAccent)  $cText$BOLD$calisan$RS$cMuted/$toplam çalışıyor$RS",
-            "$cPeach${BOLD}Claude$RS $cText$nClaude$RS$cFrame  ·  $RS$cTeal${BOLD}Codex$RS $cText$nCodex$RS",
+        @{ t = '🤖 AJANLAR'; l = @("$(Bar $oranAjan 12 $cAccent)  $cText$BOLD$calisan$RS$cMuted çalışıyor · $bos boşta · $bittiA bitti$RS",
+            "$(if ($toplam) { "$cPeach${BOLD}Claude$RS $cText$nClaude$RS$cFrame  ·  $RS$cTeal${BOLD}Codex$RS $cText$nCodex$RS" } else { '' })",
             "$(EgilimSerit ([double[]]$script:gecmis.Cal.ToArray()) 12) ${cFaint}son 6 dk$RS$cMuted · $lid oturum$RS$(if ($isc) { "$cMuted · $RS$cTeal$isc işçi$RS" })") }
         @{ t = '🏃 KOŞULAR'; l = @("$cText$BOLD$($acikKosu.Count)$RS$cMuted açık$RS$(if ($a.Kosular.Count - $acikKosu.Count) { "$cFaint · $($a.Kosular.Count - $acikKosu.Count) biten$RS" })",
             $(if ($kIsci -or $claudeCalisan) { "$cOk$(@($(if ($kIsci) { "$kIsci takım işçisi" }), $(if ($claudeCalisan) { "$claudeCalisan Claude işi" }) | Where-Object { $_ }) -join ' · ') çalışıyor$RS" } else { "${cFaint}çalışan işçi yok$RS" }),
@@ -562,9 +574,9 @@ function BolumKartlar($L, $a) {
             "$cTeal${BOLD}Codex$RS $cText$(Fmt ([double]$a.Maliyet.codexJeton))$RS$cMuted jeton$RS",
             "$(if ($a.Bugun -and @($a.Bugun.Gunluk).Count -eq 7) { (Spark ([double[]]$a.Bugun.Gunluk) 7 $rgbAcc $CizRgb.Claude) + " ${cFaint}7 gün$RS" })$(if ($bUsd -gt 0 -and $mUsd -gt 0) { "$cFaint · $RS$cWarn%$([int][Math]::Round(100 * $bUsd / $mUsd))$RS$cFaint'si 200K+ bağlamda$RS" })") }
     } catch { $kartlar += @{ t = '💰 MALİYET'; tr = $cWarn; l = @("${cWarn}maliyet dosyası okunamadı$RS", "${cFaint}yeniden taramak: beyin maliyet$RS", '') } } }
-    if ($a.Kota -and $a.Kota.Ok) { try { $kartlar += (KotaKart $a.Kota) } catch { } }
+    if ($a.Kota -and $a.Kota.Ok -and ($a.Kota.Oturum -or $a.Kota.Hafta -or $a.Kota.Ts -or $a.Kota.Hata)) { try { $kartlar += (KotaKart $a.Kota) } catch { } }
     $enEski = ''; foreach ($hd in $a.Aktarimlar) { try { $t = [datetime]::Parse([string]$hd.ts); if (-not $enEski -or $t -lt $enEski.T) { $enEski = @{ T = $t; P = [string]$hd.toProject } } } catch { } }
-    $eskiAkt = ($enEski -and ((Get-Date) - $enEski.T).TotalDays -gt 3)
+    $eskiAkt = ($enEski -and ((Get-Date) - $enEski.T).TotalHours -gt 2)
     $kartlar += @{ t = "📋 PANO · AKTARIM$(if ($eskiAkt) { ' ▲' })"; tr = $(if ($eskiAkt) { $cWarn } else { '' }); l = @("$cText$BOLD$($a.Kartlar.Count)$RS$cMuted açık kart$RS$(if (@($a.Kartlar | Where-Object { $_.status -eq 'review' }).Count) { "$cWarn · $(@($a.Kartlar | Where-Object { $_.status -eq 'review' }).Count) incelemede$RS" })",
         "$cText$BOLD$($a.Aktarimlar.Count)$RS$cMuted açık aktarım$RS",
         $(if ($enEski) { "${cFaint}en eskisi $(KisaYas ((Get-Date) - $enEski.T).TotalSeconds) önce$(if ($enEski.P) { " · $(Protect-MerkezSatir $enEski.P 16)" })$RS" } else { "${cFaint}bekleyen aktarım yok$RS" })) }
@@ -596,12 +608,13 @@ function KotaKart($k) {
     $mx = 0.0; foreach ($p in @($k.Oturum, $k.Hafta)) { if ($p -and [double]$p.Yuzde -gt $mx) { $mx = [double]$p.Yuzde } }
     $alt = $(if ($k.Hata) { "${cWarn}eski ölçüm$RS$cFaint · $(Protect-MerkezSatir ([string]$k.Hata) 30)$RS" } else { "${cFaint}Claude abonelik · $(([datetime]$k.Ts).ToString('HH:mm')) itibarıyla$RS" })
     return @{ t = "🔋 KOTA$(if ($mx -ge 90) { ' ✕' } elseif ($mx -ge 70) { ' ▲' })"; r = $(if ($mx -ge 90) { $cErr } else { '' }); tr = $(if ($mx -ge 70 -or $k.Hata) { $cWarn } else { '' })
-        l = @((& $satir '5 saat' $k.Oturum), (& $satir '7 gün ' $k.Hafta), $alt) }
+        l = @($(if ($k.Oturum) { & $satir '5 saat' $k.Oturum } elseif ($k.Ts) { "${cMuted}5 saat$RS ${cFaint}ölçüm yok (son $(([datetime]$k.Ts).ToString('HH:mm')))$RS" } else { '' }), (& $satir '7 gün ' $k.Hafta), $alt) }
 }
 function BolumSirada($L, $bolumBas, $a) {
-    if ($a.Kuyruk -or $a.Sprint) {
-        $summary = "Kuyruk: $(@($a.Kuyruk).Count) | Sprint: " + ((@($a.Sprint | ForEach-Object { "$(Protect-MerkezSatir $_.Ad 30) ($($_.Acik) acik)" })) -join ', ')
-        $L.Add((Row (Protect-MerkezSatir $summary ($script:w - 6)) $script:w))
+    # yalniz gercek kuyruk/sprint varsa (pano sayisi zaten kartta; 'sprint sprint yok (44 açık)' gurultusu)
+    if (@($a.Kuyruk).Count -or @($a.Sprint | Where-Object { [string]$_.Ad -ne 'sprint yok' }).Count) {
+        $summary = "kuyruk $(@($a.Kuyruk).Count) · sprint " + ((@($a.Sprint | ForEach-Object { "$(Protect-MerkezSatir $_.Ad 30) ($($_.Acik) açık)" })) -join ', ')
+        $L.Add((Row "$cMuted$(Protect-MerkezSatir $summary ($script:w - 6))$RS" $script:w))
     }
     $w = $script:w; $ic = $w - 4; $sr = $a.Sirada; if (-not $sr) { return }
     $srr = switch ([string]$sr.Renk) { 'ok' { $cOk } 'warn' { $cWarn } 'err' { $cErr } default { $cText } }
@@ -621,16 +634,20 @@ function BolumSirada($L, $bolumBas, $a) {
     }
     $L.Add((Blank $w))
 }
-function BolumOnay($L, $bolumBas, $a) {
+function BolumOnay($L, $bolumBas, $a, [int]$maks = 0) {
     $w = $script:w; $ic = $w - 4; if (-not $a.Onaylar.Count) { return }
-    Bolum $L $bolumBas 'ONAY BEKLİYOR' '🔔 ONAY BEKLİYOR' $cWarn
-    foreach ($g in $a.Onaylar) {
+    Bolum $L $bolumBas 'ONAY BEKLİYOR' "🔔 ONAY BEKLİYOR ($($a.Onaylar.Count))" $cWarn
+    # PS 5.1: @(<List[object]>) 'Argument types do not match' firlatir; elle kopyala
+    $onayList = New-Object System.Collections.Generic.List[object]; $kalanOnay = 0
+    foreach ($x in $a.Onaylar) { if ($maks -le 0 -or $onayList.Count -lt $maks) { $onayList.Add($x) } else { $kalanOnay++ } }
+    foreach ($g in $onayList) {
         $an = "onay:$($g.Satir)"
         if ($script:EylemVar) { [void](GelenSatir $L 'onay' $an $g "$cWarn$BOLD◐ $(Protect-MerkezSatir $g.Satir 40)$RS   $cMuted$(Protect-MerkezSatir $g.Neden ($ic - 70))$RS"); continue }
         $sc = SecKayit 'onay' $an $g
         $L.Add((Row (Vurgu "$cWarn$BOLD◐ $(Protect-MerkezSatir $g.Satir 40)$RS   $cMuted$(Protect-MerkezSatir $g.Neden ($ic - 50))$RS" $ic $sc $an) $w))
     }
-    $L.Add((Row "$cFaint  5 İşler sekmesinde o ile onayla (toplu: Boşluk ya da *) · ya da sohbete yalnız bu satırı yaz · c kopyalar$RS" $w))
+    $ipucu = $(if ($kalanOnay) { "+$kalanOnay onay daha → 5 İşler (toplu: Boşluk)" } elseif ($script:EylemVar) { 'o onayla · c kopyala · toplu: 5 İşler, Boşluk' } else { 'onay: satırı sohbete yaz · c kopyala' })
+    $L.Add((Row "$cFaint  $ipucu$RS" $w))
     $L.Add((Blank $w))
 }
 function BolumTeshis($L, $bolumBas, $a, [int]$maks) {
@@ -775,15 +792,19 @@ function BolumClaudeIsler($L, $bolumBas, $a, [bool]$yalnizCalisan) {
     $calisan = @($ci | Where-Object { $_.Durum -eq 'calisiyor' })
     if ($yalnizCalisan -and -not $calisan.Count) { return }
     $digeri = @($ci | Where-Object { $_.Durum -ne 'calisiyor' } | Sort-Object -Property @{ Expression = { $_.Son }; Descending = $true })
-    $goster = @($calisan) + @($(if ($yalnizCalisan) { @() } else { $digeri | Select-Object -First $(if ($script:hepsi.Kosular) { 40 } else { 4 }) }))
-    Bolum $L $bolumBas 'CLAUDE' "🤖 CLAUDE İŞÇİLERİ ($($calisan.Count) çalışıyor · son 2 sa $($ci.Count))"
+    $goster = @($calisan) + @($(if ($yalnizCalisan) { @() } else { $digeri | Select-Object -First $(if ($script:hepsi.Kosular) { 40 } else { 8 }) }))
+    Bolum $L $bolumBas 'CLAUDE' "🤖 CLAUDE İŞÇİLERİ ($($calisan.Count) çalışıyor · $($ci.Count) toplam)"
     $don = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
-    foreach ($c in $goster) {
+    $gruplar = @($goster | Group-Object { "$($_.Proje)|$($_.Tur)|$($_.Durum)" })
+    foreach ($gr in $gruplar) {
+        $uyeler = @($gr.Group); $c = $uyeler[0]
+        $calSay = 0; $bitenSay = 0; $topSay = 0; $hataSay = 0; $sonZaman = [datetime]::MinValue; $fazlar = @(); $unvanlar = @()
+        foreach ($u in $uyeler) { $calSay += [int]$u.Calisan; $bitenSay += [int]$u.Biten; $topSay += [int]$u.Toplam; $hataSay += [int]$u.Hata; if ([datetime]$u.Son -gt $sonZaman) { $sonZaman = [datetime]$u.Son }; if ($u.Faz -and $fazlar -notcontains [string]$u.Faz) { $fazlar += [string]$u.Faz }; foreach ($nm in ([string]$u.Ad -split ',\s*')) { if ($nm -and $unvanlar -notcontains $nm) { $unvanlar += $nm } } }
         $ikon = switch ([string]$c.Durum) { 'calisiyor' { $script:CizCanli = $true; "$cOk$($don[[int]($script:tik % 10)])$RS" } 'hatali' { "$cErr✕$RS" } 'sessiz' { "$cWarn◷$RS" } default { "$cFaint✓$RS" } }
-        $durS = switch ([string]$c.Durum) { 'calisiyor' { "${cOk}çalışıyor$RS" } 'hatali' { "${cErr}hatayla bitti$RS" } 'sessiz' { "${cWarn}sessiz$RS" } default { "${cFaint}bitti$RS" } }
-        $sayi = $(if ($c.Tur -eq 'workflow') { "$($c.Biten)/$($c.Toplam) bitti$(if ($c.Hata) { " · $($c.Hata) hata" })$(if ($c.Calisan) { " · $($c.Calisan) açık" })" } else { "$($c.Toplam) ajan$(if ($c.Calisan) { " · $($c.Calisan) açık" })" })
-        $ek = @(); if ($c.Ad) { $ek += (Protect-MerkezSatir ([string]$c.Ad) 60) }; if ($c.Faz) { $ek += "faz $(Protect-MerkezSatir ([string]$c.Faz) 20)" }
-        $ek += "$(KisaYas ((Get-Date) - [datetime]$c.Son).TotalSeconds) önce"
+        $durS = switch ([string]$c.Durum) { 'calisiyor' { "${cOk}çalışıyor$RS" } 'hatali' { "${cErr}hata$RS" } 'sessiz' { "${cWarn}sessiz$RS" } default { "${cFaint}bitti$RS" } }
+        $sayi = if ($c.Tur -eq 'workflow') { "$bitenSay/$topSay adım$(if ($hataSay) { " · $hataSay hata" })" } else { "$calSay çalışıyor · $bitenSay bitti" }
+        $adGoster = @($unvanlar | Select-Object -First $(if ($w -lt 120) { 2 } else { 4 })); $adS = $adGoster -join ', '; if ($unvanlar.Count -gt $adGoster.Count) { $adS += " +$($unvanlar.Count - $adGoster.Count)" }
+        $ek = @(); if ($adS) { $ek += (Protect-MerkezSatir $adS 54) }; if ($fazlar.Count) { $ek += "faz $(Protect-MerkezSatir ($fazlar -join ', ') 20)" }; if ($sonZaman -gt [datetime]::MinValue) { $ek += "$(KisaYas ((Get-Date) - $sonZaman).TotalSeconds) önce" }
         $L.Add((Row "  $ikon $cPeach$BOLD$(Pad (Protect-MerkezSatir ([string]$c.Proje) 18) 18)$RS $cMuted$(Pad $(if ($c.Tur -eq 'workflow') { 'workflow' } else { 'ajan' }) 8)$RS $(Pad $durS 13) $cText$(Pad $sayi 26)$RS $cFaint$($ek -join ' · ')$RS" $w))
     }
     if (-not $yalnizCalisan -and $goster.Count -lt $ci.Count) { $L.Add((Row "$cFaint  +$($ci.Count - $goster.Count) biten daha · a hepsi$RS" $w)) }
@@ -798,7 +819,7 @@ function BolumKosular($L, $bolumBas, $a, [bool]$hepsi, [bool]$isciler) {
             $L.Add((Row "${cText}Çalışan takım koşusu yok.$RS ${cFaint}Son 6 saatte biten koşu da yok.$RS" $w)); $L.Add((Blank $w))
             $L.Add((Row "  ${cMuted}koşu planlamak:$RS     $cAccent${BOLD}beyin takim plan$RS" $w))
             $L.Add((Row "  ${cMuted}koşuların durumu:$RS   $cAccent${BOLD}beyin takim durum$RS" $w))
-            if ($a.SonKosu) { $L.Add((Blank $w)); $L.Add((Row "  ${cFaint}son koşu:$RS $cText$(Protect-MerkezSatir $a.SonKosu.RunId 30)$RS$cFaint · $(Protect-MerkezSatir $a.SonKosu.Repo 30) · $(Protect-MerkezSatir $(switch ([string]$a.SonKosu.Durum) { 'aborted' { 'iptal edildi' } 'failed' { 'başarısız' } 'merged' { 'ana dala alındı' } 'verified' { 'doğrulandı' } default { [string]$a.SonKosu.Durum } }) 20) · $(KisaYas ((Get-Date) - $a.SonKosu.Zaman).TotalSeconds) önce$RS" $w)) }
+            if ($a.SonKosu) { $L.Add((Blank $w)); $L.Add((Row "  ${cFaint}son koşu: $(Protect-MerkezSatir $a.SonKosu.RunId 24) · $(KosuRozetMetin ([string]$a.SonKosu.Durum)) · $(KisaYas ((Get-Date) - $a.SonKosu.Zaman).TotalSeconds) önce$RS" $w)) }
             $L.Add((Blank $w))
         }
         return
@@ -861,13 +882,13 @@ function OlaySatiri($ol, [int]$gen) {
     $adetS = $(if ($ol.Adet -gt 1) { "$cFaint ×$($ol.Adet)$RS" } else { '' })
     return (Vurgu "$cFaint$($ol.Zaman.ToString('HH:mm'))$RS $cFrame2$(PadL $yasS 6)$RS  $ajR$(Pad (Protect-MerkezSatir ([string]$ol.Ajan) 8) 7)$RS $r$($ol.Ikon) $(Protect-MerkezSatir ([string]$ol.Metin) 140)$RS$adetS$sag" $gen $false (OlayAnahtar $ol))
 }
-function RutinAd($ol) { switch ([string]$ol.Tur) { 'flush/FLUSH_OK' { '✎ özet' } 'aktar/DEVIR_KAYDEDILDI' { '⇄ aktarım' } 'gom/GOM_OK' { '◆ gömme' } 'zamanli/ZAMANLI_OK' { '◷ zamanlı görev' } default { "$($ol.Ikon) $(Protect-MerkezSatir ((([string]$ol.Metin) -split ' ')[0]) 24)" } } }   # ham betik adi temizlenir
+function RutinAd($ol) { if ([string]$ol.Metin -match 'vektör gömme (atlandı|tazelendi)|derleme: yeni kavram notları|zamanlı görev') { return 'motor rutin' }; switch ([string]$ol.Tur) { 'flush/FLUSH_OK' { '✎ özet' } 'aktar/DEVIR_KAYDEDILDI' { '⇄ aktarım' } 'gom/GOM_OK' { '◆ gömme' } 'zamanli/ZAMANLI_OK' { '◷ zamanlı görev' } default { "$($ol.Ikon) $(Protect-MerkezSatir ((([string]$ol.Metin) -split ' ')[0]) 24)" } } }   # ham betik adi temizlenir
 function RutinSatiri($g, [int]$gen) {
-    # ayni ajanin ardisik rutin olaylari: "22:00–22:21  codex  ✎ özet ×11 · ⇄ aktarım ×4" (anlamli olaylar ayri satirda parlak kalir)
+    # Üç düşük değerli rutin türü tek, kısa ve sayımı koruyan satırda birleşir.
     $ajR = $kimlikRenk[[string]$g.Ajan]; if (-not $ajR) { $ajR = $cMuted }
     $yasS = KisaYas ((Get-Date) - $g.Zaman).TotalSeconds
-    $ic = @($g.Say.Keys | ForEach-Object { "$_$(if ($g.Say[$_] -gt 1) { " ×$($g.Say[$_])" })" }) -join "$cFrame · $RS$cFaint"
-    return "$cFaint$($g.Zaman.ToString('HH:mm'))$RS $cFrame2$(PadL $yasS 6)$RS  $ajR$(Pad (Protect-MerkezSatir ([string]$g.Ajan) 8) 7)$RS $cFaint$ic$RS$(if ($g.Ilk.ToString('HH:mm') -ne $g.Zaman.ToString('HH:mm')) { "$cFrame2  $($g.Ilk.ToString('HH:mm'))–$($g.Zaman.ToString('HH:mm'))$RS" })"
+    $span = if ($gen -lt 116 -or $g.Ilk.ToString('HH:mm') -eq $g.Zaman.ToString('HH:mm')) { '' } else { " · $($g.Ilk.ToString('HH:mm'))–$($g.Zaman.ToString('HH:mm'))" }
+    return "$cFaint$($g.Zaman.ToString('HH:mm'))$RS $cFrame2$(PadL $yasS 6)$RS  $ajR$(Pad (Protect-MerkezSatir ([string]$g.Ajan) 8) 7)$RS $cText motor rutin ×$($g.N)$span$RS"
 }
 function OlayListesi($olaylar, [int]$gen, [int]$adet) {
     # olay satirlari; ardisik iki olay arasinda 1 saatten uzun bosluk ya da gun degisimi soluk ayiracla
@@ -875,11 +896,15 @@ function OlayListesi($olaylar, [int]$gen, [int]$adet) {
     $gruplu = New-Object System.Collections.Generic.List[object]
     foreach ($ol in $olaylar) {
         $son = $(if ($gruplu.Count) { $gruplu[$gruplu.Count - 1] } else { $null })
+        $motorRutin = [string]$ol.Metin -match 'vektör gömme (atlandı|tazelendi)|derleme: yeni kavram notları|zamanlı görev'
+        $sonMotorRutin = $false; if ($son) { $sonMotorRutin = [string]$son.Ol.Metin -match 'vektör gömme (atlandı|tazelendi)|derleme: yeni kavram notları|zamanlı görev' }
+        if ($son -and $ol.Ajan -eq $son.Ajan -and -not $motorRutin -and -not $sonMotorRutin -and ([string]$ol.Metin -replace '\d+','#') -eq ([string]$son.Ol.Metin -replace '\d+','#') -and ($son.Ilk - $ol.Zaman).TotalMinutes -lt 60) { $son.Ilk = $ol.Zaman; $son.N += [int][Math]::Max(1, $ol.Adet); continue }
+        if ($son -and $motorRutin -and $sonMotorRutin -and $ol.Ajan -eq $son.Ajan -and ($son.Ilk - $ol.Zaman).TotalMinutes -lt 60) { $son.Ilk = $ol.Zaman; $son.N += [int][Math]::Max(1, $ol.Adet); if ($son.Rutin) { $rutAd = RutinAd $ol; $son.Say[$rutAd] = [int]$son.Say[$rutAd] + [int][Math]::Max(1, $ol.Adet) }; continue }
         if ($son -and [string]$ol.Renk -eq 'muted' -and $son.Rutin -and $son.Ajan -eq $ol.Ajan -and ($son.Ilk - $ol.Zaman).TotalMinutes -lt 60) {
             $son.Ilk = $ol.Zaman; $son.Say[(RutinAd $ol)] = [int]$son.Say[(RutinAd $ol)] + [int][Math]::Max(1, $ol.Adet); $son.N++; continue
         }
-        if ([string]$ol.Renk -eq 'muted') { $gruplu.Add(@{ Rutin = $true; Ajan = $ol.Ajan; Zaman = $ol.Zaman; Ilk = $ol.Zaman; Ol = $ol; N = 1; Say = [ordered]@{ (RutinAd $ol) = [int][Math]::Max(1, $ol.Adet) } }) }
-        else { $gruplu.Add(@{ Rutin = $false; Ajan = $ol.Ajan; Zaman = $ol.Zaman; Ilk = $ol.Zaman; Ol = $ol }) }
+        if ([string]$ol.Renk -eq 'muted') { $gruplu.Add(@{ Rutin = $true; Ajan = $ol.Ajan; Zaman = $ol.Zaman; Ilk = $ol.Zaman; Ol = $ol; N = [int][Math]::Max(1, $ol.Adet); Say = [ordered]@{ (RutinAd $ol) = [int][Math]::Max(1, $ol.Adet) } }) }
+        else { $gruplu.Add(@{ Rutin = $false; Ajan = $ol.Ajan; Zaman = $ol.Zaman; Ilk = $ol.Zaman; Ol = $ol; N = [int][Math]::Max(1, $ol.Adet) }) }
     }
     foreach ($g in $gruplu) {
         $ol = $g.Ol
@@ -887,7 +912,8 @@ function OlayListesi($olaylar, [int]$gen, [int]$adet) {
         if ($onceki -and (($onceki.Zaman - $ol.Zaman).TotalMinutes -gt 60 -or $onceki.Zaman.Date -ne $ol.Zaman.Date) -and $R.Count -lt $adet - 1) {
             $R.Add("$cFrame2┄┄ $(if ($onceki.Zaman.Date -ne $ol.Zaman.Date) { $ol.Zaman.ToString('d MMM', [Globalization.CultureInfo]::GetCultureInfo('tr-TR')) } else { "$(Kisa ($onceki.Zaman - $ol.Zaman).TotalSeconds) sessiz" }) ┄┄$RS")
         }
-        if ($g.Rutin -and $g.N -gt 1) { $R.Add((RutinSatiri $g $gen)) } else { $R.Add((OlaySatiri $ol $gen)) }
+        if ($g.N -gt 1 -and -not $g.Rutin) { $yas = KisaYas ((Get-Date) - $g.Zaman).TotalSeconds; $bas = if ($g.Ol.Metin -match 'vektör gömme|derleme: yeni kavram notları|zamanlı görev') { 'motor rutin' } else { Protect-MerkezSatir ([string]$g.Ol.Metin) 100 }; $span = if ($gen -lt 116) { '' } else { " · $($g.Ilk.ToString('HH:mm'))–$($g.Zaman.ToString('HH:mm'))" }; $metin = if ($gen -lt 116) { $yas } else { $bas }; $R.Add("$cFaint$($g.Zaman.ToString('HH:mm'))$RS $cFrame2$(PadL $yas 6)$RS  $cMuted$($g.Ajan)$RS $cText$metin$RS$cFaint ×$($g.N)$span$RS") }
+        elseif ($g.Rutin -and $g.N -gt 1) { $R.Add((RutinSatiri $g $gen)) } else { $R.Add((OlaySatiri $ol $gen)) }
         $onceki = @{ Zaman = $g.Ilk }
     }
     return ,$R
@@ -897,7 +923,8 @@ function BolumOlaylar($L, $bolumBas, $a, [int]$adet) {
     [object[]]$olaylar = @(); if ($a.Olaylar) { $olaylar = $a.Olaylar.ToArray() }   # @() generic List uzerinde PS 5.1de firlatir; $(...) tek ogeyi acar
     if (-not $olaylar.Count -or $adet -lt 3) { return }
     $bolumBas.Add(@{ Ad = 'SON OLAYLAR'; I = $L.Count })
-    $L.Add((HLine $w ("$(Sec '📜 SON OLAYLAR')$cFaint  motor makbuzları · tümü: 4$RS") '├' '┤'))
+    $olaySayi = 0; foreach ($olay in $olaylar) { $olaySayi += [int][Math]::Max(1, $olay.Adet) }
+    $L.Add((HLine $w ("$(Sec '📜 SON OLAYLAR')$cFaint  motor makbuzları · tümü: $olaySayi$RS") '├' '┤'))
     foreach ($s in (OlayListesi $olaylar $ic $adet)) { $L.Add((Row $s $w)) }
 }
 function BugunTablosu($a, [int]$gen) {
@@ -1002,14 +1029,20 @@ function YardimIcerik($L) {
     & $paket @("${cFaint}aynı olay bir kez çalar; eşikte gidip gelen alarm 30 dk susar.$RS", "${cFaint}Ayar değişince paneli yeniden aç (q, sonra beyin merkez).$RS") ' '
     $L.Add((Blank $w))
     & $paket @("${cMuted}Eylemler:$RS", "${cFaint}onay gerektiren adım önce pencerede listelenir; Y (BEYIN_MERKEZ_ONAY kod ise ekrandaki kod) ile onaylarsın. Komutlar sırayla çalışır, uzun takım adımları yeni sekmede. Sohbetteki onay satırları da geçerli.$RS") ' '
+    $L.Add((Blank $w))
+    # SOZLUK (2026-11-30): ekrandaki ic terimler tek yerde
+    & $paket @("${cMuted}Sözlük:$RS", "${cText}kanat$RS ${cFaint}= proje klasörü başına ajan grubu ·$RS ${cText}koşu$RS ${cFaint}= takım koşusu (Claude şef + Codex işçiler) ·$RS ${cText}aktarım$RS ${cFaint}= ajanlar arası mesaj (beyin aktar) ·$RS ${cText}teşhis$RS ${cFaint}= motorun şu anki sorun tespiti ·$RS ${cText}hata olayı$RS ${cFaint}= bugünkü log kaydı (güncel sorun değil) ·$RS ${cText}yetim$RS ${cFaint}= sahibi kapanmış iş/oturum ·$RS ${cText}gözetmen durdu$RS ${cFaint}= koşuyu izleyen süreç yok$RS") ' '
 }
 function SekmeIcerik($L, $bolumBas, $a, [int]$h) {
     $w = $script:w; $ic = $w - 4
     switch ($script:sekmeAktif) {
         'Genel' {
-            BolumRozet $L $a; BolumIsSeridi $L $a; OnbBolum $L $bolumBas 'bugun' { BolumBugun $L $a }; $L.Add((Blank $w))
+            # SIRA (2026-11-30): insan isteyen bolumler (SIRADA, TESHIS, ONAY) maliyet/kartlarin USTUNDE; eskiden
+            # 30 satirlik pencerede ONAY ve TESHIS "sigmadi" altinda kayboluyordu. Genel'de ONAY satiri tavanli.
+            BolumRozet $L $a; BolumIsSeridi $L $a
+            OnbBolum $L $bolumBas 'sirada' { BolumSirada $L $bolumBas $a; BolumTeshis $L $bolumBas $a $(if ($w -ge 170) { 5 } else { 3 }); BolumOnay $L $bolumBas $a $(if ($w -ge 170) { 6 } else { 4 }) }
+            OnbBolum $L $bolumBas 'bugun' { BolumBugun $L $a }; $L.Add((Blank $w))
             OnbBolum $L $bolumBas 'kartlar' { BolumKartlar $L $a }; $L.Add((Blank $w))
-            OnbBolum $L $bolumBas 'sirada' { BolumSirada $L $bolumBas $a; BolumOnay $L $bolumBas $a; BolumTeshis $L $bolumBas $a $(if ($w -ge 170) { 5 } else { 3 }) }
             OnbBolum $L $bolumBas 'kanatlar' { BolumKanatlar $L $bolumBas $a $script:hepsi.Genel $false }
             BolumKosular $L $bolumBas $a $false $false
             OnbBolum $L $bolumBas 'pano' { BolumPanoAktarim $L $bolumBas $a $(if ($w -ge 170) { 6 } else { 4 }) }
@@ -1020,7 +1053,9 @@ function SekmeIcerik($L, $bolumBas, $a, [int]$h) {
         'Ajanlar' {
             BolumRozet $L $a; BolumIsSeridi $L $a; $L.Add((Blank $w))
             OnbBolum $L $bolumBas 'kanatlarA' { BolumKanatlar $L $bolumBas $a $script:hepsi.Ajanlar ($w -ge 170) }
-            BolumTeshis $L $bolumBas $a 5
+            OnbBolum $L $bolumBas 'teshisA' { BolumTeshis $L $bolumBas $a 5 }
+            $bos = $(if ($Tek -and $Yukseklik -le 0) { 8 } else { [Math]::Max(3, ($h - 1) - $L.Count - 1 - 1) })
+            OnbBolum $L $bolumBas "olayA$bos" { BolumOlaylar $L $bolumBas $a ([Math]::Min(8, $bos)) }
         }
         'Kosular' {
             BolumRozet $L $a; BolumIsSeridi $L $a; $L.Add((Blank $w))
@@ -1062,15 +1097,19 @@ function BolumAlt($L, $a, [int]$h) {
     $sec = $(if ($script:sec -ge 0 -and $script:sec -lt $script:secilebilir.Count) { $script:secilebilir[$script:sec] } else { $null })
     $par = @((& $tk 'Tab' 'sekme'))
     if ($script:sekmeAktif -eq 'Olaylar') { $par += (& $tk '↑↓' 'kaydır') } elseif ($script:secilebilir.Count) { $par += (& $tk '↑↓' 'seç') }
-    if ($a.Teshis.Count -and $script:sekmeAktif -in @('Genel', 'Ajanlar')) { $par += (& $tk 'g' 'soruna git') }
+    if (($a.Teshis.Count -or $a.Onaylar.Count) -and $script:sekmeAktif -in @('Genel', 'Ajanlar')) { $par += (& $tk 'g' 'dikkat isteyene git') }
     if ($script:sekmeAktif -in @('Genel', 'Ajanlar')) { $par += (& $tk 'f' $(if ($script:filtre -eq 'hepsi') { 'filtre' } else { "filtre: $($filtreAd[$script:filtre])" })) }
+    $satirPar = @()
     if ($sec) {
-        if ($sec.Tur -in @('lider', 'isci')) { $par += (& $tk '⏎' $(if ($script:acik -eq $sec.Anahtar) { 'kapat' } elseif ($sec.Tur -eq 'isci') { 'işçi paneli' } else { 'ayrıntı' })) }
-        elseif ($sec.Tur -eq 'kosu') { $par += (& $tk '⏎' 'koşu panosu') } elseif ($sec.Tur -eq 'aktarim') { $par += (& $tk '⏎' 'tam metin') } elseif ($sec.Tur -eq 'komut') { $par += (& $tk '⏎' 'çalıştır (yeni sekme)') }
-        if ($script:EylemVar) { foreach ($ey in @(OgeEylemleri $sec | Select-Object -First 2)) { $par += (& $tk $ey.Tus (Protect-MerkezSatir ([string]$ey.Ad) 24)) } }
-        if (Get-MerkezSatirKomut $sec) { $par += (& $tk 'c' 'kopyala') }
-        if ($sec.Nesne -and $sec.Nesne.Kosu -or $sec.Tur -eq 'kosu') { $par += (& $tk 'p' 'koşu panosu') }
+        $kmtVar = [bool](Get-MerkezSatirKomut $sec)
+        if ($sec.Tur -in @('lider', 'isci')) { $satirPar += (& $tk '⏎' $(if ($script:acik -eq $sec.Anahtar) { 'kapat' } elseif ($sec.Tur -eq 'isci') { 'işçi paneli ↗' } else { 'ayrıntı' })) }
+        elseif ($sec.Tur -eq 'kosu') { $satirPar += (& $tk '⏎' 'koşu panosu ↗') } elseif ($sec.Tur -eq 'aktarim') { $satirPar += (& $tk '⏎' 'tam metin') } elseif ($sec.Tur -eq 'komut') { $satirPar += (& $tk '⏎' 'çalıştır ↗ yeni sekme') }
+        elseif ($kmtVar) { $satirPar += (& $tk '⏎' 'kopyala') }   # kart/teshis/onay: Enter kopyalar (eskiden cubukta yazmiyordu)
+        if ($script:EylemVar) { foreach ($ey in @(OgeEylemleri $sec | Select-Object -First 2)) { $satirPar += (& $tk $ey.Tus (Protect-MerkezSatir ([string]$ey.Ad) 24)) } }
+        if ($kmtVar) { $satirPar += (& $tk 'c' 'kopyala') }
+        if ($sec.Nesne -and $sec.Nesne.Kosu -or $sec.Tur -eq 'kosu') { $satirPar += (& $tk 'p' 'koşu panosu') }
     }
+    $par += $satirPar
     if ($script:sekmeAktif -in @('Genel', 'Ajanlar', 'Kosular')) {
         $gizli = @($a.Ajanlar | Where-Object { $_.Durum -in @('bosta', 'kapali', 'bitti') }).Count
         $par += (& $tk 'a' $(if ($script:sekmeAktif -eq 'Kosular') { $(if ($script:hepsi.Kosular) { 'biten koşuları gizle' } else { 'biten koşuları göster' }) } elseif ($script:hepsi[$script:sekmeAktif]) { 'boştakileri gizle' } else { "boştakileri göster (+$gizli)" }))
@@ -1078,7 +1117,15 @@ function BolumAlt($L, $a, [int]$h) {
     $par += (& $tk 'r' 'yenile'); $par += (& $tk '?' $(if ($script:yardimAcik) { 'kapat' } else { 'komutlar · yardım' })); $par += (& $tk 'q' 'çık')
     $script:altTuslar = $par   # fare: alt cubuktaki ipucu tiklaninca o tus (kisaltilmis cubukta bulunmayan ipucu atlanir)
     $tus = "$msj$($par -join $ay)$durumS"
-    if ((VisLen $tus) -gt $w - 6) { $tus = "$msj$((@($par | Select-Object -First 3) + @((& $tk '?' 'yardım'), (& $tk 'q' 'çık'))) -join $ay)$durumS" }
+    if ((VisLen $tus) -gt $w - 6) {
+        # DAR CUBUK (2026-11-30): eskiden ilk uc ipucu (Tab, ↑↓, g) kaliyor, secili satirin eylemleri (⏎ o c)
+        # dusuyordu - tam da o an gereken tuslar. Oncelik: satir eylemleri > e > Tab > ? > q; sigani ekle.
+        $son = @((& $tk '?' 'yardım'), (& $tk 'q' 'çık'))
+        $sira = @($satirPar) + $(if ($script:EylemVar -and $sec) { @(& $tk 'e' 'eylemler') } else { @() }) + @($par | Select-Object -First ($par.Count - 3) | Where-Object { $satirPar -notcontains $_ })
+        $sec2 = New-Object System.Collections.Generic.List[string]
+        foreach ($pp in $sira) { if ((VisLen ("$msj" + (($sec2.ToArray() + @($pp) + $son) -join $ay) + $durumS)) -le $w - 6) { $sec2.Add($pp) } }
+        $tus = "$msj$(($sec2.ToArray() + $son) -join $ay)$durumS"
+    }
     if ((VisLen $tus) -gt $w - 6) { $tus = Cut $tus ($w - 6) }
     return (HLine $w $tus '╰' '╯')
 }
@@ -1201,8 +1248,17 @@ function IlkSoruna {
     IlkSoruBul
 }
 function IlkSoruBul {
-    $h = @($script:secilebilir | Where-Object { $_.Tur -eq 'teshis' -or ($_.Tur -in @('lider', 'isci') -and $_.Nesne.Durum -in @('engelli', 'inceleme')) } | Select-Object -First 1)
-    if ($h.Count) { $script:secAnahtar[$script:sekmeAktif] = [string]$h[0].Anahtar; Mesaj 'ilk soruna atlandı · c komutu kopyalar' $cAccent } else { Mesaj 'sorun yok' $cOk }
+    # oncelik (2026-11-30): hata teshisi > engelli ajan > onay > inceleme ajan > uyari teshisi
+    $s = @($script:secilebilir)
+    # dis @(): ogeler hashtable; sarmazsa .Count anahtar sayisi, [0] $null olur (inceleme 2026-11-30)
+    $h = @(@(
+        @($s | Where-Object { $_.Tur -eq 'teshis' -and $_.Nesne.Seviye -eq 'err' })
+        @($s | Where-Object { $_.Tur -in @('lider', 'isci') -and $_.Nesne.Durum -eq 'engelli' })
+        @($s | Where-Object { $_.Tur -eq 'onay' })
+        @($s | Where-Object { $_.Tur -in @('lider', 'isci') -and $_.Nesne.Durum -eq 'inceleme' })
+        @($s | Where-Object { $_.Tur -eq 'teshis' })
+    ) | Select-Object -First 1)
+    if ($h.Count) { $script:secAnahtar[$script:sekmeAktif] = [string]$h[0].Anahtar; Mesaj 'dikkat isteyen ilk satıra atlandı · c komutu kopyalar' $cAccent } else { Mesaj 'dikkat isteyen bir şey yok' $cOk }
 }
 function TusIsle($kk) {
     # tus -> eylem; donus $true: cik

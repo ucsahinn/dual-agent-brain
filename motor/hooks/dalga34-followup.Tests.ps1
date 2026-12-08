@@ -18,7 +18,6 @@ Describe 'Followup: opt-in RRF and producer-owned history' {
         $r.Turn=1;$r.Status='running';Sync-BeyinChannelRecordEvidence -Paths $p -Record $r
         $r.Status='completed';$r.HandoffValid=$true;$r.Answer="Outcome: ready`nEvidence: fixture"
         Sync-BeyinChannelRecordEvidence -Paths $p -Record $r
-        Sync-BeyinChannelRecordEvidence -Paths $p -Record $r
         $r.Status='closed';Sync-BeyinChannelRecordEvidence -Paths $p -Record $r
         $events=@(Get-BeyinSessionHistory -Paths $p -Task task)
         ($events.olay -join ',') | Should Be 'open,resume,complete,close'
@@ -32,6 +31,8 @@ Describe 'Followup: opt-in RRF and producer-owned history' {
             $vault=Join-Path $TestDrive 'settings-vault'
             New-Item -ItemType Directory -Force (Join-Path $vault 'motor/hooks') | Out-Null
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Destination (Join-Path $vault 'motor/hooks/lib.ps1')
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib-hizli.ps1') -Destination (Join-Path $vault 'motor/hooks/lib-hizli.ps1')
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'gizli-desenler.json') -Destination (Join-Path $vault 'motor/hooks/gizli-desenler.json')
             $command=Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/ayar.ps1'
             $null=& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $command -Vault $vault -Ad BEYIN_GETIRME_RRF -Deger 1
             $LASTEXITCODE | Should Be 0

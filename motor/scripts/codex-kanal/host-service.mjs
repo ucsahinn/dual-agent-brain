@@ -7,6 +7,7 @@ import {approvalPolicy,briefWriteScopes,channelBudget,channelEngine,channelBacke
 import {spawnSync} from 'node:child_process';
 import {acquireSetupLock} from './setup-lock.mjs';
 import {persistChannelEvidence} from '../channel-evidence.mjs';
+import {appendCardEvidence} from './card-evidence.mjs';
 
 export function redact(value,secrets=[]){
  if(typeof value!=='string')return JSON.stringify(sanitize(value,secrets));
@@ -240,7 +241,12 @@ export class ChannelHost {
    this.record.Summary=this.record.Answer.replace(/\s+/g,' ').slice(0,240);this.record.Finished=new Date().toISOString();this.idleSince=Date.now();
    const eventKey='turn-'+this.record.Turn+'-attempt-'+this.record.Attempts+'-'+this.record.Status;
    this.ledger.add(eventKey,this.record.Status,this.record.Turn);
-   this.checkpoint();this.save();active.resolve({...this.record,setupFailure:active.setupFailure,successfulItems:active.successfulItems});
+   this.checkpoint();this.save();
+   if(this.record.CardId&& !['queued','running'].includes(this.record.Status)){
+    const result=appendCardEvidence({board:this.cfg.checker,state:path.join(this.cfg.vault,'motor/scripts/.state/board.json'),task:this.record.CardId,worker:this.record.Id,status:this.record.Status,answer:this.record.Answer});
+    if(!result.ok)this.warning(`Worker card evidence failed: ${result.error}`);
+   }
+   active.resolve({...this.record,setupFailure:active.setupFailure,successfulItems:active.successfulItems});
    if(late)this.notify(this.record.Status);
   }
   if(late&&this.active)this.active=null;

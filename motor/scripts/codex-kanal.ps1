@@ -4,7 +4,7 @@
 param(
     [Parameter(Position=0)][ValidateSet('gonder','devam','liste','durum','isci','kapat','yetim','ac','sor','steer','interrupt','onay','sunucu','sema','tui','tetikle','limitler','temizle')][string]$Komut = 'liste',
     [Parameter(Position=1)][string]$Id = '', [string]$Proje = '', [string]$Rol = '',
-    [string]$BrifDosya = '', [string]$Metin = '', [switch]$Arkaplan,
+    [string]$BrifDosya = '', [string]$Metin = '', [switch]$Arkaplan, [string]$Kart = '',
     [string]$Vault = '', [string]$EtatRacine = '', [ValidateSet('exec','app-server')][string]$Motor='app-server',
     [string]$Istek='',[ValidateSet('accept','decline','cancel')][string]$Karar='decline',[switch]$Uret,
     [ValidateSet('codex','claude')][string]$Engine='codex',[string[]]$YazmaKapsami=@(),[long]$JetonButce=2000000,
@@ -22,6 +22,8 @@ try {
     . (Join-Path $PSScriptRoot 'codex-kanal/core.ps1')
     . (Join-Path $PSScriptRoot 'codex-kanal/kopru.ps1')
     $ctx = New-KanalContext $Vault
+    if($Kart -and $Kart -notmatch '^TASK-[A-Za-z0-9-]+$'){throw 'Kart must be a TASK-x id'}
+    $ctx.CardId=$Kart
     $ctx.Engine=$Engine;$ctx.WriteScopes=$YazmaKapsami;$ctx.TokenBudget=$JetonButce
     $ctx.WindowsSandbox=$WindowsSandbox
     $ctx.CodexHome=$CodexHome;$ctx.CodexProfile=$CodexProfil;$ctx.CodexProfileFile=$ProfilDosya;$ctx.AutoProfileSwitch=[bool]$LimitteProfilDegistir

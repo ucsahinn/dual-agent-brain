@@ -388,11 +388,13 @@ function Test-Sizinti([string]$Yol, [string]$Rel) {
     # sayisini DEGIL - o kontrol HER dosyayi sizintili gosterirdi.
     # Dogru alan Redactions.
     #
-    # DIKKAT 2: lib.ps1 sir DESENLERININ TANIMLANDIGI dosyadir ('sk-ant-...',
+    # DIKKAT 2: lib-hizli.ps1 sir DESENLERININ TANIMLANDIGI dosyadir ('sk-ant-...',
     # 'AKIA...' gibi). Kendi desenlerini kacinilmaz olarak esler; taransa
     # yayin her seferinde durur. Bu yuzden yalniz o dosyanin SIR taramasi
     # atlanir - yol, kullanici adi ve e-posta taramasi yine yapilir.
-    if ($Rel -notmatch '(?:^|[\\/])lib\.ps1$') {
+    # 1.10.6: desenler tek kaynaga tasindi (hooks\gizli-desenler.json); ayni
+    # gerekce o dosya icin de gecerli.
+    if ($Rel -notmatch '(?:^|[\\/])(?:lib(?:-hizli)?\.ps1|gizli-desenler\.json)$') {
         try {
             $r = Protect-BeyinSecrets -Text $icerik -Vault $Vault
             if ($r -and $r.Redactions -gt 0) { $bulgu.Add("sir deseni: $($r.Redactions) eslesme") }

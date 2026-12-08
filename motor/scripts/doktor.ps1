@@ -306,8 +306,7 @@ $scriptFiles = @(Get-ChildItem -LiteralPath (Join-Path $Vault 'motor\hooks'),
 # satir yalnizca BOM'a bakiyordu. Iki dosya (arsivle.ps1, beyin-launcher.ps1)
 # BOM'lu ama LF satir sonluydu ve hicbir kontrol bunu gormedi: kural vardi,
 # uygulanmiyordu. Sebep, calisma agaci kopyalarinin o kural konmadan once
-# cikarilmasi; git mevcut dosyalari kendiliginden yenilemiyor
-# (care: git rm --cached + checkout ya da git add --renormalize).
+# cikarilmasi; git mevcut dosyalari kendiliginden yenilemiyor.
 $lfBetik = New-Object System.Collections.Generic.List[string]
 foreach ($f in $scriptFiles) {
     try {
@@ -330,7 +329,7 @@ if ($noBom.Count)   { $kodSorun.Add("$($noBom.Count) betikte BOM yok: $($noBom -
 if ($lfBetik.Count) { $kodSorun.Add("$($lfBetik.Count) betikte satir sonu CRLF degil: $($lfBetik -join ', ')") }
 Add-Row 'betik kodlamasi' ($kodSorun.Count -eq 0) `
     $(if ($kodSorun.Count) { $kodSorun -join ' · ' } else { "$($scriptFiles.Count) betik, hepsi UTF-8 BOM + CRLF" }) `
-    'PS 5.1 BOM''suz .ps1 dosyasini ANSI okur (ASCII-disi karakter parse hatasi verir); satir sonu sozlesmesi .gitattributes''ta eol=crlf. Duzeltme: git rm --cached <dosya>; git checkout -- <dosya>'
+    'PS 5.1 BOM''suz .ps1 dosyasini ANSI okur (ASCII-disi karakter parse hatasi verir); .gitattributes CRLF ister. Dosyayi UTF-8 BOM + CRLF biciminde yeniden kaydet; mevcut icerigi koru.'
 
 # ============================================================================
 # BETIKLER  (hepsi - onceki surum yalniz ucunu denetliyordu)
@@ -556,9 +555,9 @@ Add-Row '86-compiled' $true "$($conFiles.Count) kavram notu"
 if ($dayFiles.Count -gt 0) {
     $oldest = ($dayFiles | Sort-Object Name | Select-Object -First 1)
     $age = 0
-    try { $age = [int]((Get-Date) - [datetime]::ParseExact($oldest.BaseName, 'yyyy-MM-dd', $null)).TotalDays } catch { }
+    try { $age = [int]((Get-Date).Date - [datetime]::ParseExact($oldest.BaseName, 'yyyy-MM-dd', $null)).TotalDays } catch { }
     $eskiler = @($dayFiles | Where-Object {
-        try { ((Get-Date) - [datetime]::ParseExact($_.BaseName, 'yyyy-MM-dd', $null)).TotalDays -gt 90 } catch { $false }
+        try { ((Get-Date).Date - [datetime]::ParseExact($_.BaseName, 'yyyy-MM-dd', $null)).TotalDays -gt 90 } catch { $false }  # yalniz tarih: arsivle.ps1 ile ayni sinir
     })
     Add-Row 'daylog yasi' ($eskiler.Count -eq 0) `
         "en eski: $($oldest.BaseName) ($age gun), 90 gunu gecen: $($eskiler.Count)" `
@@ -720,12 +719,14 @@ Add-Row 'durum surumu' $sv.Ok `
 
 # Makine bolgesindeki degisiklikler commit edilmemis mi (geri alinabilirlik)
 try {
-    Push-Location $Vault
-    $dirty = @(& git status --porcelain -- '85-daylogs' '86-compiled' 2>$null)
-    Pop-Location
-    Add-Row 'makine bolgesi git' ($dirty.Count -le 20) `
-        "$($dirty.Count) commit edilmemis makine dosyasi" `
-        $(if ($dirty.Count -gt 20) { 'motor yazmalari tek kopya; commit atmayi dusun (git ile geri alinabilir olur)' } else { '' })
+    $gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList @('status','--porcelain','--','85-daylogs','86-compiled') -TimeoutSeconds 15
+    if ($gitResult.TimedOut) { Add-Row 'makine bolgesi git' $false 'git zaman asimi (15sn)' 'git islemi zaman asiminda sonlandi; yeniden dene veya depo durumunu incele.' }
+    else {
+        $dirty = @($gitResult.Out -split "`r?`n" | Where-Object { $_ })
+        Add-Row 'makine bolgesi git' ($gitResult.Ok -and $dirty.Count -le 20) `
+            "$(if ($gitResult.Ok) { $dirty.Count } else { 'git hatasi' }) commit edilmemis makine dosyasi" `
+            $(if ($dirty.Count -gt 20) { 'motor yazmalari tek kopya; commit atmayi dusun (git ile geri alinabilir olur)' } elseif (-not $gitResult.Ok) { $gitResult.Err } else { '' })
+    }
 } catch { }
 
 $budgetFile = Join-Path $p.ScrState ("budget-$today.txt")
@@ -1020,7 +1021,9 @@ if (Test-Path -LiteralPath $eng) {
     # yakalar: zamanlayici 3 saat sinirinda oldurdugunde ya da betik cokunce
     # zamanli-kos 'bitti: X (kod=-1073741510' (0xC000013A) yazar; '[1-9]' tek basina
     # eksi isaretinde takilip bu satiri yesil birakiyordu (kod=0 yine haric).
-    $failDesen = 'BASARISIZ|bulunamadi|istisna|UYGULANAMADI|YAZILAMADI|MASKELENMEDI|BOZUK|UYARI -|hatasi:|\] HATA:|ATLANDI: kimlik|\(kod=-?[1-9]'
+    # Harf siniri: kavram notu adindaki 'basarisizligi' gibi alt dizeler hata sayilmasin (2026-11-30, yanlis kirmizi olculdu).
+    # \b DEGIL (2026-12-07): '_' kelime karakteri oldugu icin \b 'GUNCELLE_KUR_BASARISIZ' gibi sonuc kodlarini kaciriyordu.
+    $failDesen = '(?<![A-Za-z])BASARISIZ(?![A-Za-z])|bulunamadi|istisna|UYGULANAMADI|YAZILAMADI|MASKELENMEDI|BOZUK|UYARI -|hatasi:|\] HATA:|ATLANDI: kimlik|\(kod=-?[1-9]'
     $fails24   = @(Get-DoktorLogSince -Lines $engAll -Since (Get-Date).AddHours(-24) -Pattern $failDesen)
     $failsSon  = @($tail | Where-Object { Test-BeyinMatch -Text $_ -Pattern $failDesen })
     # NEDEN (2026-09-16 inceleme): gecmis-import her kosuda 'N yazildi, N atlandi, 0 basarisiz, ...'
@@ -1033,7 +1036,7 @@ if (Test-Path -LiteralPath $eng) {
     # kuyrukta. 'butce doldu' zaten haricti; ayni sinif. Olculdu: gece oturum
     # limiti 8 satir yazdi ve 'motor logu' satirini kirmiziya cevirdi.
     # session-start saglik uyarisi ayni istisnayi kullanir (tek kural, iki yer).
-    $fails     = @(@($fails24 + $failsSon) | Where-Object { -not (Test-BeyinMatch -Text $_ -Pattern 'butce-dolu|butce doldu|slot yok|\b0 basarisiz\b|KOTA/LIMIT|\[KIMLIK\]|session limit|usage limit') } | Select-Object -Unique)
+    $fails     = @(@($fails24 + $failsSon) | Where-Object { -not (Test-BeyinMatch -Text $_ -Pattern 'butce-dolu|butce doldu|slot yok|\b0 basarisiz\b|KOTA/LIMIT|\[KIMLIK\]|session limit|usage limit|hit your [\w-]*\s?limit') } | Select-Object -Unique)
     $tavan  = @($tail | Where-Object { Test-BeyinMatch -Text $_ -Pattern 'butce doldu|slot yok' })
     $lastFlush = @($tail | Where-Object { Test-BeyinMatch -Text $_ -Pattern 'flush: yazildi' } | Select-Object -Last 1)
     $detay = $(if ($lastFlush.Count) { "son flush: $(($lastFlush[0] -split '  ')[0])" } else { 'son 60 satirda basarili flush yok' })
@@ -1257,12 +1260,16 @@ try {
             Where-Object { $_ } | Sort-Object -Unique)
         $gecmisYol = @(); $gecmisHata = ''
         if ($gecmisKok.Count -gt 0) {
-            $gOut = @(& git -C $Vault grep -I -l -P -e $yolRx HEAD -- @gecmisKok 2>&1)
-            $gExit = $LASTEXITCODE
+            $gitArgs = @('grep','-I','-l','-P','-e',$yolRx,'HEAD','--') + @($gecmisKok)
+            $gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList $gitArgs -TimeoutSeconds 30
+            $gOut = @($gitResult.Out -split "`r?`n" | Where-Object { $_ }); $gExit = if ($gitResult.TimedOut) { 124 } else { $gitResult.ExitCode }
+            if ($gitResult.TimedOut) { $gecmisHata = $gitResult.Err }
             if ($gExit -ge 2) {
                 # -P desteklenmiyor olabilir: ERE icin (?: -> (
-                $gOut = @(& git -C $Vault grep -I -l -E -e ($yolRx -replace '\(\?:', '(') HEAD -- @gecmisKok 2>&1)
-                $gExit = $LASTEXITCODE
+                $gitArgs = @('grep','-I','-l','-E','-e',($yolRx -replace '\(\?:', '('),'HEAD','--') + @($gecmisKok)
+                $gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList $gitArgs -TimeoutSeconds 30
+                $gOut = @($gitResult.Out -split "`r?`n" | Where-Object { $_ }); $gExit = if ($gitResult.TimedOut) { 124 } else { $gitResult.ExitCode }
+                if ($gitResult.TimedOut) { $gecmisHata = $gitResult.Err }
             }
             if ($gExit -ge 2) { $gecmisHata = (($gOut | Select-Object -First 1) | Out-String).Trim() }
             else { $gecmisYol = @($gOut | Where-Object { "$_" -match '^HEAD:' } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension(("$_" -replace '^HEAD:', '')) } | Sort-Object -Unique) }
@@ -1416,7 +1423,7 @@ try {
             foreach ($ev in @('SessionStart','UserPromptSubmit','SessionEnd','PreCompact')) {
                 if (-not $d.hooks.PSObject.Properties[$ev]) { continue }
                 foreach ($g in @($d.hooks.$ev)) { foreach ($h in @($g.hooks)) {
-                    if ($h.command -like '*beyin-launcher*') { $n++; if (-not $hedef) { $hedef = $h.command } } } }
+                    if ($h.command -like '*beyin-launcher*') { $n++; if (-not $hedef) { $hedef = $h.command } } elseif ($h.command -like '*motor\hooks\prompt-counter.mjs*') { $n++ } } }
             }
         } catch { }
         return @{ N = $n; Hedef = $hedef }
@@ -1973,6 +1980,14 @@ try {
     $tkD = Get-BeyinTakimDurum -Paths $p
     $tkMotor = $false
     try { $tkKok = Get-BeyinAgentChefKok; $tkMotor = [bool](Test-Path -LiteralPath (Join-Path ([string]$tkKok.Yol) 'scripts\team-run.mjs')) } catch { }
+    $tkMinSurum = [version]'1.10.0'
+    $tkSurum = $null
+    if ($tkKok -and $tkKok.Surum) { try { $tkSurum = [version](([string]$tkKok.Surum -split '[-+]')[0]) } catch { } }
+    $tkSurumOk = $null -ne $tkSurum -and $tkSurum -ge $tkMinSurum
+    $tkSurumDurum = $(if ($tkSurumOk) { 'OK' } else { 'UYARI' })
+    Add-Row 'AgentChef surum uyumu' $tkSurumOk `
+        "$(if (-not $tkSurumOk) { 'UYARI: ' })kurulu $($(if ($tkSurum) { $tkSurum.ToString() } else { 'surum okunamadi' })); gereken en az $tkMinSurum" `
+        'AgentChef checkout package.json version alanini 1.10.0 veya ustune guncelle.' -Durum $tkSurumDurum
     if (@($tkD.Kosular).Count -eq 0) {
         if ($tkMotor) { Add-Row 'takim' $true 'motor var (team-run.mjs) ama henuz hic kosu yok' 'beyin takim plan ... (bkz. KILAVUZ takim)' -Durum 'OLCULEMEDI' }
         else { Add-Row 'takim' $true 'takim modu kurulu degil (AgentChef 1.5.0+ team-run.mjs bulunamadi); kosu yok' (Get-BeyinAgentChefYokMesaji -Kok $tkKok -Gereken 'AgentChef 1.5.0+') }
@@ -2263,7 +2278,9 @@ try {
     # de gider. Bunu kirmizi bir satir yapmiyoruz - duzeltmesi kullanicinin
     # karari (uzak depo / harici disk) ve surekli kirmizi bir satir, doktorun
     # tum sinyalini kortelestirir. Ama HER kosuda gorunur kalir.
-    $uzak = @(& git -C $Vault remote 2>$null | Where-Object { $_ })
+    $gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList @('remote') -TimeoutSeconds 15
+    $uzak = @($gitResult.Out -split "`r?`n" | Where-Object { $_ })
+    $uzakDurum = if ($gitResult.TimedOut) { $gitResult.Err } elseif (-not $gitResult.Ok) { "git hatasi: $($gitResult.Err)" } elseif ($uzak.Count) { $uzak -join ', ' } else { 'YOK (notlar yalniz burada)' }
     $disYedek = $yedekKok -notlike ($Vault + '*')
 
     # YAYIN DEPOSU (2026-09-10): motor + kurulum ayri bir depoya gonderiliyor
@@ -2277,12 +2294,16 @@ try {
     $yayinDurum = 'yok'
     $yayinYas = -1
     if (Test-Path -LiteralPath (Join-Path $yayinKok '.git')) {
-        $yUzak = @(& git -C $yayinKok remote 2>$null | Where-Object { $_ })
-        if ($yUzak.Count) {
+        $gitResult = Invoke-BeyinGit -Vault $yayinKok -ArgumentList @('remote') -TimeoutSeconds 15
+        $yUzak = @($gitResult.Out -split "`r?`n" | Where-Object { $_ })
+        if ($gitResult.TimedOut -or -not $gitResult.Ok) { $yayinDurum = $gitResult.Err; $yUzak = @() }
+        elseif ($yUzak.Count) {
             $yayinDurum = 'uzakta'
             try {
-                $sonC = (& git -C $yayinKok log -1 --format=%cI 2>$null | Out-String).Trim()
-                if ($sonC) { $yayinYas = [int]((Get-Date) - [datetime]::Parse($sonC)).TotalDays }
+                $gitResult = Invoke-BeyinGit -Vault $yayinKok -ArgumentList @('log','-1','--format=%cI') -TimeoutSeconds 15
+                $sonC = ([string]$gitResult.Out).Trim()
+                if ($gitResult.Ok -and $sonC) { $yayinYas = [int]((Get-Date) - [datetime]::Parse($sonC)).TotalDays }
+                elseif (-not $gitResult.Ok) { $yayinDurum = $gitResult.Err }
             } catch { }
         } else { $yayinDurum = 'yerel (uzak ayarlanmamis)' }
     }
@@ -2294,7 +2315,7 @@ try {
     }
 
     Add-Row 'kurtarma yedekliligi' $true `
-        "$yayinMetin · vault uzak deposu: $(if ($uzak.Count) { ($uzak -join ', ') } else { 'YOK (notlar yalniz burada)' }) · yedekler $(if ($disYedek) { 'vault DISINDA' } else { 'vault ICINDE (.brain\backups)' })" `
+        "$yayinMetin · vault uzak deposu: $uzakDurum · yedekler $(if ($disYedek) { 'vault DISINDA' } else { 'vault ICINDE (.brain\backups)' })" `
         $(if ($yayinDurum -eq 'yok') {
               'Motor ve kurulum hicbir yere gonderilmemis: bu makineye bir sey olursa kurulumu sifirdan yazmak gerekir. Cozum: beyin yayinla -Uygula -Gonder'
           } elseif ($yayinYas -gt 30) {
@@ -2311,10 +2332,11 @@ try {
     # kodudur (BOM/parse taramasi ve yayinla.ps1 oyle sayar) ama kapsam disiydi.
     # Olculdu: kurulum altinda degismis dosya varken satir 'calisan kod = commit
     # edilmis kod' diyordu; dagitici bozuk kalsa geri alinacak surum olmazdi.
-    $kirli = @(& git -C $Vault status --porcelain -- 'motor' 'kurulum' 2>$null | Where-Object { $_ })
-    Add-Row 'motor kodu commit edildi mi' ($kirli.Count -eq 0) `
-        $(if ($kirli.Count) { "$($kirli.Count) motor/kurulum dosyasi commit edilmemis: $((($kirli | Select-Object -First 4) | ForEach-Object { ($_ -split '\s+', 3)[-1] }) -join ', ')" } else { 'calisan kod = commit edilmis kod (motor + kurulum)' }) `
-        'commit et: git -C "<vault>" add motor kurulum; git -C "<vault>" commit -m "..."  (commit edilmemis motor/kurulum kodu bozulursa geri alinacak surum yoktur)'
+    $gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList @('status','--porcelain','--','motor','kurulum') -TimeoutSeconds 15
+    $kirli = @($gitResult.Out -split "`r?`n" | Where-Object { $_ })
+    Add-Row 'motor kodu commit edildi mi' ($gitResult.Ok -and $kirli.Count -eq 0) `
+        $(if ($gitResult.TimedOut) { 'git zaman asimi (15sn)' } elseif (-not $gitResult.Ok) { "git hatasi: $($gitResult.Err)" } elseif ($kirli.Count) { "$($kirli.Count) motor/kurulum dosyasi commit edilmemis: $((($kirli | Select-Object -First 4) | ForEach-Object { ($_ -split '\s+', 3)[-1] }) -join ', ')" } else { 'calisan kod = commit edilmis kod (motor + kurulum)' }) `
+        'git status komutu hata verdi veya zaman asimina ugradiysa yeniden dene; kod degisikliklerini gozden gecir.'
 } catch { }
 
 # ============================================================================
@@ -2694,6 +2716,7 @@ if ($Ozet) {
     "  Niyet       : $(Detay 'niyet')"
     "  Aktarim     : $(Detay 'aktarim')"
     "  Takim       : $(Detay 'takim')"
+    "  AgentChef surum uyumu: $(Detay 'AgentChef surum uyumu')"
     "  Kaynak      : $(Detay 'kaynak')"
     "  Bahcivan    : $(Detay 'olu kavram')"
     "  Disk        : $(Detay 'disk')"

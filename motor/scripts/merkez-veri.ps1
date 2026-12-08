@@ -68,6 +68,7 @@ function Get-MerkezDurum {
     if ($nabiz -ge 0 -and $nabiz -lt $script:MerkezKapanmaSn) { return @{ Durum = 'bosta'; Kaynak = 'nabiz'; Bayat = $false } }
     return @{ Durum = 'kapali'; Kaynak = 'kanit-yok'; Bayat = $false }
 }
+function Get-MerkezYas([double]$sn) { if ($sn -lt 3600) { return "$([int][Math]::Floor($sn / 60)) dk" }; if ($sn -lt 86400) { return "$([int][Math]::Floor($sn / 3600)) sa" }; return "$([int][Math]::Floor($sn / 86400)) gün" }
 
 function Read-MerkezPaylasimli([string]$Yol) {
     # Yazani asla engellemez (ReadWrite+Delete paylasimi; takim-izle.ps1 ile ayni kural).
@@ -322,6 +323,8 @@ function Get-MerkezSirada($a) {
         return @{ Metin = $hm; Neden = "ilk adım: $hk$(if ($err.Count -gt 1) { " · $($err.Count) hata" })"; Renk = 'err' }
     }
     foreach ($k in $a.Kosular) { if ($k.Guncel -lt 6 -and $k.Durum -notin @('merged','aborted','failed')) { return @{ Metin = Protect-MerkezSatir ([string]$k.Sonraki.Metin); Neden = Protect-MerkezSatir ([string]$k.RunId); Renk = $(if ($k.Sonraki -and $k.Sonraki.Renk) { [string]$k.Sonraki.Renk } else { 'warn' }) } } }
+    $bekleyenAkt = @(); foreach ($h in @($a.Aktarimlar)) { try { $t = [datetime]::Parse([string]$h.ts); if (((Get-Date) - $t).TotalHours -gt 2) { $bekleyenAkt += @{ H = $h; T = $t } } } catch { } }
+    if ($bekleyenAkt.Count) { $enEskiAkt = @($bekleyenAkt | Sort-Object { $_.T })[0]; return @{ Metin = "$($bekleyenAkt.Count) aktarım cevap bekliyor · en eskisi $(Get-MerkezYas ((Get-Date) - $enEskiAkt.T).TotalSeconds)"; Neden = 'ilk adım: beyin aktar'; Renk = 'warn' } }
     # Yolunda: yine de bir bakista durum (kac ajan calisiyor, uyari var mi) - bos satir bilgi tasimiyordu
     # 'info' teshisi (bakilacak yer, sorun degil) uyari sayilmaz ve ilk adim olmaz
     $cal = @($a.Ajanlar | Where-Object { $_.Durum -eq 'calisiyor' }).Count; $uyL = @($a.Teshis | Where-Object { $_.Seviye -eq 'warn' }); $uy = $uyL.Count
@@ -619,9 +622,12 @@ function Read-MerkezJournal([IO.FileInfo]$Dosya) {
     $script:MerkezJournalOnb[$Dosya.FullName] = @{ K = $k; O = $o }
     return $o
 }
+function IsciOlayTr([string]$tur) {
+    switch ($tur) { 'item.completed' { 'adım bitti' } 'turn.started' { 'düşünüyor' } 'turn.completed' { 'tur bitti' } 'error' { 'hata' } default { $tur -replace '\.', ' ' } }
+}
 function Read-MerkezAjanMeta([string]$JsonlYol) {
     $m = $JsonlYol -replace '\.jsonl$', '.meta.json'
-    try { if ([IO.File]::Exists($m)) { $j = [IO.File]::ReadAllText($m) | ConvertFrom-Json; $d = [string]$j.description; if (-not $d) { $d = [string]$j.agentType }; return $d } } catch { }
+    try { if ([IO.File]::Exists($m)) { $j = [IO.File]::ReadAllText($m) | ConvertFrom-Json; $d = [string]$j.agentType; if ($d) { return (TakimUnvan $d) }; $d = [string]$j.description; if ($d) { return $d } } } catch { }
     return ''
 }
 function Get-MerkezClaudeIsler {
@@ -691,13 +697,18 @@ function Get-MerkezEffectiveTokens {
 }
 
 function Get-MerkezKanalIsciler {
-    param([hashtable]$Paths)
+    param([hashtable]$Paths, [hashtable]$Onbellek)
+    if (-not $Onbellek) { $Onbellek = @{} }
     $seen=@{}
     foreach ($engine in @('codex','claude')) {
         $root = Join-Path $Paths.ScrState ($engine + '-kanal')
         if (-not (Test-Path -LiteralPath $root)) { continue }
         foreach ($file in @(Get-ChildItem -LiteralPath $root -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
             try {
+                $evPath = Join-Path (Join-Path $root $file.BaseName) 'events.jsonl'; $imza = [string]$file.LastWriteTimeUtc.Ticks
+                if (Test-Path -LiteralPath $evPath) { $evFile = Get-Item -LiteralPath $evPath; $imza += "|$($evFile.LastWriteTimeUtc.Ticks)|$($evFile.Length)" }
+                $cacheKey = "KanalIsciler:${engine}:$($file.BaseName)"
+                if ($Onbellek.ContainsKey($cacheKey) -and $Onbellek[$cacheKey].Imza -eq $imza) { $cachedRow = $Onbellek[$cacheKey].Satir; if ($seen.ContainsKey([string]$cachedRow.KanalId)) { continue }; $seen[[string]$cachedRow.KanalId]=$true; Write-Output $cachedRow; continue }
                 $r = (Read-MerkezPaylasimli $file.FullName) | ConvertFrom-Json
                 if (-not $r.Id -or -not $r.Project -or -not $r.Status) { continue }
                 if ($seen.ContainsKey([string]$r.Id) -or -not (Test-KanalHistoryVisible $r 24 -Vault $Paths.Vault)) { continue }
@@ -711,21 +722,31 @@ function Get-MerkezKanalIsciler {
                 $start = $null; $end = $null
                 if ($r.Started) { $start = [datetime]$r.Started }
                 if ($r.Finished) { $end = [datetime]$r.Finished }
-                $event = [string]$r.LastEvent
-                $evPath = Join-Path (Join-Path $root $file.BaseName) 'events.jsonl'
+                $event = [string]$r.LastEvent; $eventAt = $null; $eventType = ''
                 if (Test-Path -LiteralPath $evPath) {
                     $last = @(Read-MerkezSonSatirlar $evPath 8192 | Where-Object { $_.Trim() } | Select-Object -Last 1)
-                    if ($last.Count) { try { $ev = $last[0] | ConvertFrom-Json; $event = "$($ev.at) $($ev.type)" } catch { } }
+                    if ($last.Count) { try { $evLine = ([string]$last[0]) -replace '^\uFEFF', ''; $ev = $evLine | ConvertFrom-Json; $eventAt = [datetime]$ev.at; $eventType = [string]$ev.type; $event = $eventType } catch { } }
                 }
+                $rolAdi = [string]$r.Role; if (-not $rolAdi) { $rolAdi = [string]$r.AgentType }; $unvan = ''; if ($rolAdi) { $unvan = TakimUnvan $rolAdi }
+                $son4 = ([string]$r.Id).Substring([Math]::Max(0, ([string]$r.Id).Length - 4))
+                $kartId = ''; foreach ($kAlan in @('Kart','Card','cardId','taskId')) { if ($r.PSObject.Properties[$kAlan] -and [string]$r.$kAlan -match '^TASK-[\w-]+$') { $kartId = [string]$r.$kAlan; break } }
+                if (-not $kartId) { foreach ($kAlan in @('Kart','Card')) { if ($r.PSObject.Properties[$kAlan] -and $r.$kAlan.id -match '^TASK-[\w-]+$') { $kartId = [string]$r.$kAlan.id; break } } }
+                $hedef = ''; foreach ($alan in @('Goal','Title','Brief','TaskTitle','Description')) { if ($r.PSObject.Properties[$alan] -and [string]$r.$alan) { $hedef = ([string]$r.$alan -split "`r?`n")[0].Trim(); break } }
+                if (-not $hedef) { foreach ($alan in @('BriefPath','BriefFile','TaskBriefPath')) { if (-not $r.PSObject.Properties[$alan] -or -not [string]$r.$alan) { continue }; try { $bp = [IO.Path]::GetFullPath((Join-Path $root ([string]$r.$alan))); if ($bp.StartsWith([IO.Path]::GetFullPath($root).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -and [IO.File]::Exists($bp)) { $hedef = ([IO.File]::ReadLines($bp) | Select-Object -First 1).Trim(); if ($hedef) { break } } } catch { } } }
+                $etiket = if ($kartId) { "$(if ($unvan) { "$unvan · " })$kartId" } elseif ($unvan) { "$unvan …$son4" } elseif ($hedef) { Protect-MerkezSatir $hedef 52 } else { "Codex işçi …$son4" }
+                $balon = ''; if ($eventType) { $balon = (IsciOlayTr $eventType) + $(if ($eventAt) { ' · ' + (Get-MerkezYas ((Get-Date) - $eventAt).TotalSeconds) + ' önce' }) }
                 $approvals = @($r.PendingApprovals | Where-Object { $_ }).Count
                 if ($approvals) { $status = 'bekliyor' }
                 $effectiveUsage = 0.0; if ($r.Budget) { $effectiveUsage = [double]$r.Budget.effectiveTokens }
                 $queue = ''; if ($r.LimitQueue) { $queue = [string]$r.LimitQueue.status }
-                @{ Tur='isci'; Kanal=$engine; Ajan=$agent; Ad=[string]$r.Id; Rol=[string]$r.Role; Kanat=(Get-MerkezProjeAd ([string]$r.Project)); Cwd=[string]$r.Project; Kosu=''
+                $satir = @{ Tur='isci'; Kanal=$engine; KanalId=[string]$r.Id; Ajan=$agent; Ad=$etiket; Rol=$(if ($rolAdi) { $rolAdi } else { [string]$r.Role }); Kanat=(Get-MerkezProjeAd ([string]$r.Project)); Cwd=[string]$r.Project; Kosu=''
                    Durum=$status; Kaynak='kanal'; Bayat=$false; NabizSn=[math]::Max(0, ((Get-Date) - $file.LastWriteTime).TotalSeconds)
-                   Balon=(Protect-MerkezSatir "$event$(if ($approvals) { " | onay $approvals" })$(if ($queue) { " | kuyruk $queue" })" 150)
+                   Balon=(Protect-MerkezSatir "$balon$(if ($approvals) { " | onay $approvals" })$(if ($queue) { " | kuyruk $queue" })" 150)
                    SonOlay=$event; Onay=$approvals; Kuyruk=$queue; Basladi=$start; Bitti=$end; Jeton=$effectiveUsage; Pid=$r.Pid; Dosya=0; Commit=$false }
-            } catch { }
+                $Onbellek[$cacheKey] = @{ Imza=$imza; Satir=$satir }; Write-Output $satir
+            } catch {
+                if ($Paths.Vault) { try { Write-BeyinLog -Vault ([string]$Paths.Vault) -Message "merkez kanal kaydi $engine/$($file.BaseName) islenemedi: $($_.Exception.Message)" } catch { } }
+            }
         }
     }
 }
@@ -981,7 +1002,7 @@ function Get-MerkezAnlik {
 
     # Channel state is read directly: calling its CLI here could refresh/write state.
     $channelSeen = @{}
-    foreach ($ag in @(Get-MerkezKanalIsciler -Paths $Paths)) {
+    foreach ($ag in @(Get-MerkezKanalIsciler -Paths $Paths -Onbellek $Onbellek)) {
         if ($channelSeen.ContainsKey($ag.Ad)) { continue }; $channelSeen[$ag.Ad] = $true
         $a.Ajanlar.Add($ag)
         if ($ag.Onay) { $a.Onaylar.Add(@{ Satir="beyin $($ag.Ajan) durum $($ag.Ad)"; Neden="$($ag.Ad): $($ag.Onay) kanal onayi bekliyor" }) }

@@ -54,13 +54,16 @@ $script:mkFiles  = @()
 $script:mkBudget = 0
 $script:mkModel  = ''
 $script:mkNote   = ''
+# ON-FILTRE SINYALLERI (1.10.7): esik KONMADI; yalniz kaydedilir ki esik veriyle secilsin.
+# kul=kullanici metni karakter, yaz=yazma araci izi (Write/Edit/MultiEdit/NotebookEdit/apply_patch), tur=pencere turu, bayt=pencere bayti.
+$script:mkSinyal = ''
 function Write-FlushMakbuz([string]$Outcome) {
     try {
         $k = ''
         try { $k = Get-BeyinKey -Text $TranscriptPath } catch { }
         Write-BeyinMakbuz -Paths $p -Script 'flush' -Outcome $Outcome -Agent $Agent -Model $script:mkModel `
             -Key $k -Reason $Reason -Files $script:mkFiles -Budget $script:mkBudget `
-            -DurationMs $script:mkSw.ElapsedMilliseconds -Note $script:mkNote
+            -DurationMs $script:mkSw.ElapsedMilliseconds -Note ((@($script:mkSinyal, $script:mkNote) | Where-Object { $_ }) -join ' ')
     } catch { }
 }
 
@@ -162,6 +165,15 @@ try {
         Set-BeyinByteMark -Paths $p -TranscriptPath $TranscriptPath -Offset 0 -Size 0
     }
 } catch { }
+# DEGISMEMIS DOSYA ON KONTROLU (1.10.7): isaretin islenmis bayti (lastSize) dosya boyuna esitse
+# yeni icerik yoktur; dev rollout'u (1 GB'a kadar) okuyup ayristirmadan FLUSH_BOS donulur.
+try {
+    $dgMark = Get-BeyinMark -Paths $p -TranscriptPath $TranscriptPath
+    $dgLen = [long](Get-Item -LiteralPath $TranscriptPath).Length
+    if ($dgMark.LastSize -gt 0 -and $dgLen -eq $dgMark.LastSize -and ($dgMark.Lines -gt 0 -or $dgMark.ByteOffset -gt 0)) {
+        Stop-Flush -Code 'FLUSH_BOS' -Log "flush: degismemis transkript (boyut=$dgLen = islenen), okunmadi -> $(Split-Path -Leaf $TranscriptPath)"
+    }
+} catch { }
 if ($boyutMB -gt (Get-BeyinMaxTranscriptMB)) {
     $buyuk = $true
     $markObj = Get-BeyinMark -Paths $p -TranscriptPath $TranscriptPath
@@ -230,6 +242,11 @@ $turns = @($tr.Turns)
 # Injection taramasi yalniz KULLANICI turlarinda: asistanin injection'i
 # TARTISTIGI metin kendini isaretlemesin.
 $userOnly = $tr.UserText
+try {
+    $sgYaz = ([regex]::Matches(($turns -join "`n"), '\b(?:Write|Edit|MultiEdit|NotebookEdit|apply_patch)\b')).Count
+    $sgBayt = $(if ($baytIslenen -gt $baytBaslangic) { $baytIslenen - $baytBaslangic } else { [long]$tr.FileBytes })
+    $script:mkSinyal = "kul=$(([string]$userOnly).Length) yaz=$sgYaz tur=$($turns.Count) bayt=$sgBayt"
+} catch { }
 
 if ($turns.Count -lt 4) {
     if ($buyuk -and $tr.Partial -and $baytIslenen -gt $baytBaslangic -and $turns.Count -eq 0) {
@@ -436,7 +453,7 @@ FLUSH_BOS
     # TAM ANKRAJ: 'FLUSH_BOS' kelimesi ozetin ICINDE gecerse (ornek: motorun
     # kendisi uzerinde calisilan bir oturum) tum log atilmasin. Buyuk/kucuk
     # harf duyarli -cmatch, bastan sona ankrajli.
-    if ($summary -cmatch '^\s*FLUSH_BOS\s*$') {
+    if ($summary -match '^\s*FLUSH_BO[SŞ]\s*$' -and $summary -cmatch '^\s*FLUSH_BO') {
         Set-FlushMark
         if ($tr.Partial) {
             # Bu PARCA bostu ama dosyanin kalani var. Kendimizi kuyruga

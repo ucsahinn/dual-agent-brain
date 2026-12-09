@@ -465,7 +465,11 @@ foreach ($d in @(@{ K = 'beyin.ps1'; H = (Join-Path $beyinKok 'beyin.ps1') },
                  @{ K = 'beyin-launcher.ps1';     H = (Join-Path $beyinKok 'beyin-launcher.ps1') },
                  @{ K = 'beyin-launcher-sim.ps1'; H = (Join-Path $env:USERPROFILE '.claude\hooks\beyin-launcher.ps1') },
                  # Kill guard node on filtresi (BB5): hooks.json/settings.json bu sabit yola bakar.
-                 @{ K = '..\motor\hooks\kill-guard-on.mjs'; H = (Join-Path $beyinKok 'kill-guard-on.mjs') })) {
+                 @{ K = '..\motor\hooks\kill-guard-on.mjs'; H = (Join-Path $beyinKok 'kill-guard-on.mjs') },
+                 # 1.10.7: kill guard'in anlik aktarim yardimcisi ve ortak maske desenleri yaninda durur
+                 # (vault kopyasi yalniz son care yedektir).
+                 @{ K = '..\motor\hooks\prompt-counter-native.mjs'; H = (Join-Path $beyinKok 'prompt-counter-native.mjs') },
+                 @{ K = '..\motor\hooks\gizli-desenler.json'; H = (Join-Path $beyinKok 'gizli-desenler.json') })) {
     $kaynak = Join-Path $PSScriptRoot $d.K
     if (-not (Test-Path -LiteralPath $kaynak)) { Adim $d.K 'HATA' "kaynak yok: $kaynak"; continue }
     $ayni = $false

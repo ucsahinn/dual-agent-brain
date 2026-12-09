@@ -250,6 +250,15 @@ function New-BaglaGovde {
     $yeniTrim = $yeni.Trim()
     $durum = 'tazelendi'
     if ($eskiTrim -ceq $yeniTrim) { $durum = 'degismedi' }
+    elseif ($aralik.Var -and $md.Count -gt 0) {
+        # 1.10.7: yalniz skor/sira metni degistiyse (SIRALI slug kumesi ayni) YAZMA - her gece
+        # ~316 notun yeniden yazilmasi disk/Obsidian/git gurultusuydu (olculdu).
+        $rxS = [regex]'\[\[([^\]|#]+)'
+        [string[]]$eskiS = @($rxS.Matches($t.Substring($aralik.Bas, $aralik.Son - $aralik.Bas)) | ForEach-Object { $_.Groups[1].Value.Trim().ToLowerInvariant() } | Select-Object -Unique)
+        [string[]]$yeniS = @($rxS.Matches(($md -join "`n")) | ForEach-Object { $_.Groups[1].Value.Trim().ToLowerInvariant() } | Select-Object -Unique)
+        [Array]::Sort($eskiS, [StringComparer]::Ordinal); [Array]::Sort($yeniS, [StringComparer]::Ordinal)
+        if ($eskiS.Count -gt 0 -and (($eskiS -join '|') -ceq ($yeniS -join '|'))) { $durum = 'degismedi'; $yeni = $t; $yeniTrim = $eskiTrim }
+    }
     elseif (-not $aralik.Var) { $durum = 'eklendi' }
     elseif ($md.Count -eq 0) { $durum = 'kaldirildi' }
 

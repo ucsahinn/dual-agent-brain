@@ -98,10 +98,12 @@ only in `CLAUDE.md`.
   nightly tasks, `aktar "question" -Kime claude|codex`
   cross-agent question/handoff channel. Delivery (2026-10-07): while the target agent is
   working it sees the message at its next Bash/PowerShell call (PreToolUse context), otherwise
-  at its next user message or session opening, in ANY project folder unless the sender
-  limits it with `-Hedef <project>`. Answer with `aktar "..." -Yanit <id>`; wait for an
+  at its next user message or session opening. A message limited with `-Hedef <project>` (or to a
+  session/worker) arrives in full only there; an untargeted one arrives in full inside the
+  vault and as a one-line count elsewhere (read it with `beyin aktar`). Answer with `aktar "..." -Yanit <id>`; wait for an
   answer inside your own turn with `aktar -Bekle <id>` or send-and-wait with `-VeBekle`;
-  `-Tamam <id>` closes. No channel wakes a fully idle agent. `bekci` resource watchdog
+  `-Tamam <id>` closes. `aktar` is a durable record, not a live channel: an idle Claude session is
+  woken only by Claude Code's cross-session message (ListAgents + SendMessage); nothing wakes an idle Codex session. `bekci` resource watchdog
   (commit/RAM, idle sessions, orphan doctor processes, Codex MCP build-up; REPORT
   ONLY, copies kill commands to the clipboard), `pano <command>` shared task board
   (wrapper over AgentChef coordination-board schema v3/v4; single state
@@ -200,6 +202,16 @@ only in `CLAUDE.md`.
   project-local working note; **this vault wins on conflict** because its
   contents are curated and redacted. Never copy auto-memory files into the vault
   without a preview.
+- **Startup context is capped.** Claude Code moves SessionStart context above
+  10,000 characters into a file, so the engine trims at `BEYIN_CLAUDE_TAVAN`
+  (9500) and reports dropped blocks with a `[Hafiza] ... dusuruldu/kirpildi`
+  line; when you see it, read the file you need yourself. On `resume` only the
+  changed blocks (operations line, intent, warnings, handoffs) are re-injected.
+- **Handoffs outside the vault.** An untargeted handoff (no `-Hedef`, session or
+  worker) is shown outside the vault only as a one-line count; read it with
+  `beyin aktar`. Open handoffs older than 7 days (devir: 3) are no longer
+  injected but stay listed in `beyin aktar`. Commands, flags and the load order
+  are in `kurulum/KILAVUZ.md`.
 
 ## Privacy And Secrets
 

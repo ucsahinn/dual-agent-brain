@@ -89,6 +89,8 @@ function snapshot(root) {
           if (state.handoffDamga) state.handoffDamga = '<handoff-stamp>';
           body = JSON.stringify(Object.fromEntries(Object.entries(state).sort(([a], [b]) => a.localeCompare(b))));
         }
+        // 1.10.7 cross-session cooldown: unix seconds differ between the two runs; rows stay compared.
+        if (p.endsWith('kavram-soguma.tsv')) body = body.replace(/\t\d{9,11}\t/g, '\t<unix>\t');
         if (p.includes(`${path.sep}makbuz${path.sep}`)) body = body.replace(/"ms":\d+/g, '"ms":<elapsed>');
         body = body.replace(/"ts":"[^"]+"/g, '"ts":"<timestamp>"').replace(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/g, '<timestamp>');
         body = body.replace(/\b\d{18}\b/g, '<ticks>');

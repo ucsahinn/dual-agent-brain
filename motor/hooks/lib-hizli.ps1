@@ -553,8 +553,11 @@ function Get-BeyinHandoffAcik {
     # YALNIZ kendi kartina (toWorker) ya da kendi oturumuna (toSession) adresli mesaji alir;
     # genel '-Kime codex' mesaji 4 isciye birden dusmesin. Isci olmayan oturum toWorker'li
     # mesaji ALMAZ, toSession'li mesaji yalniz kendi anahtariysa alir. v2 kayitlar degismez.
-    param([hashtable]$Paths, [string]$Kime = '', [string]$Proje = '', [string]$KonumProje = '', [string]$Isci = '', [string]$OturumKey = '')
+    # -TtlGun (1.10.7): >0 ise enjeksiyon yollari icin bayat kayit elenir (devir: en fazla 3 gun).
+    # Kayit silinmez; `beyin aktar` listesi TtlGun vermez, hepsini gorur.
+    param([hashtable]$Paths, [string]$Kime = '', [string]$Proje = '', [string]$KonumProje = '', [string]$Isci = '', [string]$OturumKey = '', [int]$TtlGun = 0)
     $acik = @(Get-BeyinHandoffListe -Paths $Paths)
+    if ($TtlGun -gt 0) { $acik = @($acik | Where-Object { -not (Test-BeyinHandoffBayat -Kayit $_ -TtlGun $TtlGun) }) }
     if ($Kime)  { $acik = @($acik | Where-Object { [string]$_.to -eq $Kime }) }
     $acik = @($acik | Where-Object {
         $tw = $(if ($_.PSObject.Properties['toWorker'])  { [string]$_.toWorker }  else { '' })
@@ -599,10 +602,104 @@ function Get-BeyinHandoffListe {
                 if (-not $o -or -not $o.id -or -not $o.question) { continue }
                 if (-not $Hepsi -and $o.status -eq 'tamam') { continue }
                 $liste.Add($o)
-            } catch { }
+            } catch {
+                # 1.10.7: bozuk kayit sessizce atlanmaz, engine.log'a yazilir.
+                if ($Paths.Vault) { Write-BeyinLog -Vault $Paths.Vault -Message "handoff: bozuk kayit atlandi ($($f.Name)): $($_.Exception.Message)" }
+            }
         }
     }
     return @($liste | Sort-Object -Property ts)
+}
+
+function Test-BeyinHandoffBayat {
+    # Acik aktarim TtlGun'den (devir: min(TtlGun,3)) eskiyse $true. F7: ts okunamazsa BAYAT sayilir (fail-closed).
+    param($Kayit, [int]$TtlGun = 7, [datetime]$Simdi = [datetime]::UtcNow)
+    if ($TtlGun -le 0) { return $false }
+    $gun = $(if ([string]$Kayit.kind -eq 'devir') { [math]::Min($TtlGun, 3) } else { $TtlGun })
+    try {
+        $z = [datetimeoffset]::Parse([string]$Kayit.ts, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+        return (($Simdi - $z).TotalDays -gt $gun)
+    } catch { return $true }
+}
+
+function Get-BeyinKavramSogumaSaat {
+    # 1.10.7: ayni kavram notu BASKA bir oturuma bu kadar saat icinde yeniden enjekte edilmez (0 = kapali).
+    $s = 6
+    try { $v = [string](Get-BeyinAyar 'BEYIN_KAVRAM_SOGUMA_SAAT' '6'); if ($v -match '^\d{1,3}$') { $s = [int]$v } } catch { }
+    return $s
+}
+
+function Get-BeyinKavramSoguma {
+    # Dosya: ScrState\kavram-soguma.tsv, satir: dosya<TAB>unix-saniye<TAB>oturum. Node yolu ayni bicimi yazar.
+    param([hashtable]$Paths)
+    $m = @{}
+    try {
+        $f = Join-Path $Paths.ScrState 'kavram-soguma.tsv'
+        if (-not [IO.File]::Exists($f)) { return $m }
+        foreach ($ln in [IO.File]::ReadAllLines($f)) {
+            $x = $ln.Split([char]9)
+            if ($x.Count -ge 3 -and $x[0]) { $m[$x[0].ToLowerInvariant()] = @{ Ts = [long]$x[1]; Key = $x[2] } }
+        }
+    } catch { }
+    return $m
+}
+
+function Test-BeyinKavramSogumada {
+    param([hashtable]$Harita, [string]$Dosya, [string]$SessionKey, [int]$Saat, [long]$Simdi = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    if ($Saat -le 0 -or -not $Harita) { return $false }
+    $k = $Harita[$Dosya.ToLowerInvariant()]
+    if (-not $k -or $k.Key -eq $SessionKey) { return $false }
+    return (($Simdi - [long]$k.Ts) -lt ($Saat * 3600))
+}
+
+function Add-BeyinKavramSoguma {
+    # Enjekte edilen kavramlari kaydeder (48 saatten eski satirlar budanir). Kilit: kavram-soguma.lock.
+    param([hashtable]$Paths, [string[]]$Dosyalar, [string]$SessionKey, [long]$Simdi = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    try {
+        # Ilk enjeksiyonda .state henuz yoksa kilit acilamaz ve kayit sessizce kaybolurdu (Node mkdir eder).
+        [IO.Directory]::CreateDirectory($Paths.ScrState) | Out-Null
+        Invoke-BeyinWithLock -LockPath (Join-Path $Paths.ScrState 'kavram-soguma.lock') -TimeoutSeconds 1 -Action {
+            $m = Get-BeyinKavramSoguma -Paths $Paths
+            foreach ($d in @($Dosyalar)) { if ($d) { $m[$d.ToLowerInvariant()] = @{ Ts = $Simdi; Key = $SessionKey } } }
+            [string[]]$anahtar = @($m.Keys | Where-Object { ($Simdi - [long]$m[$_].Ts) -lt 172800 })
+            [Array]::Sort($anahtar, [StringComparer]::Ordinal)   # Node ile ayni (ordinal) sira
+            $satir = @($anahtar | ForEach-Object { "$_$([char]9)$($m[$_].Ts)$([char]9)$($m[$_].Key)" })
+            [IO.File]::WriteAllText((Join-Path $Paths.ScrState 'kavram-soguma.tsv'), (($satir -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+        } | Out-Null
+    } catch { }
+}
+
+function Test-BeyinHandoffGenel {
+    # Hedefsiz (genel) aktarim: toProject bos ya da '*', toSession ve toWorker yok.
+    param($Kayit)
+    $hp = $(if ($Kayit.PSObject.Properties['toProject']) { [string]$Kayit.toProject } else { '' })
+    $ts = $(if ($Kayit.PSObject.Properties['toSession']) { [string]$Kayit.toSession } else { '' })
+    $tw = $(if ($Kayit.PSObject.Properties['toWorker']) { [string]$Kayit.toWorker } else { '' })
+    return [bool](((-not $hp) -or $hp -eq '*') -and -not $ts -and -not $tw)
+}
+
+function Add-BeyinGenelSayiSatiri {
+    # Vault disi genel aktarimlar icin TEK depo (handoff-teslim isaretleri) + tek satir + makbuz.
+    # Yalniz bu cagrida isareti alinan (yeni) id'ler sayilir; hic yoksa '' doner.
+    param([hashtable]$Paths, [string]$SessionKey, [object[]]$Kayitlar, [string]$Agent = '', [string]$Reason = '')
+    $yeni = New-Object System.Collections.Generic.List[string]
+    foreach ($k in @($Kayitlar)) { if (Request-BeyinTeslimHakki -Paths $Paths -SessionKey $SessionKey -Id ([string]$k.id)) { $yeni.Add([string]$k.id) } }
+    if ($yeni.Count -eq 0) { return '' }
+    Write-BeyinMakbuz -Paths $Paths -Script 'aktar' -Outcome 'SAYI' -Agent $Agent -Key $SessionKey -Reason $Reason -Note "genel ids=$($yeni -join ',')"
+    return "[Hafiza: Aktarim | genel | yeni $($yeni.Count) hedefsiz aktarim - tam metin: beyin aktar]"
+}
+
+function Undo-BeyinTeslimHakki {
+    # Request-BeyinTeslimHakki'nin geri alinmasi: blok uretilemediyse (maske dustu, cikti bos)
+    # isaret silinir; aktarim sonraki yolda yeniden gosterilir (sessiz kayip yok).
+    param([hashtable]$Paths, [string]$SessionKey, [string[]]$Id)
+    foreach ($i in @($Id)) {
+        try {
+            if (-not (Test-BeyinHandoffId -Id $i) -or -not $SessionKey) { continue }
+            $yol = Join-Path (Get-BeyinTeslimDizini -Paths $Paths -SessionKey $SessionKey) $i
+            if ([IO.File]::Exists($yol)) { [IO.File]::Delete($yol) }
+        } catch { }
+    }
 }
 
 function Get-BeyinHandoffState {
@@ -875,7 +972,12 @@ function Get-BeyinSessionState {
             if ($o.PSObject.Properties['takimRun'] -and $o.takimRun) { $takimRun = [string]$o.takimRun }
             $takimKart = ''
             if ($o.PSObject.Properties['takimKart'] -and $o.takimKart) { $takimKart = [string]$o.takimKart }
+            # 'proje' (1.10.7): acilista bir kez hesaplanan kanonik proje adi (Get-BeyinProjectLeaf);
+            # istem yollari (Node/PS) ve kill-guard aktarim suzgecinde AYNI adi kullanir.
+            $proje = ''
+            if ($o.PSObject.Properties['proje'] -and $o.proje) { $proje = [string]$o.proje }
             return @{
+                proje       = $proje
                 start       = [int64]$o.start
                 prompts     = [int]$o.prompts
                 cwd         = [string]$o.cwd
@@ -893,7 +995,7 @@ function Get-BeyinSessionState {
             }
         } catch { }
     }
-    return @{ start = 0; prompts = 0; cwd = ''; kavram = @(); agent = ''; pcSayi = 0; pcGun = ''; herdrPane = ''; seenHandoff = @(); handoffDamga = ''; pid = 0; takimRun = ''; takimKart = ''; key = $key }
+    return @{ proje = ''; start = 0; prompts = 0; cwd = ''; kavram = @(); agent = ''; pcSayi = 0; pcGun = ''; herdrPane = ''; seenHandoff = @(); handoffDamga = ''; pid = 0; takimRun = ''; takimKart = ''; key = $key }
 }
 
 function Get-BeyinTeslimDizini {
@@ -1289,7 +1391,9 @@ function Set-BeyinSessionState {
     if ($State.ContainsKey('takimRun') -and $State['takimRun']) { $takimRun = [string]$State['takimRun'] }
     $takimKart = ''
     if ($State.ContainsKey('takimKart') -and $State['takimKart']) { $takimKart = [string]$State['takimKart'] }
-    $json = @{ start = $State.start; prompts = $State.prompts; cwd = $State.cwd; kavram = $kavram; agent = $agent; pcSayi = $pcSayi; pcGun = $pcGun; herdrPane = $herdrPane; seenHandoff = $seenHandoff; handoffDamga = $handoffDamga; pid = $oturumPid; takimRun = $takimRun; takimKart = $takimKart } |
+    $proje = ''
+    if ($State.ContainsKey('proje') -and $State['proje']) { $proje = [string]$State['proje'] }
+    $json = @{ proje = $proje; start = $State.start; prompts = $State.prompts; cwd = $State.cwd; kavram = $kavram; agent = $agent; pcSayi = $pcSayi; pcGun = $pcGun; herdrPane = $herdrPane; seenHandoff = $seenHandoff; handoffDamga = $handoffDamga; pid = $oturumPid; takimRun = $takimRun; takimKart = $takimKart } |
             ConvertTo-Json -Compress
     if ([IO.File]::Exists($f)) {
         try {

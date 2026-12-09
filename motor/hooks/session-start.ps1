@@ -41,6 +41,11 @@ $ssDevam = $devam
 $ssCwd   = $cwd
 $ssAgent = Get-BeyinAgent
 $ssPane  = [string]$env:HERDR_PANE_ID
+# KANONIK PROJE ADI (1.10.7): Resolve-BeyinProjectName kurallariyla (takma ad, jenerik,
+# worktree, kisaltma) bir kez hesaplanir ve oturum durumuna yazilir; istem yolu (Node/PS)
+# ve kill-guard aktarim suzgeci ham klasor adi yerine bunu okur.
+$ssProje = ''
+try { $ssProje = [string](Get-BeyinProjectLeaf -Path $cwd -Paths $p) } catch { }
 # TAKIM ISCISI (2026-10-12, takim modu): motor (AgentChef team-run.mjs) her Codex iscisini
 # AGENTCHEF_TEAM_RUN/_TASK ortamiyla acar. Isci modunda vault baglami yuklenmez (asagida),
 # toparlama atlanir (maliyet dongusu: 4 isci x 3 flush spawn'i), kart kimligi oturum
@@ -63,6 +68,7 @@ $stY = Update-BeyinSessionState -Paths $p -SessionId $hook.session_id -Degistir 
     if (-not $ssDevam -or -not $s.start) { $s.start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
     if (-not $ssDevam) { $s.prompts = 0 }
     $s.cwd   = $ssCwd
+    $s.proje = $ssProje
     $s.agent = $ssAgent
     # Herdr pane kimligi (plan #8): bekci bosta oturumu 'herdr pane close' ile gosterebilsin.
     if ($ssPane) { $s.herdrPane = $ssPane }
@@ -343,7 +349,10 @@ try {
     # Vault TEK BEYIN. Codex'in kendi kancalari kurulu olsa da olmasa da, bu
     # tarayici Codex oturumlarini da topluyor: boylece hangi ajanda calisirsan
     # calis hicbir oturum hafizanin disinda kalmiyor.
-    if ($spawned -lt $tavan) {
+    # 1.10.7: yetim taramasi yalniz startup/clear acilisinda (resume/compact ayni oturumun
+    # devamidir; her devamda 72 saatlik tarama tekrar maliyetti). Kaynak yoksa eski davranis.
+    $ssYetimKaynak = [string]$hook.source
+    if ($spawned -lt $tavan -and (-not $ssYetimKaynak -or $ssYetimKaynak -eq 'startup' -or $ssYetimKaynak -eq 'clear')) {
         # TEK KAYNAK + ORTAM DEGISKENI DESTEGI: bkz. lib.ps1
         # Get-BeyinTranscriptRoots (CLAUDE_CONFIG_DIR / CODEX_HOME).
         $roots = @(Get-BeyinTranscriptRoots)
@@ -378,6 +387,8 @@ try {
             if (-not (Test-Path -LiteralPath $root.Path)) { continue }
             $havuz = @(Get-ChildItem -LiteralPath $root.Path -Recurse -Filter $root.Filter -File -ErrorAction SilentlyContinue |
                        Where-Object {
+                           # <8 KB transkript BILEREK atlanir (1.10.7 belgelendi): 1-2 turluk
+                           # oturumdur ve flush onu zaten 'cok kisa' karantinasina alir.
                            $_.LastWriteTime -gt $cut -and $_.Length -gt 8192 -and
                            $_.Name -notlike 'agent-*' -and $_.Name -ne 'journal.jsonl' -and
                            $_.FullName -notlike '*beyin-engine-cwd*' -and
@@ -512,7 +523,7 @@ try {
             if (Test-Path -LiteralPath $attempt) {
                 if (((Get-Date) - (Get-Item -LiteralPath $attempt).LastWriteTime).TotalMinutes -lt 30) { $recent = $true }
             }
-            if (-not $recent) {
+            if (-not $recent -and (Test-BeyinDerlemeYedekGerekli -Paths $p)) {   # 1.10.7: kanca yalniz yedek yol
                 Write-BeyinText -Path $attempt -Text (Get-Date -Format 'o')
                 $script:derleTetik = $true
             }
@@ -636,6 +647,9 @@ try {
     }
 } catch { }
 
+# --- 0b-bakim (1.10.7): yedek > 7 gun ya da derleme > 26 saat ise tek satir uyari (isci modunda yok).
+if (-not $isciMod) { try { $bkU = Get-BeyinBakimUyarisi -Paths $p; if ($bkU) { $parts.Add($bkU) } } catch { } }
+
 if ($leSS -and $leSS.Aktif) {
     $parts.Add("[Hafiza] UYARI: model limiti - oturum ozetleme $($leSS.Until.ToString('HH:mm'))'e kadar ertelendi; isler kuyrukta bekliyor, kayip yok.")
 }
@@ -654,10 +668,22 @@ try {
     # -Isci (v3, 2026-10-12): isci yalniz kendi kartina adresli mesaji alir; sef toWorker'li mesaji almaz.
     # CANLI UYANDIRMA onerisi (2026-10-19): Claude oturumu Monitor araciyla dinleyiciyi baslatirsa yeni aktarim
     # geldigi anda uyanir (aktar tek basina yalniz bir sonraki arac/mesajda teslim edilir).
-    if ($akAjan -eq 'claude' -and -not $isciMod) { $parts.Add('[Hafiza] Canli aktarim: Kurulum ve kullanim ayrintilari vault/AGENTS.md icinde.') }
-    $akAcik = @(Get-BeyinHandoffAcik -Paths $p -Kime $akAjan -Proje $akProje -KonumProje (Get-BeyinProjectLeaf -Path $cwd -Paths $p) -Isci $ssTakimKart -OturumKey $st.key)
+    if ($akAjan -eq 'claude' -and -not $isciMod) { $parts.Add('[Hafiza] Canli aktarim: kurulum ve kullanim ayrintilari vault/kurulum/KILAVUZ.md icinde.') }
+    # TTL (1.10.7): 7 gunden (devir 3) eski acik aktarim enjekte edilmez; `beyin aktar` hepsini gosterir.
+    $akAcik = @(Get-BeyinHandoffAcik -Paths $p -Kime $akAjan -Proje $akProje -KonumProje (Get-BeyinProjectLeaf -Path $cwd -Paths $p) -Isci $ssTakimKart -OturumKey $st.key -TtlGun 7)
     $akGorulen = @(@($st.seenHandoff) + @(Get-BeyinTeslimEdilen -Paths $p -SessionKey $st.key))
     $akYeni = @($akAcik | Where-Object { $akGorulen -notcontains [string]$_.id })
+    # GENEL SAYI KURALI (1.10.7, tum yollarda ayni): vault DISINDA hedefsiz (toProject bos/'*',
+    # toSession/toWorker yok) aktarim tam metinle gelmez; yeni olanlar tek satir sayi + makbuz.
+    # Teslim isareti tek depodur (handoff-teslim): sayilan id baska yolda tekrar sayilmaz.
+    if (-not $inVault) {
+        $akGenel = @($akYeni | Where-Object { Test-BeyinHandoffGenel -Kayit $_ })
+        if ($akGenel.Count -gt 0) {
+            $akYeni = @($akYeni | Where-Object { $akGenel -notcontains $_ })
+            $gs = Add-BeyinGenelSayiSatiri -Paths $p -SessionKey $st.key -Kayitlar $akGenel -Agent $akAjan -Reason 'session-start'
+            if ($gs) { $parts.Add($gs) }
+        }
+    }
     # DEVIR (BB3): ayni ajanin onceki oturumundan; yalniz AYNI projenin acilisinda
     # (vault icinde de) gosterilir ve gosterilince kapanir (tek atimlik).
     $akDevProje = Get-BeyinProjectLeaf -Path $cwd -Paths $p
@@ -674,10 +700,12 @@ try {
             $z = ''
             try { $z = ([datetime]::Parse([string]$h.ts, $inv)).ToString('MM-dd HH:mm', $inv) } catch { }
             $akKimden = $(if ([string]$h.kind -eq 'devir') { 'DEVIR: onceki oturumun' } else { [string]$h.from.agent + $(if ($h.from.PSObject.Properties['worker'] -and $h.from.worker) { '/' + [string]$h.from.worker } else { '' }) })
-            $satir = "- $($h.id) ($akKimden, proje: $(if ($h.from.project) { $h.from.project } else { '-' }), $z): $($h.question)"
+            # F6 (1.10.7): alanlar ONCE maskelenir; asagidaki 820 kirpmasi bir sirri yarida birakamaz.
+            $akM = { param($x) [string](Protect-BeyinSecrets -Text ([string]$x) -Vault $vault).Text }
+            $satir = "- $($h.id) ($(& $akM $akKimden), proje: $(if ($h.from.project) { & $akM $h.from.project } else { '-' }), $z): $(& $akM $h.question)"
             if ($h.occurrences -gt 1) { $satir += " [x$($h.occurrences)]" }
-            if ($h.evidence) { $satir += " | kanit: $($h.evidence)" }
-            if ($h.next)     { $satir += " | sonraki: $($h.next)" }
+            if ($h.evidence) { $satir += " | kanit: $(& $akM $h.evidence)" }
+            if ($h.next)     { $satir += " | sonraki: $(& $akM $h.next)" }
             if ($akGosterilen.Count -eq 0 -and ($akSb.Length + $satir.Length) -gt 820) { $satir = $satir.Substring(0, [math]::Max(80, 817 - $akSb.Length)) + '...' }
             elseif ($akGosterilen.Count -gt 0 -and ($akSb.Length + $satir.Length) -gt 820) { [void]$akSb.Append("(+$($akYeni.Count - $akGosterilen.Count) tane daha: beyin aktar) "); break }
             if (-not (Request-BeyinTeslimHakki -Paths $p -SessionKey $st.key -Id ([string]$h.id))) { continue }
@@ -686,6 +714,12 @@ try {
         }
         [void]$akSb.Append('(yanit: beyin aktar "..." -Yanit <id>; bitince: beyin aktar -Tamam <id>)')
         $akMetin = $(if ($akGosterilen.Count -gt 0) { Protect-BeyinBlok -Text $akSb.ToString() -Vault $vault -Ad 'aktarim' } else { $null })
+        # SESSIZ KAYIP YOK (1.10.7): maske blogu dusurduyse alinan teslim isaretleri geri birakilir
+        # ve goruldu sayilmaz; aktarim sonraki yolda yeniden denenir.
+        if (-not $akMetin -and $akGosterilen.Count -gt 0) {
+            Undo-BeyinTeslimHakki -Paths $p -SessionKey $st.key -Id @($akGosterilen | ForEach-Object { [string]$_.id })
+            $akGosterilen.Clear()
+        }
         if ($akMetin) {
             $parts.Add($akMetin)
             Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'GOSTERILDI' -Agent $akAjan -Key $st.key -Reason 'session-start' `
@@ -826,6 +860,7 @@ try {
 } catch { }
 
 # --- 2) Bekleyen yansima isaretleri ---
+$script:ssReflectDosya = @()
 $reflects = @(Get-ChildItem -LiteralPath $p.Reflect -Filter '*.txt' -File -ErrorAction SilentlyContinue |
               Sort-Object LastWriteTime -Descending | Select-Object -First 3)
 if ($reflects.Count -gt 0) {
@@ -833,7 +868,9 @@ if ($reflects.Count -gt 0) {
     foreach ($r in $reflects) {
         $t = (Get-Content -LiteralPath $r.FullName -Raw -Encoding UTF8)
         if ($t) { $lines.Add('- ' + $t.Trim()) }
-        Remove-Item -LiteralPath $r.FullName -Force -ErrorAction SilentlyContinue
+        # F2 (1.10.7): isaret dosyasi yalniz blok GERCEKTEN basilinca silinir (asagida, son baglam
+        # kurulduktan sonra); compact/tavan dusurmesinde isaret bir sonraki acilisa kalir.
+        $script:ssReflectDosya += @($r.FullName)
     }
     if ($lines.Count -gt 0) {
         $parts.Add("[Hafiza] Onceki oturum(lar) hafiza guncellemeden bitti:`n" + ($lines -join "`n") +
@@ -1052,7 +1089,8 @@ else {
         if ($thrCount -gt 0) { $thrCount = $thrCount - 1 }   # tablo basligi
     }
 
-    $proj = Split-Path -Leaf $cwd
+    # 1.10.7: ham Split-Path yerine kanonik ad (takma ad, worktree, jenerik -> 'genel').
+    $proj = $(if ($ssProje) { $ssProje } else { Get-BeyinProjectLeaf -Path $cwd -Paths $p })
     if (-not $proj) { $proj = $cwd }
     $msg = "[Hafiza] Vault DISINDA calisiyorsun (proje: $proj). Tam hafiza yuklenmedi"
     if ($thrCount -gt 0) { $msg += "; vault'ta $thrCount aktif baslik kayitli" }
@@ -1168,10 +1206,29 @@ if ($dusenler.Count -gt 0) {
 
 # Compact ayni SessionStart hook'ini atesler. Yalniz kisa toparlanma yonlendirmesi
 # ver; ezber/oturum baglamini ikinci kez tam yukleme.
+# F2 (1.10.7): compact ve resume'da HER ZAMAN korunan dinamik bloklar: kosu isaretcisi, takim iscisi
+# kisitlari, aktarimlar (teslim isareti bu acilista ALINDI - dusurulurse sessiz kayip olurdu).
+$ssHepKorunan = { param($x) $x.StartsWith('[Hafiza: Kosu isaretcisi') -or $x.StartsWith('[Hafiza: Takim') -or $x.StartsWith('[Hafiza: Aktarim') }
 if ($hook.source -eq 'compact') {
+    $ssKorunan = @($parts | Where-Object { & $ssHepKorunan ([string]$_) })
     $parts.Clear()
     $parts.Add('[Hafiza] Sikistirma sonrasi toparlanma: aktif hedefi ve son durumu vault/80-memory/current-context.md ile 86-compiled/son-durum.md dosyalarindan oku; acik isi kullaniciya sorarak surdur.')
+    foreach ($x in $ssKorunan) { $parts.Add([string]$x) }
     $dusenler.Clear()
+}
+elseif ($hook.source -eq 'resume') {
+    # RESUME (1.10.7): devam edilen oturumun baglaminda statik bloklar (Kurallar, Guncel Baglam,
+    # Aktif Basliklar, son oturumlar, indeks, protokol) ZATEN var; yeniden basmak her resume'da
+    # ~9 KB tekrar demekti. Yalniz degisebilen bloklar kalir: isletim satiri (butce/pano),
+    # niyet, uyarilar, aktarimlar ve dusme bildirimi.
+    $ssDinamik = @($parts | Where-Object {
+        $x = [string]$_
+        (& $ssHepKorunan $x) -or $x.StartsWith('[Hafiza] Beyin hafiza motoru aktif') -or $x.StartsWith('[Hafiza: Niyet') -or
+        $x.StartsWith('[Hafiza] UYARI') -or $x.StartsWith('[Hafiza] Onceki oturum') -or $x.Contains('dusuruldu/kirpildi')
+    })
+    $parts.Clear()
+    foreach ($x in $ssDinamik) { $parts.Add([string]$x) }
+    $parts.Add('[Hafiza] Devam (resume): statik hafiza bloklari onceki baglamda; yalniz degisen bloklar gosterildi.')
 }
 $ssCtx = ($parts -join "`n`n")
 if ($capToplam -gt 0 -and $ssCtx.Length -gt $capToplam) {
@@ -1183,6 +1240,9 @@ if ($capToplam -gt 0 -and $ssCtx.Length -gt $capToplam) {
     }
     $dusenler.Add('sert tavan kirpmasi')
 }
+
+# F2: yansima isaretleri yalniz blok son baglamda (tavan/compact sonrasi) varsa silinir.
+if (@($script:ssReflectDosya).Count -gt 0 -and (($parts -join "`n") -match '\[Hafiza\] Onceki oturum')) { foreach ($rf in @($script:ssReflectDosya)) { Remove-Item -LiteralPath $rf -Force -ErrorAction SilentlyContinue } }
 
 # MAKBUZ (2026-10-05): acilis enjeksiyonunun GERCEK boyutu ve dusen bloklar.
 # Claude Code'un 10k dosyaya-atma esigi bundan boyle 'beyin makbuz 1 session-start'

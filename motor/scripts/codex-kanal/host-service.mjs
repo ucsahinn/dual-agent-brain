@@ -9,6 +9,15 @@ import {acquireSetupLock} from './setup-lock.mjs';
 import {persistChannelEvidence} from '../channel-evidence.mjs';
 import {appendCardEvidence} from './card-evidence.mjs';
 
+// 1.10.7: profil degisiminde onceki cevabin TAMAMI yeni thread'e tasinmaz; kisa Summary ya da
+// 2 KB'ye kirpilmis handoff tasinir (tasma tam metni modele tekrar okutuyordu).
+export function profileCarryText(record,limit=2048){
+  const kaynak=String((record&&(record.Summary||record.Answer))||'').trim();
+  if(!kaynak)return 'No completed handoff yet.';
+  if(kaynak.length<=limit)return kaynak;
+  const not='\n[... kirpildi: tam cevap kanal kaydinda]';
+  return kaynak.slice(0,limit-not.length)+not;
+}
 export function redact(value,secrets=[]){
  if(typeof value!=='string')return JSON.stringify(sanitize(value,secrets));
  let text=value;
@@ -279,7 +288,7 @@ export class ChannelHost {
   }
   this.record.Budget=this.budget();this.record.BudgetBlocked=this.record.Budget.blocked;
   if(this.record.Budget.blocked){this.record.Status='budget-blocked';this.record.Error='Worker budget exhausted';this.save();this.notify('budget-blocked');throw new Error('Worker budget exhausted');}
-  if(this.record.ProfileCarry){text='### Previous home checkpoint handoff\n'+(this.record.Answer||this.record.Summary||'No completed handoff yet.')+'\n\n'+text;delete this.record.ProfileCarry;}
+  if(this.record.ProfileCarry){text='### Previous home checkpoint handoff\n'+profileCarryText(this.record)+'\n\n'+text;delete this.record.ProfileCarry;}
   const age=this.record.Finished?(Date.now()-Date.parse(this.record.Finished))/60000:0;
   const reason=this.record.ResumeCheckpoint?'checkpoint':taskKey&&this.record.TaskKey&&taskKey!==this.record.TaskKey?'task-changed':age>=60?'age':this.record.Usage?.inputTokens>200000?'context':this.record.Turn>300?'requests':'same-task-recent';
   delete this.record.ResumeCheckpoint;

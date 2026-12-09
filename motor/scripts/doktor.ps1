@@ -2681,6 +2681,23 @@ if ($Derin) {
 }
 
 # ============================================================================
+# TAKIM KOSULARI VE WORKTREE YASI (1.10.7): YALNIZ RAPOR, hicbir sey silinmez.
+# Durdurulmus (aborted) kosularin worktree klasorleri diskte kalabilir; kullanici
+# karar verir (beyin takim / git worktree remove).
+# ============================================================================
+try {
+    $tw = Get-BeyinTakimWorktreeRaporu -Paths $p
+    Add-Row 'takim kosulari (rapor)' ($tw.EskiWorktree -eq 0) $tw.Satir `
+        $(if ($tw.EskiWorktree -gt 0) { 'Yalniz rapor: eski worktree''leri gozden gecir (git worktree list / beyin takim durum); motor silmez.' } else { '' })
+} catch { Add-Row 'takim kosulari (rapor)' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI' }
+# Acilis uyarisiyla AYNI kural (Get-BeyinBakimUyarisi): yedek > 7 gun, derleme > 26 saat.
+try {
+    $bkD = Get-BeyinBakimUyarisi -Paths $p
+    Add-Row 'bakim zamanlamasi' (-not $bkD) $(if ($bkD) { $bkD -replace '^\[Hafiza\] UYARI bakim: ', '' } else { 'yedek <= 7 gun, derleme <= 26 saat' }) `
+        $(if ($bkD) { 'beyin yedek / beyin zamanla (gorevler kosmuyorsa: StartWhenAvailable, makine uykuda mi?)' } else { '' })
+} catch { }
+
+# ============================================================================
 # RAPOR
 # ============================================================================
 if ($Ozet) {

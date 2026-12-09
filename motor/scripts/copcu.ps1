@@ -291,6 +291,10 @@ foreach ($repo in $repolar) {
 # --- 3) Motor durum artiklari (7 gun) ---------------------------------------------
 $artiklar = @(Get-ChildItem -LiteralPath $p.ScrState -File -Recurse -ErrorAction SilentlyContinue |
               Where-Object { ($_.Name -like '*.tmp-*' -or $_.Name -like '*.yedek-*') -and $_.LastWriteTime -lt $simdi.AddDays(-7) })
+# 1.10.7: atomik yazimin 86-compiled altinda kalan yetim gecici dosyasi (olculdu: son-durum.md.tmp-c96d673b,
+# 2026-10-16). Yalniz '<ad>.md.tmp-<8 hex>' bicimi ve 1 gunden eskisi; ayni kuru/-Uygula akisi.
+$artiklar += @(Get-ChildItem -LiteralPath $p.Compiled -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -match '\.md\.tmp-[0-9a-f]{8}$' -and $_.LastWriteTime -lt $simdi.AddDays(-1) })
 
 $toplamMB = [math]::Round((($adaylar | Measure-Object -Property MB -Sum).Sum), 1)
 $silinebilirMB = [math]::Round((($adaylar | Where-Object { $_.silinebilir } | Measure-Object -Property MB -Sum).Sum), 1)

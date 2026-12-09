@@ -752,7 +752,56 @@ $logs = @($logs | Select-Object -First $MaxDays)
 # bilgi kaybi). Artik yalnizca $korpusaGiren isaretlenir.
 # ----------------------------------------------------------------------------
 $korpusTavan = 120000
-$corpus = ''
+function Select-CompileSlugListesi {
+    # Donus: secilen dosya adlari (sira: en yakin once). Hata olursa TUM liste (eski davranis).
+    param([string[]]$Names, [string]$Corpus, [int]$K = 150)
+    $Names = @($Names | Where-Object { $_ })
+    if ($Names.Count -le $K) { return $Names }
+    try {
+        $skor = @{}
+        $vi = Get-BeyinVectorIndex -Paths $p
+        if ($vi) {
+            $parcalar = New-Object System.Collections.Generic.List[string]
+            for ($o = 0; $o -lt $Corpus.Length -and $parcalar.Count -lt 12; $o += 8000) {
+                $pr = Protect-BeyinSecrets -Text $Corpus.Substring($o, [math]::Min(1500, $Corpus.Length - $o)) -Vault $Vault
+                if ([int]$pr.Failed -eq 0 -and $pr.Text) { $parcalar.Add([string]$pr.Text) }
+            }
+            $em = $(if ($parcalar.Count) { Invoke-BeyinOllamaEmbed -Texts @($parcalar) -TimeoutMs 15000 } else { @{ Ok = $false } })
+            if ($em.Ok -and @($em.Vectors)[0].Length -eq $vi.Dim) {
+                $q = New-Object double[] $vi.Dim; foreach ($v in $em.Vectors) { $nn = 0.0; foreach ($x in $v) { $nn += $x * $x }; $nn = [math]::Sqrt($nn); if ($nn -le 0) { $nn = 1 }; for ($j = 0; $j -lt $vi.Dim; $j++) { $q[$j] += $v[$j] / $nn } }   # merkez vektor: PS dongusu N*Dim kalir
+                for ($i = 0; $i -lt $vi.N; $i++) {
+                    $slug = [string]@($vi.Meta.items)[$i].slug; if (-not $slug) { continue }
+                    $en = -1.0; $taban = $i * $vi.Dim
+                    $d = 0.0; for ($j = 0; $j -lt $vi.Dim; $j++) { $d += $vi.All[$taban + $j] * $q[$j] }; $en = $d
+                    $skor[$slug.ToLowerInvariant()] = $en
+                }
+            }
+        }
+        if ($skor.Count -eq 0) {
+            $kel = @{}; foreach ($w in @(Get-BeyinKelimeler $Corpus)) { $kel[[string]$w] = $true }
+            foreach ($n in $Names) {
+                $parc = @(([IO.Path]::GetFileNameWithoutExtension($n)) -split '-' | Where-Object { $_.Length -ge 4 })
+                $skor[([IO.Path]::GetFileNameWithoutExtension($n)).ToLowerInvariant()] = @($parc | Where-Object { $kel.ContainsKey($_) }).Count / [math]::Max(1, $parc.Count)
+            }
+        }
+        $sirali = @($Names | Sort-Object -Property @{ Expression = { $k2 = ([IO.Path]::GetFileNameWithoutExtension($_)).ToLowerInvariant(); if ($skor.ContainsKey($k2)) { [double]$skor[$k2] } else { -2.0 } }; Descending = $true }, @{ Expression = { $_ } })
+        return @($sirali | Select-Object -First $K)
+    } catch { return $Names }
+}
+$script:CompileAralikDosya = Join-Path $p.ScrState 'compile-aralik.json'
+$script:CompileAralik = @{}
+$script:CompileAralikIlerle = @{}
+try { if (Test-Path -LiteralPath $script:CompileAralikDosya) { $arJ = Get-Content -LiteralPath $script:CompileAralikDosya -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($pp in $arJ.PSObject.Properties) { $script:CompileAralik[$pp.Name] = $pp.Value } } } catch { }
+function Complete-CompileGunleri {
+    # Basarili kosu: araligi bitmemis gunler isaretlenmez, ofsetleri ilerler; digerleri isaretlenir.
+    param([object[]]$Gunler)
+    $tamam = @($Gunler | Where-Object { -not $script:CompileAralikIlerle.ContainsKey($_.Name) } | Select-Object -ExpandProperty Name)
+    if ($tamam.Count) { Add-BeyinSeenDaylogs -Paths $p -Names $tamam }
+    $yeni = @{}
+    foreach ($k in $script:CompileAralik.Keys) { if ($tamam -notcontains $k) { $yeni[$k] = $script:CompileAralik[$k] } }
+    foreach ($k in $script:CompileAralikIlerle.Keys) { $yeni[$k] = $script:CompileAralikIlerle[$k] }
+    try { Write-BeyinText -Path $script:CompileAralikDosya -Text ($yeni | ConvertTo-Json -Compress -Depth 3) } catch { }
+}$corpus = ''
 $korpusaGiren = New-Object System.Collections.Generic.List[object]
 $sigmayan = New-Object System.Collections.Generic.List[string]
 foreach ($l in $logs) {
@@ -764,8 +813,18 @@ foreach ($l in $logs) {
     # Ilk gun tek basina tavani asiyorsa yine de alinir (yoksa hic ilerlemez),
     # ama kirpilir ve bu SESSIZ olmaz.
     if ($parca.Length -gt $korpusTavan) {
-        $parca = $parca.Substring(0, $korpusTavan)
-        Write-BeyinLog -Vault $Vault -Message "compile: $($l.BaseName) tek basina korpus tavanini asti, kirpildi"
+        # ARALIKLI ISLEME (1.10.7): tavani asan gun KIRPILIP 'derlendi' isaretlenmez. Her kosu
+        # bir sonraki araligi alir (compile-aralik.json: ad -> boyut + ofset); gun yalniz SON
+        # aralik basariyla islenince isaretlenir. Dosya boyutu degisirse bastan baslanir.
+        $arTamBoy = $parca.Length
+        $arKayit = $script:CompileAralik[$l.Name]
+        $arOfset = $(if ($arKayit -and [long]$arKayit.boyut -eq [long]$arTamBoy) { [int]$arKayit.ofset } else { 0 })
+        if ($arOfset -ge $arTamBoy) { $arOfset = 0 }
+        $arUzun = [math]::Min($korpusTavan, $arTamBoy - $arOfset)
+        $parca = $(if ($arOfset -gt 0) { "`n`n===== $($l.BaseName) (devam, karakter $arOfset) =====`n" } else { '' }) + $parca.Substring($arOfset, $arUzun)
+        $arYeni = $arOfset + $arUzun
+        if ($arYeni -lt $arTamBoy) { $script:CompileAralikIlerle[$l.Name] = @{ boyut = $arTamBoy; ofset = $arYeni } }
+        Write-BeyinLog -Vault $Vault -Message "compile: $($l.BaseName) korpus tavanini asti, aralik $arOfset-$arYeni / $arTamBoy islenecek"
     }
     $corpus += $parca
     $korpusaGiren.Add($l)
@@ -856,9 +915,13 @@ try {
     # zaten adlari da tasidigi icin $existing gereksiz tekrar.
     $existing = if ($existingNames.Count) { "(asagidaki slug listesine bak - $($existingNames.Count) not)" } else { '(henuz yok)' }
 
-    $slugList = if ($existingNames.Count) {
-        (@($existingNames | ForEach-Object { '[[' + [IO.Path]::GetFileNameWithoutExtension($_) + ']]' }) -join ', ')
+    # TOP-K SLUG (1.10.7): tum not listesi (696 not ~38 KB) yerine korpusa anlamca en yakin
+    # K not (gom vektorleri; vektor/Ollama yoksa kelime ortusmesi). Not sayisi K'dan azsa hepsi.
+    $slugSecim = Select-CompileSlugListesi -Names $existingNames -Corpus $corpus -K 150
+    $slugList = if ($slugSecim.Count) {
+        (@($slugSecim | ForEach-Object { '[[' + [IO.Path]::GetFileNameWithoutExtension($_) + ']]' }) -join ', ')
     } else { '(yok)' }
+    if ($slugSecim.Count -lt $existingNames.Count) { $existing = "(asagida korpusa en yakin $($slugSecim.Count)/$($existingNames.Count) not; tam liste 86-compiled/concepts)" }
 
     $instr = @"
 Sen bir bilgi derleyicisisin. Gunluk calisma loglarini KALICI KAVRAM NOTLARINA
@@ -971,7 +1034,7 @@ $corpus
     # Model acikca "kayda deger sey yok" dedi -> gunleri isaretle (gercek basari)
     # (tek basina satir olarak herhangi bir yerde: kucuk bir onsoz butce yakmasin)
     if ($bicimSayi -eq 0 -and $out -cmatch '(?m)^\s*COMPILE_BOS\s*$') {
-        Add-BeyinSeenDaylogs -Paths $p -Names @($logs | Select-Object -ExpandProperty Name)
+        Complete-CompileGunleri -Gunler @($logs)
         Stop-Compile -Code 'COMPILE_BOS' -Log 'compile: model kayda deger yeni kavram ya da guncelleme bulamadi'
     }
     # BICIM KONTROLU (2026-09-16, denetim): ne COMPILE_BOS ne <<<FILE>>>/<<<GUNCELLE>>>
@@ -1085,6 +1148,30 @@ Buradaki notlar **makine uretimi**dir; kanonik bilgi degildir. Dogrulanip
 kullanici onayiyla ``40-knowledge/`` altina tasindiginda kanonik olur.
 
 "@
+        # TAVAN (1.10.7): index.md 193 KB / 724 satira ulasmisti (acilis yalniz son 10 satiri okur).
+        # En yeni $idxTavan satir index.md'de kalir; eskiler KAYIPSIZ 86-compiled/index-arsiv.md'ye
+        # tasinir (slug basina tek satir). Arsivdeki bir not yeniden yazilirsa index'e doner.
+        $idxTavan = 300
+        try { $v = [string](Get-BeyinAyar 'BEYIN_INDEKS_TAVAN' '300'); if ($v -match '^\d{2,5}$') { $idxTavan = [int]$v } } catch { }
+        $tumAnahtar = @($rows.Keys)
+        $arsivF = Join-Path $p.Compiled 'index-arsiv.md'
+        $arsiv = New-Object 'System.Collections.Specialized.OrderedDictionary'
+        if (Test-Path -LiteralPath $arsivF) {
+            foreach ($ln in @(Get-Content -LiteralPath $arsivF -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                $ma = [regex]::Match($ln, '^\s*-\s*\[\[concepts/([a-zA-Z0-9._-]+)\|')
+                if ($ma.Success) { $arsiv[$ma.Groups[1].Value] = $ln.TrimEnd() }
+            }
+        }
+        if ($tumAnahtar.Count -gt $idxTavan) {
+            foreach ($k in @($tumAnahtar | Select-Object -First ($tumAnahtar.Count - $idxTavan))) { $arsiv[$k] = $rows[$k]; $rows.Remove($k) }
+        }
+        foreach ($k in @($rows.Keys)) { if ($arsiv.Contains($k)) { $arsiv.Remove($k) } }
+        if ($arsiv.Count -gt 0) {
+            $aBody = "# Derlenmis Bilgi: Indeks arsivi`n`nindex.md tavanini ($idxTavan) asan eski satirlar. Makine uretimi; elle duzenleme.`n`n"
+            foreach ($k in $arsiv.Keys) { $aBody += $arsiv[$k] + "`n" }
+            Write-BeyinText -Path $arsivF -Text $aBody
+            $head = $head.TrimEnd() + "`nDaha eski satirlar: [indeks arsivi](index-arsiv.md) ($($arsiv.Count) not).`n`n"
+        }
         $body = ''
         foreach ($k in $rows.Keys) { $body += $rows[$k] + "`n" }
         Write-BeyinText -Path $idx -Text ($head + $body)
@@ -1141,7 +1228,7 @@ Her derleme calismasi buraya bir blok ekler. Denetim izidir.
     # 'korundu' SAYILIR: idempotent bir atlama gercekten 'yeni bir sey yok'
     # demektir, o gun islenmistir.
     if ($written.Count -gt 0 -or $updated.Count -gt 0 -or $skipped.Count -gt 0) {
-        Add-BeyinSeenDaylogs -Paths $p -Names @($logs | Select-Object -ExpandProperty Name)
+        Complete-CompileGunleri -Gunler @($logs)
     } else {
         Write-BeyinLog -Vault $Vault -Message "compile: uretilen her blok reddedildi ($($reddedilen.Count)), gunler isaretlenMEDI - sonraki gece yeniden denenir"
     }

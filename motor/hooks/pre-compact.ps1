@@ -108,7 +108,7 @@ try {
                 if (Test-Path -LiteralPath $attempt) {
                     if (((Get-Date) - (Get-Item -LiteralPath $attempt).LastWriteTime).TotalMinutes -lt 30) { $recent = $true }
                 }
-                if (-not $recent) {
+                if (-not $recent -and (Test-BeyinDerlemeYedekGerekli -Paths $p)) {   # 1.10.7: kanca yalniz yedek yol
                     Write-BeyinText -Path $attempt -Text (Get-Date -Format 'o')
                     $script:derleTetik = $true
                 }

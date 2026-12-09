@@ -1,4 +1,4 @@
-﻿# kill-guard.Tests.ps1 - BB5 (2026-10-06): pre-tool-use.ps1 surec oldurme korumasi.
+# kill-guard.Tests.ps1 - BB5 (2026-10-06): pre-tool-use.ps1 surec oldurme korumasi.
 $here = $PSScriptRoot
 $vault = Split-Path (Split-Path $here -Parent) -Parent
 . (Join-Path $here 'lib.ps1')
@@ -92,7 +92,8 @@ Describe 'kill guard (BB5)' {
         New-Item -ItemType Directory -Force -Path $hd | Out-Null
         $ts = (Get-Date).ToString('o')
         @(
-            @{ v = 2; id = '20991231T000001-aaaa'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = ''; kind = 'soru'; question = 'ANLIK-HER-YERE'; status = 'acik' },
+            @{ v = 2; id = '20991231T000001-aaaa'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = 'codex-chef'; kind = 'soru'; question = 'ANLIK-HER-YERE'; status = 'acik' },
+            @{ v = 2; id = '20991231T000004-dddd'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = ''; kind = 'soru'; question = 'ANLIK-GENEL-METIN'; status = 'acik' },
             @{ v = 2; id = '20991231T000002-bbbb'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = 'baska-proje'; kind = 'soru'; question = 'ANLIK-SINIRLI'; status = 'acik' },
             @{ v = 2; id = '20991231T000003-cccc'; ts = $ts; from = @{ agent = 'codex'; project = 'codex-chef' }; to = 'codex'; toProject = ''; kind = 'devir'; question = 'ANLIK-DEVIR'; status = 'acik' }
         ) | ForEach-Object { [IO.File]::WriteAllText((Join-Path $hd "$($_.id).json"), ($_ | ConvertTo-Json -Compress -Depth 4)) }
@@ -108,6 +109,9 @@ Describe 'kill guard (BB5)' {
         $o1 | Should Match 'ANLIK-HER-YERE'
         $o1 | Should Not Match 'ANLIK-SINIRLI'
         $o1 | Should Not Match 'ANLIK-DEVIR'
+        # 1.10.7: vault disinda hedefsiz aktarim tam metinle degil tek satir sayi ile gelir
+        $o1 | Should Not Match 'ANLIK-GENEL-METIN'
+        $o1 | Should Match 'genel \| yeni 1 hedefsiz'
         [string]::IsNullOrWhiteSpace($o2) | Should Be $true
     }
     It 'teslim hakki: atomik, ikinci talep reddedilir; PowerShell yolunun aldigini node vermez; alt ajan cagrisi atlanir' {
@@ -116,8 +120,8 @@ Describe 'kill guard (BB5)' {
         $hd = Join-Path $kgVault 'motor\scripts\.state\handoff'
         New-Item -ItemType Directory -Force -Path $hd | Out-Null
         $ts = (Get-Date).ToString('o')
-        @{ v = 2; id = '20991231T000010-dddd'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = ''; kind = 'soru'; question = 'HAK-PS-ALDI'; status = 'acik' },
-        @{ v = 2; id = '20991231T000011-eeee'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = ''; kind = 'soru'; question = 'HAK-SERBEST'; status = 'acik' } |
+        @{ v = 2; id = '20991231T000010-dddd'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = 'codex-chef'; kind = 'soru'; question = 'HAK-PS-ALDI'; status = 'acik' },
+        @{ v = 2; id = '20991231T000011-eeee'; ts = $ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = 'codex-chef'; kind = 'soru'; question = 'HAK-SERBEST'; status = 'acik' } |
             ForEach-Object { [IO.File]::WriteAllText((Join-Path $hd "$($_.id).json"), ($_ | ConvertTo-Json -Compress -Depth 4)) }
         $ilk = Request-BeyinTeslimHakki -Paths $kp -SessionKey 'hak-test' -Id '20991231T000010-dddd'
         $ikinci = Request-BeyinTeslimHakki -Paths $kp -SessionKey 'hak-test' -Id '20991231T000010-dddd'
@@ -142,7 +146,7 @@ Describe 'kill guard (BB5)' {
         if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Set-TestInconclusive 'node yok'; return }
         $hd = Join-Path $kgVault 'motor\scripts\.state\handoff'
         New-Item -ItemType Directory -Force -Path $hd | Out-Null
-        $kayit = @{ v = 2; id = '20991231T000020-ffff'; ts = (Get-Date).ToString('o'); from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = ''; kind = 'soru'; question = 'PARALEL-TEK'; status = 'acik' }
+        $kayit = @{ v = 2; id = '20991231T000020-ffff'; ts = (Get-Date).ToString('o'); from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = 'codex-chef'; kind = 'soru'; question = 'PARALEL-TEK'; status = 'acik' }
         [IO.File]::WriteAllText((Join-Path $hd "$($kayit.id).json"), ($kayit | ConvertTo-Json -Compress -Depth 4))
         $in = Join-Path $env:TEMP ("par-" + [guid]::NewGuid().ToString('N') + '.json')
         [IO.File]::WriteAllText($in, (@{ session_id = 'paralel-test'; tool_name = 'Bash'; tool_input = @{ command = 'git status' }; cwd = 'D:\proje\codex-chef' } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
@@ -196,6 +200,87 @@ Describe 'kill guard: alt ajan oturumu, dosya araclari, ayar (2026-10-14 guvenli
         (Invoke-Guard "beyin ayar $kg kapali").Kod | Should Be 2
         (Invoke-Guard 'git status').Kod | Should Be 0
         (Invoke-Guard 'beyin takim start --run R-1').Kod | Should Be 0
+    }
+}
+
+Describe 'anlik aktarim 1.10.7: kanonik proje, TTL, genel sayi makbuzu, fail-closed redaksiyon' {
+    function Invoke-Anlik([string]$Vault, [string]$Oturum, [string]$Cwd, [string]$Kok = $here) {
+        $in = Join-Path $env:TEMP ("an7-" + [guid]::NewGuid().ToString('N') + '.json')
+        [IO.File]::WriteAllText($in, (@{ session_id = $Oturum; tool_name = 'Bash'; tool_input = @{ command = 'git status' }; cwd = $Cwd } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+        $eskiV = $env:BEYIN_VAULT; $env:BEYIN_VAULT = $Vault
+        try { return [string](cmd /c "node `"$(Join-Path $Kok 'kill-guard-on.mjs')`" --codex < `"$in`"") }
+        finally { $env:BEYIN_VAULT = $eskiV; Remove-Item -LiteralPath $in -Force -ErrorAction SilentlyContinue }
+    }
+    function New-AnlikVault([switch]$DesenYok) {
+        $v = Join-Path $env:TEMP ('beyin-an7-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Force -Path (Join-Path $v 'motor\hooks'), (Join-Path $v 'motor\scripts\.state\handoff') | Out-Null
+        if (-not $DesenYok) { Copy-Item (Join-Path $here 'gizli-desenler.json') (Join-Path $v 'motor\hooks\gizli-desenler.json') }
+        return $v
+    }
+    function Add-AnlikKayit($Vault, $Id, $Soru, $Proje = '', $Ts = (Get-Date).ToString('o')) {
+        $k = @{ v = 2; id = $Id; ts = $Ts; from = @{ agent = 'claude'; project = 'Beyin' }; to = 'codex'; toProject = $Proje; kind = 'soru'; question = $Soru; status = 'acik' }
+        [IO.File]::WriteAllText((Join-Path $Vault "motor\scripts\.state\handoff\$Id.json"), ($k | ConvertTo-Json -Compress -Depth 4))
+    }
+    $an7Node = [bool](Get-Command node -ErrorAction SilentlyContinue)
+
+    It 'kanonik proje: hedef yol parcasi degil oturumun proje adiyla eslesir (Documents hedefi her oturuma dusmez)' {
+        if (-not $an7Node) { Set-TestInconclusive 'node yok'; return }
+        $v = New-AnlikVault
+        try {
+            Add-AnlikKayit $v '20991231T000101-a001' 'HEDEF-DOCUMENTS' 'Documents'
+            Add-AnlikKayit $v '20991231T000102-a002' 'HEDEF-KANONIK' 'codex-chef'
+            $o = Invoke-Anlik $v 'an7-proje' ('C:\' + 'Users\x\Documents\codex-chef')
+            $o | Should Match 'HEDEF-KANONIK'
+            $o | Should Not Match 'HEDEF-DOCUMENTS'
+            # oturum durumundaki kanonik ad (takma ad) ham klasor adini gecer
+            New-Item -ItemType Directory -Force -Path (Join-Path $v 'motor\hooks\.state\sessions') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $v 'motor\hooks\.state\sessions\an7-takma.json'), '{"proje":"KanonikAd","cwd":"D:\\x\\klasor"}')
+            Add-AnlikKayit $v '20991231T000103-a003' 'HEDEF-TAKMA' 'kanonikad'
+            (Invoke-Anlik $v 'an7-takma' 'D:\x\klasor') | Should Match 'HEDEF-TAKMA'
+        } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'TTL: 7 gunden eski acik aktarim anlik teslim edilmez' {
+        if (-not $an7Node) { Set-TestInconclusive 'node yok'; return }
+        $v = New-AnlikVault
+        try {
+            Add-AnlikKayit $v '20991231T000111-b001' 'BAYAT-MESAJ' 'codex-chef' ((Get-Date).AddDays(-8).ToString('o'))
+            Add-AnlikKayit $v '20991231T000112-b002' 'TAZE-MESAJ' 'codex-chef'
+            $o = Invoke-Anlik $v 'an7-ttl' 'D:\proje\codex-chef'
+            $o | Should Match 'TAZE-MESAJ'
+            $o | Should Not Match 'BAYAT-MESAJ'
+        } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'genel sayi satiri: vault disinda SAYI makbuzu ve teslim isareti; vault icinde tam metin' {
+        if (-not $an7Node) { Set-TestInconclusive 'node yok'; return }
+        $v = New-AnlikVault
+        try {
+            Add-AnlikKayit $v '20991231T000121-c001' 'GENEL-TAM-METIN'
+            $o = Invoke-Anlik $v 'an7-genel' 'D:\proje\codex-chef'
+            $o | Should Match 'genel \| yeni 1 hedefsiz'
+            $o | Should Not Match 'GENEL-TAM-METIN'
+            $mk = Join-Path $v ("motor\scripts\.state\makbuz\" + (Get-Date).ToString('yyyy-MM-dd') + '.jsonl')
+            [IO.File]::ReadAllText($mk) | Should Match '"outcome":"SAYI".*genel ids=20991231T000121-c001'
+            (Test-Path (Join-Path $v 'motor\scripts\.state\handoff-teslim\an7-genel\20991231T000121-c001')) | Should Be $true
+            (Test-Path (Join-Path $v 'motor\scripts\.state\handoff-teslim\an7-genel.genel')) | Should Be $false
+            # vault icinde (ayirici-guvenli: vault-yedek DEGIL) tam metin
+            (Invoke-Anlik $v 'an7-ici' (Join-Path $v 'motor')) | Should Match 'GENEL-TAM-METIN'
+            $o2 = Invoke-Anlik $v 'an7-yedek' ($v + '-yedek')
+            $o2 | Should Not Match 'GENEL-TAM-METIN'
+            $o2 | Should Match 'genel \| yeni 1'
+        } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'fail-closed: ortak desen dosyasi yoksa blok uretilmez ve teslim isareti alinmaz' {
+        if (-not $an7Node) { Set-TestInconclusive 'node yok'; return }
+        $v = New-AnlikVault -DesenYok
+        try {
+            Add-AnlikKayit $v '20991231T000131-d001' ('SIR-ICEREN to'+'ken=' + ('z' * 22)) 'codex-chef'
+            # Kurulu duzen: desen dosyasi kancanin yaninda ve vault'ta YOK (1.10.7 yan-dosya onceligi).
+            $kok = Join-Path $env:TEMP ('an7-kok-' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $kok | Out-Null
+            Copy-Item (Join-Path $here 'kill-guard-on.mjs'), (Join-Path $here 'prompt-counter-native.mjs') $kok
+            try { $o = Invoke-Anlik $v 'an7-fc' 'D:\proje\codex-chef' -Kok $kok } finally { Remove-Item -LiteralPath $kok -Recurse -Force -ErrorAction SilentlyContinue }
+            [string]::IsNullOrWhiteSpace($o) | Should Be $true
+            (Test-Path (Join-Path $v 'motor\scripts\.state\handoff-teslim\an7-fc\20991231T000131-d001')) | Should Be $false
+        } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 Remove-Item -LiteralPath $kgVault -Recurse -Force -ErrorAction SilentlyContinue

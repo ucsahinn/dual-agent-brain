@@ -3081,8 +3081,17 @@ function Get-BeyinClaudeArgs {
     # gelen --no-session-persistence bir secenektir, deger olarak yutulmaz).
     # --no-session-persistence: ozetleyici transkriptleri ~/.claude/projects altina
     # yazilmasin (2006 beyin-engine-cwd dokumu olculmustu).
+    # 1.10.7 (opt-in, olculmeden varsayilan yapilmaz): BEYIN_OZET_AYAR_KAYNAK (or. 'local') ->
+    # --setting-sources <deger> --disable-slash-commands. Kullanici settings/rules/skill listesi
+    # ozet cagrisina binmez; CLI 2.1.x'te bayrak var (claude --help). Olcum icin: beyin ayar ile ac,
+    # ardindan 'beyin maliyet 1' ile cagri basi girdi jetonunu karsilastir. Bos = eski davranis.
     param([string]$Model = 'haiku')
-    return ('-p --model ' + $Model + ' --strict-mcp-config --tools "" --no-session-persistence')
+    $ek = ''
+    try {
+        $kaynak = [string](Get-BeyinAyar 'BEYIN_OZET_AYAR_KAYNAK' '')
+        if ($kaynak -match '^(local|project|user)(,(local|project|user))*$') { $ek = " --setting-sources $kaynak --disable-slash-commands" }
+    } catch { }
+    return ('-p --model ' + $Model + ' --strict-mcp-config --tools "" --no-session-persistence' + $ek)
 }
 
 function Invoke-BeyinClaude {
@@ -4991,6 +5000,15 @@ function Get-BeyinKaynakOzeti {
         # %88'de bile 4 oneriyordu; artik commit esigi asildiysa 0-1.
         $ko = Get-BeyinKapasiteOneri -CommitYuzde $r.CommitYuzde -BosRamGB $r.BosRamGB -CommitEsik 95 -CommitGB $r.CommitGB -CommitTavanGB $r.CommitTavanGB
         $r.OnerilenAjan = $ko.Onerilen; $r.OneriNeden = $ko.Neden; $r.KapasiteTavan = $ko.Tavan
+    # 1.10.7: canli `beyin codex`/`beyin claude` kanal iscileri ve kosan takim iscileri ayni makinede
+    # calisir; oneri onlari dusulmus NET yeni ajan sayisidir (sema degismez, ayrinti 'neden'de).
+    try {
+        $ci = Get-BeyinCanliIsci -Paths $Paths
+        if ($ci.Toplam -gt 0) {
+            $r.OnerilenAjan = [int][math]::Max(0, $r.OnerilenAjan - $ci.Toplam)
+            $r.OneriNeden = "$($r.OneriNeden) · canli isci $($ci.Toplam) dusuldu (kanal $($ci.Kanal), takim $($ci.Takim))"
+        }
+    } catch { }
         if ($r.Ok -and $Paths -and $Paths.ScrState -and -not $SaltOkunur) { try { Write-BeyinKapasite -Paths $Paths -Kaynak $r } catch { } }
         $r.Esik = (($r.CommitYuzde -ge 95) -or ($r.BosRamGB -lt 4) -or ($r.BostaOturum -ge 5))
         if ($r.Esik) {
@@ -5012,6 +5030,88 @@ function Get-BeyinKaynakOzeti {
 # bu dosyayi okur: maxWorkers = min(8, tavan, override ?? onerilen). Dosya 10 dk'dan eskiyse okuyan kendi
 # tahminine duser. Sozlesme: {"v":1,"ts","onerilen","tavan","bosRamGB","commitYuzde","neden"}.
 $script:BeyinKapasiteTavan = 8
+function Get-BeyinCanliIsci {
+    # Canli kanal iscisi: codex-kanal / claude-kanal kaydi, durumu bitmemis ve kok sureci (RootPid,
+    # yoksa Pid) yasiyor. Takim iscisi: bitmemis kosudaki 'running' isci (yoksa kosu basina maxWorkers).
+    param([hashtable]$Paths)
+    $kanal = 0; $takim = 0
+    foreach ($ad in 'codex-kanal', 'claude-kanal') {
+        $d = Join-Path $Paths.ScrState $ad
+        if (-not (Test-Path -LiteralPath $d)) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+            try {
+                $o = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ([string]$o.Status -in @('closed', 'kapali', 'failed', 'exited', 'done')) { continue }
+                $pidX = $(if ($o.PSObject.Properties['RootPid'] -and $o.RootPid) { [int]$o.RootPid } elseif ($o.PSObject.Properties['Pid'] -and $o.Pid) { [int]$o.Pid } else { 0 })
+                if ($pidX -gt 0 -and (Get-Process -Id $pidX -ErrorAction SilentlyContinue)) { $kanal++ }
+            } catch { }
+        }
+    }
+    $tr = Join-Path $Paths.ScrState 'team-runs'
+    if (Test-Path -LiteralPath $tr) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $tr -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+            try {
+                $o = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ([string]$o.status -notin @('running', 'started', 'integrating', 'verifying')) { continue }
+                $kosan = @(@($o.workers) | Where-Object { $_ -and [string]$_.status -eq 'running' }).Count
+                if ($kosan -eq 0 -and $o.maxWorkers) { $kosan = [int]$o.maxWorkers }
+                $takim += $kosan
+            } catch { }
+        }
+    }
+    return @{ Kanal = $kanal; Takim = $takim; Toplam = $kanal + $takim }
+}
+
+function Get-BeyinTakimWorktreeRaporu {
+    # Durdurulmus/basarisiz takim kosulari ve diskte kalan worktree koklerinin yasi. YALNIZ OKUR.
+    param([hashtable]$Paths, [int]$EsikGun = 7, [datetime]$Simdi = (Get-Date))
+    $iptal = 0; $basarisiz = 0; $eski = 0; $enEskiGun = 0; $mevcut = 0
+    $tr = Join-Path $Paths.ScrState 'team-runs'
+    foreach ($f in @(Get-ChildItem -LiteralPath $tr -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+        try {
+            $o = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ([string]$o.status -eq 'aborted') { $iptal++ } elseif ([string]$o.status -eq 'failed') { $basarisiz++ }
+            $kok = [string]$o.worktreeRoot
+            if ($kok -and [string]$o.status -in @('aborted', 'failed', 'merged', 'completed') -and (Test-Path -LiteralPath $kok)) {
+                $mevcut++
+                $gun = [int][math]::Floor(($Simdi - (Get-Item -LiteralPath $kok).LastWriteTime).TotalDays)
+                if ($gun -gt $enEskiGun) { $enEskiGun = $gun }
+                if ($gun -ge $EsikGun) { $eski++ }
+            }
+        } catch { }
+    }
+    $satir = "durdurulmus $iptal, basarisiz $basarisiz kosu; bitmis kosudan diskte kalan worktree $mevcut (>= $EsikGun gun: $eski, en eski $enEskiGun gun)"
+    return @{ Iptal = $iptal; Basarisiz = $basarisiz; KalanWorktree = $mevcut; EskiWorktree = $eski; EnEskiGun = $enEskiGun; Satir = $satir }
+}
+
+function Test-BeyinDerlemeYedekGerekli {
+    # 1.10.7: kanca kaynakli derleme yalniz YEDEK yoldur - son 24 saatte basarili bir derleme
+    # (compiled_daylogs.txt yazimi) varsa kanca derleyici baslatmaz; gece zamanlayicisi asil yoldur.
+    # BEYIN_DERLE_KANCA=her-zaman eski davranisi geri getirir.
+    param([hashtable]$Paths, [datetime]$Simdi = (Get-Date))
+    try { if ([string](Get-BeyinAyar 'BEYIN_DERLE_KANCA' '') -eq 'her-zaman') { return $true } } catch { }
+    $cf = Join-Path $Paths.ScrState 'compiled_daylogs.txt'
+    if (-not (Test-Path -LiteralPath $cf)) { return $true }
+    return (($Simdi - (Get-Item -LiteralPath $cf).LastWriteTime).TotalHours -ge 24)
+}
+
+function Get-BeyinBakimUyarisi {
+    # Acilis uyarisi (1.10.7): tam yedek 7 gunden, derleme 26 saatten eskiyse tek satir. YALNIZ OKUR.
+    param([hashtable]$Paths, [datetime]$Simdi = (Get-Date))
+    $n = New-Object System.Collections.Generic.List[string]
+    try {
+        $yk = Join-Path $Paths.Vault '.brain\backups'
+        $son = @(Get-ChildItem -LiteralPath $yk -Directory -ErrorAction SilentlyContinue | Where-Object { ($_.Name -like 'backup-*') -or ($_.Name -like 'beyin-*' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'TAMAM.txt'))) } | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+        if ($son.Count -and ($Simdi - $son[0].LastWriteTime).TotalDays -gt 7) { $n.Add("son tam yedek $([int]($Simdi - $son[0].LastWriteTime).TotalDays) gun once (beyin yedek)") }
+    } catch { }
+    try {
+        $cf = Join-Path $Paths.ScrState 'compiled_daylogs.txt'
+        if ((Test-Path -LiteralPath $cf) -and ($Simdi - (Get-Item -LiteralPath $cf).LastWriteTime).TotalHours -gt 26) { $n.Add("derleme $([int]($Simdi - (Get-Item -LiteralPath $cf).LastWriteTime).TotalHours) saattir kosmadi (beyin zamanla / compile.ps1)") }
+    } catch { }
+    if ($n.Count -eq 0) { return '' }
+    return '[Hafiza] UYARI bakim: ' + ($n -join '; ') + '.'
+}
+
 function Get-BeyinKapasiteOneri {
     param([int]$CommitYuzde = -1, [double]$BosRamGB = -1, [int]$CommitEsik = 95, [double]$CommitGB = -1, [double]$CommitTavanGB = -1)
     $t = $script:BeyinKapasiteTavan

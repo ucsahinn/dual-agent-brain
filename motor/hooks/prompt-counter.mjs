@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { REMINDER, SYNTHETIC, getConcepts, handoffContext, rankConcepts, rankVectorConcepts, redact, terms } from './prompt-counter-native.mjs';
+import { REMINDER, SYNTHETIC, appendReceipt, getConcepts, handoffContext, projectLeaf, rankConcepts, rankVectorConcepts, redact, releaseClaims, removeStaleLock, terms, withFileLock } from './prompt-counter-native.mjs';
 
 // Native fast path for ordinary prompts. Complex paths remain on the established
 // PowerShell implementation until their shared library contracts are ported.
@@ -80,21 +80,34 @@ async function main() {
   let fd;
   let psFd;
   const deadline = Date.now() + 2000;
+  // 1.10.7: bayat kilit (sahibi PID olmus ya da 30 sn'den eski) kaldirilir; kilit alinamazsa
+  // durum KILITSIZ YAZILMAZ (artis kaybi/ezme yerine bu istem atlanir ve engine.log'a yazilir).
+  removeStaleLock(lock);
   while (fd === undefined) {
     try {
       psFd = fs.openSync(psLock, 'a+');
       fd = fs.openSync(lock, 'wx');
+      try { fs.writeSync(fd, String(process.pid)); } catch {}
     } catch (e) {
       if (psFd !== undefined) { try { fs.closeSync(psFd); } catch {} psFd = undefined; }
-      if (!['EEXIST', 'EACCES', 'EPERM'].includes(e.code) || Date.now() >= deadline) break;
+      if (!['EEXIST', 'EACCES', 'EPERM', 'EBUSY'].includes(e.code) || Date.now() >= deadline) break;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
+  }
+  if (fd === undefined) {
+    if (psFd !== undefined) { try { fs.closeSync(psFd); } catch {} }
+    // F1: istem SAYILMADAN gecmesin (sayac, hatirlatma, enjeksiyon); kilidi kendi semantigiyle yoneten
+    // PowerShell yoluna devredilir.
+    logOnce('prompt-counter Node: oturum kilidi alinamadi, PowerShell yoluna devredildi');
+    runPowerShell(raw);
+    return;
   }
   try {
     let old = {};
     try { old = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first prompt or damaged state */ }
     const state = {
-      start: Number(old.start) || 0, prompts: (Number(old.prompts) || 0) + 1,
+      // F8: klasor degistiyse kanonik ad yeniden (PowerShell yoluyla ayni kural).
+      proje: hook.cwd && String(hook.cwd) !== String(old.cwd || '') ? projectLeaf(String(hook.cwd), vault) : String(old.proje || ''), start: Number(old.start) || 0, prompts: (Number(old.prompts) || 0) + 1,
       cwd: String(hook.cwd || old.cwd || ''), kavram: Array.isArray(old.kavram) ? old.kavram : [],
       agent: String(old.agent || env.BEYIN_AGENT || 'claude'), pcSayi: Number(old.pcSayi) || 0,
       pcGun: String(old.pcGun || ''), herdrPane: String(old.herdrPane || ''),
@@ -132,13 +145,15 @@ async function main() {
       retrievalPath = ranked === null ? 'kelime' : 'vektor';
       if (ranked === null) ranked = rankConcepts(items, prompt, 42);
       candidateCount = ranked.length;
+      // SOGUMA (1.10.7): PowerShell Get-BeyinKavramSoguma ile ayni dosya/bicim/kural.
+      const coolHours = coolingHours(); const cool = coolHours > 0 ? readCooling() : new Map();
       const already = new Map();
       for (const item of state.kavram) { const [name, ticks] = String(item).split('|'); already.set(name, ticks || '*'); }
       ranked = ranked.filter((x) => {
         const oldTicks = already.get(x.Item.dosya);
         if (oldTicks === undefined || oldTicks === '*') return oldTicks === undefined;
         try { return String(fileTicks(path.join(vault, '86-compiled', 'concepts', x.Item.dosya))) !== oldTicks; } catch { return true; }
-      }).slice(0, state.agent === 'codex' ? 1 : 2);
+      }).filter((x) => !inCooldown(cool, x.Item.dosya, sid, coolHours)).slice(0, state.agent === 'codex' ? 1 : 2);
       if (ranked.length) {
         let used = 0; const lines = [];
         for (const x of ranked) {
@@ -157,6 +172,7 @@ async function main() {
           const patterns = JSON.parse(fs.readFileSync(path.join(hookDir, 'gizli-desenler.json'), 'utf8'));
           const safe = redact(rawBlock, patterns);
           parts.push(safe.text); injected = true; retrievalOutcome = 'ENJEKSIYON'; retrievalReason = 'prompt';
+          if (coolHours > 0) addCooling(ranked.map((x) => x.Item.dosya), sid);
           writeReceipt(vault, { script:'retrieval', outcome:'ENJEKSIYON', agent:state.agent, key:sid, reason:'prompt', concepts:ranked.map(x=>x.Item.dosya), ms:Math.round(Number(process.hrtime.bigint()-startedAt)/1e6), note:`yol=${retrievalPath}; maske=${safe.count}` });
         }
       }
@@ -165,21 +181,36 @@ async function main() {
     } else if (prompt.length >= 24 && synthetic) {
       writeReceipt(vault, { script:'retrieval', outcome:'ATLANDI', agent:state.agent, key:sid, reason:'sentetik', ms:Math.round(Number(process.hrtime.bigint()-startedAt)/1e6), note:'yol=; aday=1' });
     }
-    const hs = !synthetic ? handoffContext(vault, hook, state, false) : {context:'',seen:null,stamp:state.handoffDamga};
+    // F4: aktarim makbuzlari ve teslim isaretleri durum yazimi + cikti BASARILI olduktan sonra kesinlesir.
+    const pending = [];
+    const hs = !synthetic ? handoffContext(vault, hook, state, false) : {context:'',seen:null,stamp:state.handoffDamga,claimed:[],genel:[],delivered:''};
     if (hs.context) {
-      const patterns = JSON.parse(fs.readFileSync(path.join(hookDir, 'gizli-desenler.json'), 'utf8'));
-      const safe = redact(hs.context, patterns);
-      if (safe.text) {
-        parts.push(safe.text); state.seenHandoff = hs.seen; state.handoffDamga = hs.stamp;
-        writeReceipt(vault, { script:'aktar', outcome:'GOSTERILDI', agent:state.agent, key:sid, reason:'prompt', note:`ids=${hs.seen.slice(-10).join(',')}` });
+      // FAIL-CLOSED + SESSIZ KAYIP YOK (1.10.7): desenler okunamaz/uygulanamazsa ya da cikti
+      // bossa blok dusurulur VE alinan teslim isaretleri geri birakilir (sonraki yolda yeniden).
+      let safe = null;
+      try { safe = redact(hs.context, JSON.parse(fs.readFileSync(path.join(hookDir, 'gizli-desenler.json'), 'utf8').replace(/^\uFEFF/, ''))); } catch { safe = null; }
+      if (safe && safe.text) {
+        parts.push(safe.text); state.handoffDamga = hs.stamp;
+        if (hs.seen) state.seenHandoff = hs.seen;
+        if (hs.claimed.length) pending.push({ script:'aktar', outcome:'GOSTERILDI', agent:state.agent, key:sid, reason:'prompt', note:`ids=${hs.claimed.join(',')}` });
+        if (hs.genel.length) pending.push({ script:'aktar', outcome:'SAYI', agent:state.agent, key:sid, reason:'prompt', note:`genel ids=${hs.genel.join(',')}` });
+      } else {
+        releaseClaims(hs.delivered, [...hs.claimed, ...hs.genel]);
+        logOnce("maske: 'aktarim-prompt' blogu dusuruldu (Node), teslim isaretleri geri birakildi");
       }
     } else if (hs.stamp) state.handoffDamga = hs.stamp;
-    if (retrievalGateReceipt) writeReceipt(vault, { script:'retrieval', outcome:retrievalOutcome, agent:state.agent, key:sid, reason:retrievalReason, ms:Math.round(Number(process.hrtime.bigint()-startedAt)/1e6), note:`yol=${retrievalPath}; aday=${candidateCount}` });
-    const json = JSON.stringify(state);
-    const tmp = `${file}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, json, { encoding: 'utf8', flag: 'w' });
-    fs.renameSync(tmp, file);
-    if (parts.length) emit(parts.join('\n\n'));
+    if (retrievalGateReceipt) pending.push({ script:'retrieval', outcome:retrievalOutcome, agent:state.agent, key:sid, reason:retrievalReason, ms:Math.round(Number(process.hrtime.bigint()-startedAt)/1e6), note:`yol=${retrievalPath}; aday=${candidateCount}` });
+    try {
+      const json = JSON.stringify(state);
+      const tmp = `${file}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, json, { encoding: 'utf8', flag: 'w' });
+      fs.renameSync(tmp, file);
+      if (parts.length) emit(parts.join('\n\n'));
+    } catch (e) {
+      if (hs.delivered) releaseClaims(hs.delivered, [...(hs.claimed || []), ...(hs.genel || [])]);
+      throw e;
+    }
+    for (const r of pending) writeReceipt(vault, r);
   } finally {
     if (fd !== undefined) { try { fs.closeSync(fd); fs.unlinkSync(lock); } catch { /* best effort */ } }
     if (psFd !== undefined) { try { fs.closeSync(psFd); } catch { /* best effort */ } }
@@ -188,15 +219,41 @@ async function main() {
   recordTiming({ native: true });
 }
 
-function writeReceipt(root, row) {
+function coolingHours() {
+  let v = env.BEYIN_KAVRAM_SOGUMA_SAAT;
+  if (!v) { try { v = JSON.parse(fs.readFileSync(path.join(env.USERPROFILE || '', '.beyin', 'ayar.json'), 'utf8').replace(/^\uFEFF/, '')).BEYIN_KAVRAM_SOGUMA_SAAT; } catch {} }
+  return /^\d{1,3}$/.test(String(v ?? '')) ? Number(v) : 6;
+}
+const coolFile = () => path.join(vault, 'motor', 'scripts', '.state', 'kavram-soguma.tsv');
+function readCooling() {
+  const m = new Map();
+  try { for (const ln of fs.readFileSync(coolFile(), 'utf8').split('\n')) { const x = ln.split('\t'); if (x.length >= 3 && x[0]) m.set(x[0].toLowerCase(), { ts: Number(x[1]), key: x[2] }); } } catch {}
+  return m;
+}
+function inCooldown(m, file, key, hours, now = Math.floor(Date.now() / 1000)) {
+  if (hours <= 0) return false; const k = m.get(String(file).toLowerCase());
+  return Boolean(k && k.key !== key && now - k.ts < hours * 3600);
+}
+function addCooling(files, key) {
+  const now = Math.floor(Date.now() / 1000);
+  withFileLock(path.join(vault, 'motor', 'scripts', '.state', 'kavram-soguma.lock'), () => {
+    const m = readCooling(); for (const f of files) if (f) m.set(String(f).toLowerCase(), { ts: now, key });
+    const keys = [...m.keys()].filter((k) => now - m.get(k).ts < 172800).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    fs.writeFileSync(coolFile(), keys.map((k) => `${k}\t${m.get(k).ts}\t${m.get(k).key}`).join('\n') + '\n', 'utf8');
+  }, 1000);
+}
+
+function logOnce(marker) {
   try {
-    const dir = path.join(root,'motor','scripts','.state','makbuz'); fs.mkdirSync(dir,{recursive:true});
-    const d = new Date(); const date = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
-    const lockFd = fs.openSync(path.join(dir,'makbuz.lock'),'a+'); fs.closeSync(lockFd);
-    const ts = new Date().toISOString();
-    const value = {v:1,ts,script:row.script,src:env.BEYIN_KAYNAK|| (env.BEYIN_AGENT?'hook':'cli'),agent:row.agent||'',model:'',key:row.key||'',reason:row.reason||'',outcome:row.outcome||'',ms:row.ms||0,budget:0,files:[],concepts:row.concepts||[],note:String(row.note||'').slice(0,300)};
-    fs.appendFileSync(path.join(dir,`${date}.jsonl`),JSON.stringify(value)+'\n','utf8');
+    const p = path.join(vault, 'motor', 'scripts', '.state', 'engine.log');
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.appendFileSync(p, `${new Date().toISOString()} ${marker}\n`, 'utf8');
   } catch {}
+}
+
+function writeReceipt(root, row) {
+  // F5: tek yardimci (prompt-counter-native appendReceipt: makbuz.lock + makbuz.node.lock).
+  try { if (!appendReceipt(root, row)) logOnce('makbuz: kilit alinamadi, satir yazilmadi'); } catch {}
 }
 
 function fileTicks(file) {

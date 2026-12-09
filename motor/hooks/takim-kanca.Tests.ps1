@@ -1,4 +1,4 @@
-﻿# takim-kanca.Tests.ps1 - Takim modu (2026-10-12) kanca sozlesmesi: onay fiilleri, isci modu,
+# takim-kanca.Tests.ps1 - Takim modu (2026-10-12) kanca sozlesmesi: onay fiilleri, isci modu,
 # adresli aktarim (sema v3), isci session-end brifingi, anlik teslim suzgeci.
 #
 # Her test GECICI vault'ta kosar (gercek vault'a aktarim/onay yazilmaz; canli oturumlara
@@ -13,7 +13,7 @@ function New-TakimVault {
     $tv = Join-Path $env:TEMP ('beyin-takim-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path (Join-Path $tv 'motor\hooks'), (Join-Path $tv 'motor\scripts\.state\sessions'), (Join-Path $tv 'motor\scripts\.state\team-runs'), (Join-Path $tv '80-memory'), (Join-Path $tv '10-command-center') | Out-Null
     foreach ($f in @('lib.ps1', 'lib-hizli.ps1', 'session-start.ps1', 'prompt-counter.ps1', 'session-end.ps1', 'kill-guard-on.mjs')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
-    foreach ($f in @('lib.ps1', 'gizli-desenler.json', 'session-start.ps1', 'prompt-counter.ps1', 'session-end.ps1', 'kill-guard-on.mjs')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
+    foreach ($f in @('lib.ps1', 'gizli-desenler.json', 'session-start.ps1', 'prompt-counter.ps1', 'session-end.ps1', 'kill-guard-on.mjs', 'prompt-counter-native.mjs')) { Copy-Item (Join-Path $here $f) (Join-Path $tv "motor\hooks\$f") }
     Set-Content -Path (Join-Path $tv '.beyin-version') -Value '1.0.0'
     Set-Content -Path (Join-Path $tv '80-memory\rules.md') -Value "# Kurallar`n`n- **kural:** test kurali."
     return $tv
@@ -200,7 +200,8 @@ Describe 'Takim (2026-10-12): adresli aktarim (sema v3)' {
         $oIsci | Should Match 'ISCIYE-OZEL'
         ($oIsci -notmatch 'GENEL-CODEX') | Should Be $true
         ($oIsci -notmatch 'BASKA-ISCI') | Should Be $true
-        $oSef | Should Match 'GENEL-CODEX'
+        # 1.10.7: vault disinda (D:\proje\x) hedefsiz mesaj sefe tek satir sayi olarak teslim edilir.
+        $oSef | Should Match 'genel \| yeni 1 hedefsiz'
         ($oSef -notmatch 'ISCIYE-OZEL') | Should Be $true
     }
     Remove-Item -Recurse -Force $tv -ErrorAction SilentlyContinue

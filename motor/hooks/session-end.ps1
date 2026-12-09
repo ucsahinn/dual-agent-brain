@@ -10,6 +10,17 @@ $ErrorActionPreference = 'SilentlyContinue'
 # (powershell acilisi + 190 KB lib ayristirma - asil maliyet orasi; launcher
 # kancayi ayni surecte calistirir: '& $target'). Kronometre yalniz yedek.
 $seSw = [System.Diagnostics.Stopwatch]::StartNew()
+# HAM GIRIS DAMGASI (1.10.7): lib.ps1 (~330 KB) ayristirilmadan ONCE tek satir. Claude Code
+# SessionEnd kancalarini kapanista kisa bir surede (surum notlarina gore ~1.5 sn varsayilan;
+# CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS) keser; 3 gunde 0 session-end makbuzu olculdu.
+# Bu satir varsa kanca cagrildi; makbuz yoksa lib yuklenirken olduruldu.
+try {
+    $seHamDir = Join-Path (Split-Path -Parent (Split-Path -Parent $PSCommandPath)) 'scripts\.state'
+    $seHamLog = Join-Path $seHamDir 'session-end-giris.log'
+    # Dondurme: 64 KB'yi asinca .1'e tasinir (tek nesil; ~1500 kapanis).
+    if ([IO.File]::Exists($seHamLog) -and (New-Object IO.FileInfo $seHamLog).Length -gt 65536) { [IO.File]::Copy($seHamLog, $seHamLog + '.1', $true); [IO.File]::Delete($seHamLog) }
+    [IO.File]::AppendAllText($seHamLog, ([DateTime]::UtcNow.ToString('o') + " pid=$PID`n"), (New-Object Text.UTF8Encoding $false))
+} catch { }
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $ErrorActionPreference = 'SilentlyContinue'
 
@@ -27,6 +38,13 @@ New-Item -ItemType Directory -Force -Path $p.State, $p.Sessions, $p.Reflect, $p.
 
 $hook = Read-BeyinHookPayload
 $st   = Get-BeyinSessionState -Paths $p -SessionId $hook.session_id
+# GIRIS MAKBUZU (1.10.7): kanca BASINDA tek satir. Kapanista 'session-end/GIRIS' var ama
+# bitis makbuzu yoksa kanca cagrildi ve yarida olduruldu; hicbiri yoksa hic cagrilmadi.
+# reason = Claude/Codex'in bildirdigi kapanis nedeni (clear, logout, prompt_input_exit, other).
+try {
+    $seGirisNeden = $(if ($hook.PSObject -and $hook.PSObject.Properties['reason']) { [string]$hook.reason } elseif ($hook -is [hashtable] -and $hook.reason) { [string]$hook.reason } else { '' })
+    Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'GIRIS' -Key (Get-BeyinSessionKey -SessionId $hook.session_id) -Reason $seGirisNeden -DurationMs (Get-SeMs) -Note "prompts=$($st.prompts)"
+} catch { }
 
 $prompts    = $st.prompts
 $transcript = $hook.transcript_path
@@ -176,7 +194,7 @@ try {
             if (Test-Path -LiteralPath $attempt) {
                 if (((Get-Date) - (Get-Item -LiteralPath $attempt).LastWriteTime).TotalMinutes -lt 30) { $recent = $true }
             }
-            if (-not $recent) {
+            if (-not $recent -and (Test-BeyinDerlemeYedekGerekli -Paths $p)) {   # 1.10.7: kanca yalniz yedek yol
                 Write-BeyinText -Path $attempt -Text (Get-Date -Format 'o')
                 $script:derleTetik = $true
             }

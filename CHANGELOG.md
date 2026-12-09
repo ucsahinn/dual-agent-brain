@@ -21,6 +21,57 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.10.7 - 2026-12-09 - aktarim teslimi, sessiz kayip ve baglam tasarrufu
+
+- **Tek kanonik proje adi.** Acilis, `Get-BeyinProjectLeaf` kurallariyla (takma ad,
+  worktree, jenerik -> `genel`, kisaltma) proje adini bir kez hesaplayip oturum
+  durumuna (`proje`) yazar. Istem yolu (Node ve PowerShell) ve anlik teslim
+  (kill-guard) hedefli aktarimi bu adla eslestirir; eskiden kill-guard cwd'nin
+  herhangi bir yol parcasini sayiyordu (`-Hedef Documents` her oturuma dusuyordu).
+- **Genel sayi kurali her yolda ayni.** Vault disinda hedefsiz aktarim tam metinle
+  gelmez; acilista, istemde ve arac cagrisinda tek satir `genel | yeni N` gelir ve
+  `SAYI` makbuzu yazilir. Vault icinde tam metin. Teslim deposu tektir
+  (`handoff-teslim`); ayri `.genel` dosyasi kaldirildi. Vault ici testi ayiriciyla
+  yapilir (`Beyin-yedek` artik vault sayilmaz).
+- **Bayat aktarim TTL.** 7 gunden (devir 3 gun) eski acik aktarim enjekte edilmez;
+  `beyin aktar` hepsini gostermeye devam eder. Bozuk aktarim JSON'u artik
+  engine.log'a yazilir.
+- **Sessiz teslim kaybi kapandi.** Maskeleme blogu dusururse (desen hatasi, bos
+  cikti) alinan teslim isaretleri geri birakilir; aktarim sonraki yolda gelir
+  (acilis, PowerShell istem yolu, Node istem yolu).
+- **Fail-closed redaksiyon (kill-guard).** Ortak `gizli-desenler.json` okunamazsa
+  anlik blok hic uretilmez; 9 kaba regex'e geri dusulmez.
+- **Node istem kancasi kilidi.** Oturum kilidi alinamazsa durum kilitsiz yazilmaz;
+  bayat kilit (olu PID ya da 30 sn) kaldirilir; makbuz `makbuz.lock` altinda yazilir.
+- **SessionEnd teshisi.** Kanca, lib yuklenmeden once `session-end-giris.log`'a
+  ve ardindan `session-end/GIRIS` makbuzuna giris yazar: "hic cagrilmadi" ile
+  "yarida olduruldu" ayrilir. <8 KB transkriptlerin yetim taramasinda atlanmasi
+  belgelendi (flush onlari zaten 'cok kisa' karantinasina alir).
+- **Resume baglami.** `resume` acilisinda yalniz degisen bloklar (isletim satiri,
+  niyet, uyarilar, aktarimlar) enjekte edilir; yetim taramasi yalniz
+  startup/clear'da calisir. Hafif modda proje adi kanonik.
+- **Flush on-filtre sinyalleri.** Esik KONMADI; flush makbuzuna
+  `kul= yaz= tur= bayt=` sinyalleri yazilir. Model `FLUSH_BOŞ` derse de bos sayilir.
+- **Vault CLAUDE.md 13,7 KB -> ~5,2 KB.** Yukleme sirasi ve motor komut
+  paragraflari degistirilmeden `kurulum/KILAVUZ.md` sonuna tasindi; kurallar
+  yerinde. `AGENTS.md` acilis tavani ve aktarim kurali ile esitlendi.
+- **Boru hatti.** `kapasite` yasayan kanal/takim iscilerini dusurur; ProfileCarry
+  Summary ya da 2 KB tavanli devir tasir; `bekci`/`doktor` durdurulmus kosu ve eski
+  worktree'yi RAPORLAR (silmez); bakim gecikme uyarisi; kanca derlemesi yalniz 24 saat
+  derleme yoksa; kavram sogumasi (`BEYIN_KAVRAM_SOGUMA_SAAT`, 6); compile top-K slug,
+  araliklarla buyuk gun, indeks 300 tavan + arsiv; `bagla` ayni slug kumesinde
+  yazmaz; `kullanim` Codex rollout'lari ve sentetik anahtar ayrimi; `copcu` derleme
+  tmp artiklari; `flush` degismemis transkripti okumadan atlar; `session-end-giris.log`
+  64 KB'ta doner.
+- **Inceleme duzeltmeleri.** Node oturum kilidi EBUSY'de de bekler, alinamazsa
+  PowerShell yoluna devreder (istem kaybolmaz); aktarim makbuzu/isaretleri durum
+  yazimi + cikti basariliysa kesinlesir; tek makbuz kilit yardimcisi
+  (`makbuz.node.lock`, bayat PID/yas temizligi); tum aktarim alanlari once maskelenir
+  sonra kirpilir, desen hatasi engine.log'a yazilir; okunamayan `ts` bayat sayilir;
+  klasor degisince kanonik proje yeniden hesaplanir; compact/resume kosu isaretcisi,
+  takim ve aktarim bloklarini korur, yansima isareti yalniz basilinca silinir; geri
+  alinan aktarimda damga ilerlemez; kurulu kill-guard native yardimciyi vault'tan
+  yukler; ilk soguma kaydi `.state` yokken kaybolmaz.
 ## 1.10.6 - 2026-12-09 - hizli istem kancasi ve oturum durumu bakimi
 
 - **Claude istem kancasi Node ile calisir** (`motor/hooks/prompt-counter.mjs`): kavram getirme (vektor + kelime), aktarim gosterimi ve sir redaksiyonu Node'a tasindi; istem basina ~0,6 sn (PowerShell ~2,7 sn). Onay satirlari (`onayla TASK-`, `baslat`, `birlestir`) ve takim iscileri PowerShell yolunda kalir. `kur.ps1` node varsa bu kaydi yazar; yoksa PowerShell launcher'i kullanir.

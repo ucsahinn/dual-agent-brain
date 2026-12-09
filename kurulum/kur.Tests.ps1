@@ -70,3 +70,16 @@ Describe 'Claude Node prompt-counter entry is recognized (2026-12-09)' {
         $result.Yeni | Should Be 0
     }
 }
+
+Describe 'kill guard yardimcilari kurulur (1.10.7)' {
+    It 'kur.ps1 prompt-counter-native.mjs ve gizli-desenler.json dosyalarini kill-guard-on.mjs yanina kopyalar' {
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'kur.ps1'))
+        $src.Contains("K = '..\motor\hooks\prompt-counter-native.mjs'; H = (Join-Path `$beyinKok 'prompt-counter-native.mjs')") | Should Be $true
+        $src.Contains("K = '..\motor\hooks\gizli-desenler.json'; H = (Join-Path `$beyinKok 'gizli-desenler.json')") | Should Be $true
+    }
+    It 'kill-guard-on.mjs once yanindaki yardimciyi, vault kopyasini son care olarak yukler' {
+        $kg = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\motor\hooks\kill-guard-on.mjs'))
+        $kg.IndexOf('new URL("./prompt-counter-native.mjs"') | Should BeLessThan $kg.IndexOf('"motor", "hooks", "prompt-counter-native.mjs"')
+        $kg.IndexOf('new URL("./gizli-desenler.json"') | Should BeLessThan $kg.IndexOf('"motor", "hooks", "gizli-desenler.json"')
+    }
+}

@@ -51,7 +51,15 @@ if (Test-Path -LiteralPath $projKok) {
     foreach ($f in @(Get-ChildItem -LiteralPath $projKok -Recurse -Filter '*.jsonl' -File -Depth 1 -ErrorAction SilentlyContinue)) {
         # Motorun kendi ozetleyici dokumleri (beyin-engine-cwd) oturum degildir.
         if ($f.DirectoryName -like '*beyin-engine-cwd*') { continue }
-        $transkriptler[$f.BaseName] = $f.FullName
+        $transkriptler[$f.BaseName] = @{ Yol = $f.FullName; Bicim = 'claude' }
+    }
+}
+# 1.10.7: Codex rollout'lari da eslesir (rollout-<zaman>-<thread-uuid>.jsonl; anahtar thread kimligi).
+$codexKok = $(if ($env:CODEX_HOME) { Join-Path $env:CODEX_HOME 'sessions' } else { Join-Path $env:USERPROFILE '.codex\sessions' })
+if (Test-Path -LiteralPath $codexKok) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $codexKok -Recurse -Filter 'rollout-*.jsonl' -File -ErrorAction SilentlyContinue)) {
+        $mx = [regex]::Match($f.BaseName, '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$')
+        if ($mx.Success -and -not $transkriptler.ContainsKey($mx.Groups[1].Value)) { $transkriptler[$mx.Groups[1].Value] = @{ Yol = $f.FullName; Bicim = 'codex' } }
     }
 }
 
@@ -59,10 +67,16 @@ if (Test-Path -LiteralPath $projKok) {
 $sonuc = New-Object System.Collections.Generic.List[object]
 $kavramToplam = @{}
 $transkriptYok = 0
+# SENTETIK OTURUM (1.10.7, olculdu: 186 anahtarin 175'i test/olcum kosusu - kanca-test-*, olcum-*,
+# r8*): gercek ajan oturum kimligi UUID'dir. Digerleri olcumden cikarilir, ayri sayilir.
+$sentetik = 0
+foreach ($k in @($oturumlar.Keys)) {
+    if ($k -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { $sentetik++; $oturumlar.Remove($k) }
+}
 foreach ($k in $oturumlar.Keys) {
     $o = $oturumlar[$k]
-    $tp = $null
-    if ($transkriptler.ContainsKey($k)) { $tp = $transkriptler[$k] }
+    $tp = $null; $tpBicim = 'claude'
+    if ($transkriptler.ContainsKey($k)) { $tp = $transkriptler[$k].Yol; $tpBicim = $transkriptler[$k].Bicim }
     if (-not $tp) {
         $transkriptYok++
         foreach ($c in $o.Kavramlar.Keys) {
@@ -82,9 +96,15 @@ foreach ($k in $oturumlar.Keys) {
                 while (-not $okuyucu.EndOfStream) {
                     $ln = $okuyucu.ReadLine()
                     if (-not $ln -or $ln.IndexOf('86-compiled', [System.StringComparison]::Ordinal) -lt 0) { continue }
+                    # ACILDI (1.10.7): ajanin KENDI arac cagrisi (Read/read_file/shell) kavram dosyasini hedefliyorsa.
+                    if ($ln -match '"type"\s*:\s*"(tool_use|function_call)"') {
+                        foreach ($c in $o.Kavramlar.Keys) {
+                            if ($ln -match ('concepts(\\\\|/)' + [regex]::Escape($c))) { $acilan[$c] = $true }
+                        }
+                    }
                     # Never search raw JSON: tool results and injected system content
                     # can mention a note without the agent ever using it (R9).
-                    $turn = Convert-BeyinLinesToTurns -Lines @($ln) -Format claude -MaxTurnChars 1048576
+                    $turn = Convert-BeyinLinesToTurns -Lines @($ln) -Format $tpBicim -MaxTurnChars 1048576
                     $plain = @($turn.Turns) -join "`n"
                     foreach ($c in $o.Kavramlar.Keys) {
                         if ($plain.IndexOf($c, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $anilan[$c] = $true }
@@ -134,7 +154,7 @@ if ($Gun -ge 14) {
 
 $rapor = [ordered]@{
     v = 1; ts = (Get-Date).ToString('o'); gun = $Gun; sonme = $sondu
-    oturum = $oturumlar.Count; transkriptYok = $transkriptYok
+    oturum = $oturumlar.Count; transkriptYok = $transkriptYok; sentetik = $sentetik
     enjeksiyon = $enjToplam; olculen = $olculen; acildi = $acildiToplam; anildi = $anildiToplam
     kullanimYuzde = $oran
     kavramlar = @($kavramToplam.Keys | Sort-Object { -$kavramToplam[$_].enj } | ForEach-Object {
@@ -147,7 +167,7 @@ Write-BeyinMakbuz -Paths $p -Script 'kullanim' -Outcome 'KULLANIM_OK' -DurationM
 if ($Json) { $rapor | ConvertTo-Json -Depth 5; exit 0 }
 
 "KAVRAM KULLANIMI  (son $Gun gun, $($sw.ElapsedMilliseconds) ms)"
-"  Oturum (retrieval makbuzlu) : $($oturumlar.Count)  (Claude transkripti bulunamayan: $transkriptYok - Codex ya da silinmis)"
+"  Oturum (retrieval makbuzlu) : $($oturumlar.Count)  (transkripti bulunamayan: $transkriptYok; sentetik/test oturumu disarida: $sentetik)"
 "  Enjeksiyon                  : $enjToplam kavram-oturum ciftı, olculebilen $olculen"
 "  Sonradan ACILDI (Read/Grep) : $acildiToplam"
 "  Yalniz cevapta ANILDI       : $anildiToplam"

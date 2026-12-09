@@ -9,6 +9,8 @@ for(const failFirst of [false,true])test('JS PreToolUse shares saved displayed r
  const ps=path.join(root,'fixture.ps1');
  const run=action=>{fs.writeFileSync(ps,`. '${lib.replaceAll("'","''")}'\n$p=Get-BeyinPaths -Vault '${root.replaceAll("'","''")}'\n${action}`);const r=spawnSync('powershell.exe',['-NoProfile','-File',ps],{encoding:'utf8',windowsHide:true});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
  try{
+  // 1.10.7: kill-guard redaksiyonu fail-closed; gercek vault gibi ortak desen dosyasi bulunur.
+  fs.mkdirSync(path.join(root,'motor','hooks'),{recursive:true});fs.copyFileSync(fileURLToPath(new URL('./gizli-desenler.json',import.meta.url)),path.join(root,'motor','hooks','gizli-desenler.json'));
   const id=run("(Add-BeyinHandoff -Paths $p -Metin 'receipt fixture' -Kime claude -GorunumYok).Id");
   const invoke=()=>spawnSync(process.execPath,[hook],{input:JSON.stringify({session_id:'receipt-session',cwd:root,tool_input:{command:'pwd'}}),env:{...process.env,BEYIN_VAULT:root,BEYIN_CHILD:'0',BEYIN_KILL_GUARD:'kapali',BEYIN_AKTAR_ANLIK:'acik'},encoding:'utf8',windowsHide:true});
   if(failFirst){

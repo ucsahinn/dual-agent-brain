@@ -78,7 +78,7 @@ Describe 'session-start: Claude Code 10k tavani' {
     It 'session-start makbuzu dusuyor (uzunluk + tavan + dusenler)' {
         $m = @(Read-BeyinMakbuz -Paths $p -Gun 1 | Where-Object { $_.script -eq 'session-start' -and $_.key -eq $sid })
         $m.Count | Should Be 1
-        ([string]$m[0].note -like 'uzunluk=*tavan=*maske=*') | Should Be $true
+        ([string]$m[0].note -like 'source=*; uzunluk=*tavan=*maske=*') | Should Be $true
     }
     Remove-Oturum $sid
 }
@@ -86,11 +86,20 @@ Describe 'session-start: Claude Code 10k tavani' {
 Describe 'prompt-counter: durum kalicilik, tekrar bastirma, sentetik tur' {
     $sid = "kanca-test-pc-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
     $soru = "Kapasite ve yuk testi harness'inde fail-closed onay kapisi nasil calisiyor; 500k satir 100 kullanici performans testinde onay olmadan kosmasin istiyorum"
-    $c1 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }
-    $st1 = Get-BeyinSessionState -Paths $p -SessionId $sid
-    $c2 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }
-    $c3 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }
-    $st3 = Get-BeyinSessionState -Paths $p -SessionId $sid
+    # HERMETIK (2026-12-10): 1.10.7 kavram sogumasi (kavram-soguma.tsv, 6 saat, oturumlar arasi) GERCEK
+    # vault'un durumudur; onceki kosu/canli oturum ayni kavrami basmissa bu test 'kavram yok' diye
+    # kirilirdi ve her kosu canli oturumlarin sogumasini kirletirdi. Sogumayi yalniz bu kosular icin
+    # kapat (0 = kapali; cmd -> powershell/node cocuklari env'i miras alir). Sogumanin kendisi
+    # boru-hatti-1107.Tests.ps1'de test edilir.
+    $oncekiSoguma = $env:BEYIN_KAVRAM_SOGUMA_SAAT
+    try {
+        $env:BEYIN_KAVRAM_SOGUMA_SAAT = '0'
+        $c1 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }
+        $st1 = Get-BeyinSessionState -Paths $p -SessionId $sid
+        $c2 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }
+        $c3 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }
+        $st3 = Get-BeyinSessionState -Paths $p -SessionId $sid
+    } finally { $env:BEYIN_KAVRAM_SOGUMA_SAAT = $oncekiSoguma }
     It 'ilk promptta kavram enjekte edilir ve kavram listesi DISKE yazilir (kapsam tuzagi kapandi)' {
         ($c1.Length -gt 0) | Should Be $true
         (@($st1.kavram).Count -gt 0) | Should Be $true

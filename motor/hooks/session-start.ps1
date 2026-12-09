@@ -387,9 +387,10 @@ try {
             if (-not (Test-Path -LiteralPath $root.Path)) { continue }
             $havuz = @(Get-ChildItem -LiteralPath $root.Path -Recurse -Filter $root.Filter -File -ErrorAction SilentlyContinue |
                        Where-Object {
-                           # <8 KB transkript BILEREK atlanir (1.10.7 belgelendi): 1-2 turluk
-                           # oturumdur ve flush onu zaten 'cok kisa' karantinasina alir.
-                           $_.LastWriteTime -gt $cut -and $_.Length -gt 8192 -and
+                           # 1.10.9 (token denetimi #9): 8 KB esigi kisa ama anlamli oturumlari sessizce
+                           # kaybettiriyordu. Eleme flush'in kendi '<4 tur' kapisina birakildi (karantina
+                           # dosya buyumedikce yeniden denemez); yalniz bos/baslik-only dosyalar (<2 KB) atlanir.
+                           $_.LastWriteTime -gt $cut -and $_.Length -gt 2048 -and
                            $_.Name -notlike 'agent-*' -and $_.Name -ne 'journal.jsonl' -and
                            $_.FullName -notlike '*beyin-engine-cwd*' -and
                            $_.FullName -notlike '*\subagents\*' -and
@@ -1251,10 +1252,12 @@ try {
     $ssCtx = ($parts -join "`n`n")
     $ssDusen = '-'
     if ($capToplam -gt 0 -and $dusenler -and $dusenler.Count -gt 0) { $ssDusen = ($dusenler -join ', ') }
+    # E48 (1.10.9): acilis kaynagi (resume orani olculebilsin). Beyaz liste: serbest metin makbuza girmez.
+    $ssKaynak = $(if ([string]::IsNullOrEmpty([string]$hook.source)) { 'yok' } elseif (@('startup', 'resume', 'clear', 'compact') -contains [string]$hook.source) { [string]$hook.source } else { 'bilinmiyor' })
     $ssSonuc = if ($capToplam -gt 0 -and $ssCtx.Length -gt $capToplam) { 'TAVAN_ASILDI' } else { 'ENJEKSIYON' }
     Write-BeyinMakbuz -Paths $p -Script 'session-start' -Outcome $ssSonuc -Agent (Get-BeyinAgent) `
         -Key (Get-BeyinSessionKey -SessionId $hook.session_id) -Reason $(if ($isciMod) { 'isci' } elseif ($inVault) { 'tam' } else { 'hafif' }) `
-        -Note "uzunluk=$($ssCtx.Length); tavan=$capToplam; dusen=$ssDusen; maske=$($script:BeyinMaskeSayac); maskeDusen=$($script:BeyinMaskeDusen)"
+        -Note "source=$ssKaynak; uzunluk=$($ssCtx.Length); tavan=$capToplam; dusen=$ssDusen; maske=$($script:BeyinMaskeSayac); maskeDusen=$($script:BeyinMaskeDusen)"
 } catch { }
 
 Write-BeyinHookContext -EventName 'SessionStart' -Context ($parts -join "`n`n")

@@ -57,13 +57,15 @@ $script:mkNote   = ''
 # ON-FILTRE SINYALLERI (1.10.7): esik KONMADI; yalniz kaydedilir ki esik veriyle secilsin.
 # kul=kullanici metni karakter, yaz=yazma araci izi (Write/Edit/MultiEdit/NotebookEdit/apply_patch), tur=pencere turu, bayt=pencere bayti.
 $script:mkSinyal = ''
+# E19 (1.10.9): cagri basina GERCEK jeton (claude -p --output-format json usage); ek model cagrisi yok.
+$script:mkJeton = ''
 function Write-FlushMakbuz([string]$Outcome) {
     try {
         $k = ''
         try { $k = Get-BeyinKey -Text $TranscriptPath } catch { }
         Write-BeyinMakbuz -Paths $p -Script 'flush' -Outcome $Outcome -Agent $Agent -Model $script:mkModel `
             -Key $k -Reason $Reason -Files $script:mkFiles -Budget $script:mkBudget `
-            -DurationMs $script:mkSw.ElapsedMilliseconds -Note ((@($script:mkSinyal, $script:mkNote) | Where-Object { $_ }) -join ' ')
+            -DurationMs $script:mkSw.ElapsedMilliseconds -Note ((@($script:mkSinyal, $script:mkJeton, $script:mkNote) | Where-Object { $_ }) -join ' ')
     } catch { }
 }
 
@@ -418,8 +420,10 @@ FLUSH_BOS
     $prompt = $instr + "`n`n<<<TRANSKRIPT>>>`n" + $convo + "`n<<<TRANSKRIPT SONU>>>`n"
 
     # IKI AJANLI OZETLEYICI (Faz 0.4): claude yoksa codex exec. Arka uc $res.Backend.
-    $res = Invoke-BeyinModel -Prompt $prompt -Paths $p -Model 'haiku' -TimeoutSeconds 240
+    $res = Invoke-BeyinModel -Prompt $prompt -Paths $p -Model 'haiku' -TimeoutSeconds 240 -OlcJson
     $script:mkBudget = 1; $script:mkModel = [string]$res.Backend
+    $script:mkJeton = Format-BeyinJetonNotu -Usage $res.Usage
+    if ($script:mkJeton) { Write-BeyinLog -Vault $Vault -Message "flush: $($script:mkJeton) (model=$($res.Backend))" }
 
     if (-not $res.Ok) {
         # BASARISIZLIK: watermark'i ILERLETMIYORUZ, is kuyruga giriyor.

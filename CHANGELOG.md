@@ -21,6 +21,44 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.10.9 - 2026-12-10 - kill guard yanlis pozitifi, aktarim tasmasi, makbuz kaynagi, flush jeton olcumu
+
+- **Kill guard kalan bes kacak bicim kapandi.** Metni uretip calistirma (`echo "claude -p x" | iex`,
+  `$s="..."; iex $s`), dize birlestirme (`"cl"+"aude"`, `Stop-Process -Name ("no"+"de")`), degiskene alinan ad
+  (`$n="no"+"de"; Stop-Process -Name $n`) ve filtre-sonra-Kill (`Get-Process | ? Name -eq node | % Kill`) artik
+  engellenir. Birlestirme normallestirmesi `"..."+"..."` dizilerini tek dizeye indirir; yurutucuye boru/degisken
+  varsa `claude -p` metnin her yerinde aranir. Zararsiz karsiliklari (`% CPU`, alakasiz ad, `echo "a"+"b" | iex`,
+  `rg "claude -p"`) gecer. Regresyon: kill-guard 46/46, Node on filtre 9/9.
+- **Yetim taramasi 8 KB esigini birakti (token denetimi #9).** Kisa ama anlamli oturumlar sessizce kayboluyordu;
+  eleme flush'in kendi `<4 tur` kapisina (modelsiz, yerel) birakildi, yalniz <2 KB dosyalar atlanir.
+
+- **Kill guard artik `claude -p` ARAYAN komutu engellemez (fail-closed).** Desen tum stdin JSON'una uygulaniyordu:
+  `rg "foo|claude -p"`, aciklama alanindaki metin ya da Grep deseni engelleniyordu. Muafiyet YALNIZ `claude -p` /
+  `codex exec` denetiminde: `pre-tool-use.ps1` arama/yazdirma komutuyla (grep, rg, findstr, Select-String, echo...)
+  baslayan parcalarin metnini yalniz komut su unsurlardan HIC birini icermiyorsa denetimden cikarir: yorumlayici/yurutucu
+  (iex, sh, bash, cmd, powershell, xargs, Start-Process...), `&`, `>`, parantez/`@(`/`{`, geri tirnak, `$(`, `--pre`,
+  `--pager`, `-O`, `.\`, \r/U+0085/U+2028, ASCII disi tirnak, kacisli ya da dengesiz tirnak. Ad ile oldurme desenleri
+  (taskkill, pkill, Stop-Process...) HER ZAMAN ham komutta calisir. Komutsuz araclarda (Task, MCP...) ham dize alanlari
+  taranir; yalniz `pattern`, `query`, `glob` muaf. `kill-guard-on.mjs` on filtresi oldurme/ayar desenlerini ham yukte,
+  alt ajan desenlerini cikarilan alanlarda arar.
+  Ayni surumde kapanan acik bicimler: yorum icinde tirnak (`#`, `<#`), `path`/`file_path` tasiyan komutsuz araclarin
+  alanlari, nesne/dizi `command`, sarmalayicilar (`sh -c`, `bash -lc`, `powershell -c`, `-EncodedCommand` cozulur, `iex`,
+  `env`, `command`, `nohup`, `xargs`, `npx`), `claude --model x -p` / `-c -p` / `-pc` / `"-p"`, bolunmus adlar
+  (`cla""ude`, `cl'au'de`, `@anthropic-ai/claude-code`), `codex <bayrak> exec` + onay sozcugu, oldurme bicimleri
+  (`taskkill /FI IMAGENAME`, `Stop-Process -Id (Get-Process x).Id`, `.Kill()`, `GetProcessesByName`, CIM `Terminate`, joker adlar).
+  Regex zaman asimi ve PowerShell korumasinin zaman asimi (on filtre desen yakaladiysa) FAIL-CLOSED engeller
+  (`BEYIN_KILL_GUARD_ZAMAN_ASIMI_MS`, varsayilan 9000). Dosya araclarinda (Write/Edit) yazilan icerik alanlari taranmaz.
+- **Aktarim tasmasi tek satir.** Hedefli aktarimlar PreToolUse'ta 900 karakteri asarsa her arac cagrisinda bir dilim daha
+  damlamaz: tek `N aktarim bekliyor - tam metin: beyin aktar` satiri gelir, tum idler teslim edilmis isaretlenir
+  (tekrar yok) ve makbuza `SAYI` / `tasan ids=` yazilir. Sigan kucuk kumeler eskisi gibi tam metinle gelir.
+- **session-start makbuzu acilis kaynagini tasir.** Not artik `source=startup|resume|clear|compact` ile baslar
+  (kaynak yoksa `yok`, taninmayan deger `bilinmiyor`); resume orani `beyin makbuz` kayitlarindan olculebilir.
+- **flush cagrisi basina gercek jeton.** Ozetleyici `claude -p --output-format json` ile calisir; `usage`
+  (girdi/cikti/onbellek oku-yaz) `flush` makbuzunun notuna ve engine.log'a yazilir. Ayni cagridir: ek model cagrisi yok.
+  JSON ayristirilamazsa ham cikti kullanilir. Codex arka ucunda olcum yoktur.
+
+---
+
 ## 1.10.8 - 2026-12-09 - gece telafisi, konsolidasyon ve gece geri getirme olcumu
 
 - **Kacirilan gece zinciri telafi edilir.** 2026-12-09'da Windows Update makineyi 02:50-02:58

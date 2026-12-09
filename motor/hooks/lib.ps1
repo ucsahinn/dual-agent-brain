@@ -2654,11 +2654,12 @@ function Invoke-BeyinModel {
         [Parameter(Mandatory = $true)][string]$Prompt,
         [Parameter(Mandatory = $true)][hashtable]$Paths,
         [string]$Model = 'haiku',
-        [int]$TimeoutSeconds = 240
+        [int]$TimeoutSeconds = 240,
+        [switch]$OlcJson   # E19: yalniz claude arka ucu; Codex'te Usage bos kalir
     )
     $b = Get-BeyinModelBackend
     if ($b -eq 'claude') {
-        $r = Invoke-BeyinClaude -Prompt $Prompt -Paths $Paths -Model $Model -TimeoutSeconds $TimeoutSeconds
+        $r = Invoke-BeyinClaude -Prompt $Prompt -Paths $Paths -Model $Model -TimeoutSeconds $TimeoutSeconds -OlcJson:$OlcJson
     } elseif ($b -eq 'codex') {
         $r = Invoke-BeyinCodex -Prompt $Prompt -Paths $Paths -Model $script:BeyinCodexModel -TimeoutSeconds $TimeoutSeconds
     } else {
@@ -3085,13 +3086,46 @@ function Get-BeyinClaudeArgs {
     # --setting-sources <deger> --disable-slash-commands. Kullanici settings/rules/skill listesi
     # ozet cagrisina binmez; CLI 2.1.x'te bayrak var (claude --help). Olcum icin: beyin ayar ile ac,
     # ardindan 'beyin maliyet 1' ile cagri basi girdi jetonunu karsilastir. Bos = eski davranis.
-    param([string]$Model = 'haiku')
+    # E19 (1.10.9): -Json -> '--output-format json'. Sonuc metni .result'ta, gercek jeton sayilari .usage'ta gelir
+    # (ConvertFrom-BeyinClaudeJson); ek model cagrisi gerekmez. Varsayilan kapali: doktor sondasi ve diger cagirilar ayni kalir.
+    param([string]$Model = 'haiku', [switch]$Json)
     $ek = ''
     try {
         $kaynak = [string](Get-BeyinAyar 'BEYIN_OZET_AYAR_KAYNAK' '')
         if ($kaynak -match '^(local|project|user)(,(local|project|user))*$') { $ek = " --setting-sources $kaynak --disable-slash-commands" }
     } catch { }
+    if ($Json) { $ek += ' --output-format json' }
     return ('-p --model ' + $Model + ' --strict-mcp-config --tools "" --no-session-persistence' + $ek)
+}
+
+function ConvertFrom-BeyinClaudeJson {
+    # 'claude -p --output-format json' ciktisini ayristirir. Donus: @{ Ok; Result; Usage }.
+    #   Ok     = sonuc nesnesi VE usage bulundu; Result = metin (usage olmasa da varsa dolar - cagiran metni acabilsin).
+    #   Usage  = @{ In; Out; Cw; Cr } (input / output / cache-creation / cache-read jetonu) ya da $null.
+    # Tek nesne ve olay dizisi ([{type:system},...,{type:result}]) bicimleri desteklenir. Asla firlatmaz.
+    param([string]$Text)
+    $r = @{ Ok = $false; Result = $null; Usage = $null }
+    try {
+        if ([string]::IsNullOrWhiteSpace($Text)) { return $r }
+        $o = ConvertFrom-Json -InputObject $Text -ErrorAction Stop
+        $oge = $null
+        foreach ($x in @($o)) { if ($x -and [string]$x.type -eq 'result') { $oge = $x } }
+        if (-not $oge) { return $r }
+        if ($oge.result -is [string]) { $r.Result = [string]$oge.result }
+        $u = $oge.usage
+        if ($u) {
+            $r.Usage = @{ In = [int64]$u.input_tokens; Out = [int64]$u.output_tokens; Cw = [int64]$u.cache_creation_input_tokens; Cr = [int64]$u.cache_read_input_tokens }
+            $r.Ok = $true
+        }
+    } catch { }
+    return $r
+}
+
+function Format-BeyinJetonNotu {
+    # Makbuz/log icin tek satir; usage yoksa bos.
+    param($Usage)
+    if (-not $Usage) { return '' }
+    return ('jeton: girdi={0} cikti={1} onb-oku={2} onb-yaz={3}' -f [int64]$Usage.In, [int64]$Usage.Out, [int64]$Usage.Cr, [int64]$Usage.Cw)
 }
 
 function Invoke-BeyinClaude {
@@ -3099,7 +3133,8 @@ function Invoke-BeyinClaude {
         [Parameter(Mandatory = $true)][string]$Prompt,
         [Parameter(Mandatory = $true)][hashtable]$Paths,
         [string]$Model = 'haiku',
-        [int]$TimeoutSeconds = 240
+        [int]$TimeoutSeconds = 240,
+        [switch]$OlcJson
     )
 
     $claude = Get-BeyinClaudeExe
@@ -3198,7 +3233,7 @@ function Invoke-BeyinClaude {
     # --bare kimlik dogrulamayi da dusuruyor; eklenseydi HER ozetleme cokerdi.
     # Kendi kancalarimiza karsi korunma zaten BEYIN_CHILD ile saglaniyor
     # (Test-BeyinChild her kancanin ilk satirinda cikis yapiyor).
-    $psi.Arguments = Get-BeyinClaudeArgs -Model $Model
+    $psi.Arguments = $(if ($OlcJson) { Get-BeyinClaudeArgs -Model $Model -Json } else { Get-BeyinClaudeArgs -Model $Model })
     # 2026-10-05 (kod incelemesi): Agent (Task'in yeni adi), Skill, MultiEdit,
     # BashOutput/KillShell, ToolSearch listede yoktu - guvenilmez transkript
     # ozetleyiciye Skill/Agent cagrisi yaptirabilirdi. --no-session-persistence:
@@ -3284,13 +3319,21 @@ function Invoke-BeyinClaude {
         try { $err = $tErr.Result } catch { }
         $code = $proc.ExitCode
 
+        # E19: JSON cikti ise sonuc metni .result'tan acilir (cagirananlar eskisi gibi duz metin gorur), usage ayri doner.
+        # Ayristirilamazsa ham cikti aynen kalir (Usage=$null).
+        $usage = $null
+        if ($OlcJson) {
+            $pj = ConvertFrom-BeyinClaudeJson -Text $out
+            if ($null -ne $pj.Result) { $out = [string]$pj.Result }
+            $usage = $pj.Usage
+        }
         if ($code -ne 0) {
-            return @{ Ok = $false; Out = $out; Err = $err; ExitCode = $code; Reason = 'cikis-kodu' }
+            return @{ Ok = $false; Out = $out; Err = $err; ExitCode = $code; Reason = 'cikis-kodu'; Usage = $usage }
         }
         if ([string]::IsNullOrWhiteSpace($out)) {
-            return @{ Ok = $false; Out = ''; Err = $err; ExitCode = 0; Reason = 'bos-yanit' }
+            return @{ Ok = $false; Out = ''; Err = $err; ExitCode = 0; Reason = 'bos-yanit'; Usage = $usage }
         }
-        return @{ Ok = $true; Out = $out.Trim(); Err = $err; ExitCode = 0; Reason = 'ok' }
+        return @{ Ok = $true; Out = $out.Trim(); Err = $err; ExitCode = 0; Reason = 'ok'; Usage = $usage }
     } catch {
         return @{ Ok = $false; Out = ''; Err = $_.Exception.Message; ExitCode = -3; Reason = 'istisna' }
     } finally {

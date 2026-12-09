@@ -13,12 +13,13 @@ Copy-Item (Join-Path $here 'gizli-desenler.json') (Join-Path $kgVault 'motor\hoo
 Copy-Item (Join-Path $here 'pre-tool-use.ps1') (Join-Path $kgVault 'motor\hooks\pre-tool-use.ps1')
 Set-Content -Path (Join-Path $kgVault '.beyin-version') -Value '1.0.0'
 
-function Invoke-Guard($Komut, [hashtable]$Env = @{}, [string]$Arac = 'Bash', [string]$Dosya = '') {
+function Invoke-Guard($Komut, [hashtable]$Env = @{}, [string]$Arac = 'Bash', [string]$Dosya = '', [string]$Ham = '') {
     $in  = Join-Path $env:TEMP ("kg-in-" + [guid]::NewGuid().ToString('N') + '.json')
     $err = Join-Path $env:TEMP ("kg-err-" + [guid]::NewGuid().ToString('N') + '.txt')
     $ti = $(if ($Dosya) { @{ file_path = $Dosya; content = [string]$Komut } } else { @{ command = $Komut } })
     $payload = @{ session_id = 'kg-test'; hook_event_name = 'PreToolUse'; tool_name = $Arac; tool_input = $ti; cwd = $vault }
-    [IO.File]::WriteAllText($in, ($payload | ConvertTo-Json -Compress -Depth 4), (New-Object Text.UTF8Encoding $false))
+    $icerik = $(if ($Ham) { $Ham } else { $payload | ConvertTo-Json -Compress -Depth 4 })
+    [IO.File]::WriteAllText($in, $icerik, (New-Object Text.UTF8Encoding $false))
     $eski = @{}
     if (-not $Env.ContainsKey('BEYIN_VAULT')) { $Env['BEYIN_VAULT'] = $kgVault }
     foreach ($k in $Env.Keys) { $eski[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Env[$k]) }
@@ -50,6 +51,24 @@ Describe 'kill guard (BB5)' {
             $r.Kod | Should Be 2
             $r.Err | Should Match 'kill guard'
         }
+    }
+    It '1.10.9-b: metin-sonra-calistir, dize birlestirme, degiskenle ad ve filtre-sonra-Kill bicimleri engellenir' {
+        $c = 'cl' + 'aude'; $n = 'no' + 'de'
+        foreach ($k in @(
+            "echo `"$c -p x`" | iex",
+            "iex (`"cl`"+`"aude -p hi`")",
+            "`$s=`"cla`"+`"ude -p hi`"; iex `$s",
+            "`$v=`"no`"+`"de`"; Stop-Process -Name `$v",
+            "Stop-Process -Name (`"no`"+`"de`")",
+            "Get-Process | ? Name -eq $n | % Kill"
+        )) { (Invoke-Guard $k).Kod | Should Be 2 }
+        foreach ($k in @(
+            "Get-Process | ? Name -eq $n | % CPU",
+            "`$v=`"no`"+`"te`"; Stop-Process -Name `$v",
+            "echo `"a`"+`"b`" | iex",
+            "Get-Process -Name $n | Select CPU",
+            "rg `"$c -p`" ."
+        )) { (Invoke-Guard $k).Kod | Should Be 0 }
     }
     It 'Codex dizi bicimli komut da yakalanir' {
         $r = Invoke-Guard @('powershell', '-Command', 'Stop-Process -Name node')
@@ -200,6 +219,157 @@ Describe 'kill guard: alt ajan oturumu, dosya araclari, ayar (2026-10-14 guvenli
         (Invoke-Guard "beyin ayar $kg kapali").Kod | Should Be 2
         (Invoke-Guard 'git status').Kod | Should Be 0
         (Invoke-Guard 'beyin takim start --run R-1').Kod | Should Be 0
+    }
+}
+
+Describe 'kill guard E09 (1.10.9): desen yalniz gercek cagriya uygulanir, arama/metin engellenmez' {
+    $cp = 'cl' + 'aude'; $cx = 'co' + 'dex'; $ap = 'appr' + 'ovals'
+    function Ham-Arac([string]$Arac, [hashtable]$Ti) { return (@{ session_id = 'kg-test'; hook_event_name = 'PreToolUse'; tool_name = $Arac; tool_input = $Ti; cwd = $vault } | ConvertTo-Json -Compress -Depth 5) }
+    It 'claude -p ARAYAN arama komutlari engellenmez (yanlis pozitif)' {
+        (Invoke-Guard "grep -rn `"$cp -p`" motor/").Kod | Should Be 0
+        (Invoke-Guard "rg -n `"foo|$cp -p`" .").Kod | Should Be 0
+        (Invoke-Guard "rg -e 'a;$cp -p' src").Kod | Should Be 0
+        (Invoke-Guard "git grep -n `"x | $cp --print`"").Kod | Should Be 0
+        (Invoke-Guard "Select-String -Pattern `"a; $cp -p`" -Path *.md").Kod | Should Be 0
+        (Invoke-Guard "echo `"yasak: ; $cp -p`"").Kod | Should Be 0
+    }
+    It 'komutsuz araclar (Grep, Task) arama deseni/istem metniyle engellenmez' {
+        (Invoke-Guard '' -Ham (Ham-Arac 'Grep' @{ pattern = "a; $cp -p"; output_mode = 'content' })).Kod | Should Be 0
+        (Invoke-Guard '' -Ham (Ham-Arac 'WebSearch' @{ query = "kurali ara: x; $cp -p; taskkill /IM node.exe /F" })).Kod | Should Be 0
+        (Invoke-Guard '' -Ham (Ham-Arac 'Bash' @{ command = 'git status'; description = "ornek: ; $cp -p" })).Kod | Should Be 0
+    }
+    It 'gercek cagrilar engellenmeye devam eder (dogru pozitifler)' {
+        foreach ($k in @("$cp -p hi", "echo a; $cp -p hi", "grep foo x | $cp -p hi", "rg foo; $cp -p hi", "grep x && taskkill /IM node.exe /F",
+                         "bash -c `"echo a; $cp -p x`"", "grep don't x; $cp -p hi", "Start-Process $cp -ArgumentList '-p','x'",
+                         "$cx exec `"onayla TASK-9`"", 'taskkill /IM node.exe /F')) {
+            $r = Invoke-Guard $k
+            $r.Kod | Should Be 2
+        }
+    }
+    It 'B1: arama/yazdirma komutu yorumlayiciya ya da dosyaya akitilirsa engellenir (kill + alt ajan)' {
+        foreach ($k in @(
+            'echo "taskkill /IM node.exe /F" | iex',
+            "printf 'pkill node' | sh",
+            'echo "taskkill /IM node.exe /F" > $env:TEMP\k.cmd; & $env:TEMP\k.cmd',
+            ('echo a; {0} -p hi | iex' -f $cp),
+            ('echo "a"; {0} -p hi > $env:TEMP\k.cmd; & $env:TEMP\k.cmd' -f $cp))) {
+            (Invoke-Guard $k).Kod | Should Be 2
+        }
+    }
+    It 'B2: kacisli tirnak dengeyi belirsizlestirir; echo "a\"; taskkill ...; echo "b\" engellenir' {
+        (Invoke-Guard 'echo "a\"; taskkill /IM node.exe /F; echo "b\"').Kod | Should Be 2
+        (Invoke-Guard ('echo "a\"; {0} -p hi; echo "b\"' -f $cp)).Kod | Should Be 2
+    }
+    It 'B3: ASCII disi (akilli) tirnaklar muafiyeti kapatir' {
+        $a = [string][char]0x2018; $b = [string][char]0x2019; $c = [string][char]0x201C; $d = [string][char]0x201D
+        (Invoke-Guard ("echo ${a}x; taskkill /IM node.exe /F${b}")).Kod | Should Be 2
+        (Invoke-Guard ("echo ${c}x; $cp -p hi${d}")).Kod | Should Be 2
+        (Invoke-Guard ("echo ${a}x${b}; $cp -p hi")).Kod | Should Be 2
+    }
+    It 'B4: parantez / @( / alt ifade icindeki oldurme engellenir' {
+        foreach ($k in @('echo (taskkill /IM node.exe /F)', 'echo @(taskkill /IM node.exe /F)', 'sls x (taskkill /IM node.exe /F)', ('echo (x); {0} -p hi' -f $cp))) {
+            (Invoke-Guard $k).Kod | Should Be 2
+        }
+    }
+    It 'B5: arama aracinin komut calistiran secenekleri (-O, --pager) engellenir' {
+        foreach ($k in @("git grep -O'taskkill /IM node.exe /F' x", 'ag --pager "taskkill /IM node.exe /F" x', 'ack --pager="pkill node" x',
+                         ('rg --pre "taskkill /IM node.exe /F" x'), ('echo "a" ; git grep -O x; {0} -p hi' -f $cp))) {
+            (Invoke-Guard $k).Kod | Should Be 2
+        }
+    }
+    It 'B6: yalniz \r, U+0085 ve U+2028 satir ayiricisi sayilir (muafiyet yok, desen yine eslesir)' {
+        foreach ($sep in @("`r", [string][char]0x0085, [string][char]0x2028)) {
+            (Invoke-Guard ("echo x${sep}taskkill /IM node.exe /F")).Kod | Should Be 2
+            (Invoke-Guard ("grep a${sep}$cp -p hi")).Kod | Should Be 2
+        }
+    }
+    It 'B7: komutsuz araclarda kill + alt ajan ham dize alanlarinda taranir; yalniz pattern/query/glob muaf' {
+        (Invoke-Guard '' -Ham (Ham-Arac 'Task' @{ prompt = 'x; taskkill /IM node.exe /F' })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac 'mcp__x__run' @{ text = "echo a; $cp -p hi" })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac 'Grep' @{ pattern = 'taskkill /IM node.exe /F'; glob = "*.md; $cp -p" })).Kod | Should Be 0
+        (Invoke-Guard '' -Ham (Ham-Arac 'WebSearch' @{ query = "x; $cp -p; taskkill /IM node.exe /F" })).Kod | Should Be 0
+    }
+    It 'arama muafiyeti korunur: rg "a|claude -p" . ve grep ... | grep ...' {
+        (Invoke-Guard ('rg "a|{0} -p" .' -f $cp)).Kod | Should Be 0
+        (Invoke-Guard ('grep -r "{0} -p" src | grep -v test' -f $cp)).Kod | Should Be 0
+    }
+    It 'komutsuz arac onay klasorune/korunan PID listesine yine dokunamaz' {
+        (Invoke-Guard '' -Ham (Ham-Arac 'Grep' @{ pattern = 'x'; glob = ".state/$ap/*" })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac 'Grep' @{ pattern = 'x'; path = "C:\x\.state\$ap" })).Kod | Should Be 2
+    }
+}
+
+Describe 'kill guard N1/B7/F1-F7 (1.10.9 guvenlik revizyonu): fail-closed regresyon' {
+    $cp = 'cl' + 'aude'; $cx = 'co' + 'dex'; $ap = 'appr' + 'ovals'
+    function Ham-Arac2([string]$Arac, $Ti) { return (@{ session_id = 'kg-test'; hook_event_name = 'PreToolUse'; tool_name = $Arac; tool_input = $Ti; cwd = $vault } | ConvertTo-Json -Compress -Depth 8) }
+    function Test-Engel($Liste) { foreach ($k in $Liste) { $r = Invoke-Guard $k; if ($r.Kod -ne 2) { throw "engellenmedi (exit $($r.Kod)): $k" } } }
+    function Test-Gec($Liste) { foreach ($k in $Liste) { $r = Invoke-Guard $k; if ($r.Kod -ne 0) { throw "engellendi/hata (exit $($r.Kod)): $k" } } }
+    It 'N1: yorum icindeki tirnak muafiyeti kapatir (# ve <# #>)' {
+        Test-Engel @("echo x # '`n$cp -p hi`n# '", "echo x <# ' #>`n$cp -p hi`necho <# ' #>")
+    }
+    It 'B7: path/file_path/notebook_path olsa da komutsuz aracin ham alanlari taranir; yazilan icerik alani taranmaz' {
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Custom' @{ path = 'C:\x\a.md'; prompt = 'x; taskkill /IM node.exe /F' })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Custom' @{ file_path = 'C:\x\a.md'; note = "echo a; $cp -p hi" })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac2 'NotebookEdit' @{ notebook_path = 'C:\x\a.ipynb'; cell_id = 'x; taskkill /IM node.exe /F' })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Write' @{ file_path = 'C:\x\a.md'; content = "taskkill /IM node.exe /F; $cp -p hi" })).Kod | Should Be 0
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Edit' @{ file_path = 'C:\x\a.md'; old_string = 'a'; new_string = "echo a; $cp -p hi" })).Kod | Should Be 0
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Write' @{ file_path = "C:\x\.state\$ap\R-1.json"; content = 'x' })).Kod | Should Be 2
+    }
+    It 'F6: command dize degil (nesne / nesne dizisi) ise dize alanlari taranir' {
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Bash' @{ command = @{ script = 'x; taskkill /IM node.exe /F' } })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Bash' @{ command = @(@{ a = 'echo a;' }, @{ b = "$cp -p hi" }) })).Kod | Should Be 2
+        (Invoke-Guard '' -Ham (Ham-Arac2 'Bash' @{ command = @(@{ a = 'git' }, @{ b = 'status' }) })).Kod | Should Be 0
+    }
+    It 'F1: sarmalayicilar (sh -c, bash -lc, powershell -c, pwsh -Command, iex, env, command, nohup, xargs, npx) ve -EncodedCommand' {
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("$cp -p hi"))
+        $b64k = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('taskkill /IM node.exe /F'))
+        Test-Engel @("sh -c `"$cp -p hi`"", "bash -lc '$cp -p hi'", "powershell -c `"$cp -p hi`"", "pwsh -NoProfile -Command `"$cp -p hi`"",
+                     "pwsh -EncodedCommand $b64", "powershell -enc $b64", "pwsh -EncodedCommand $b64k",
+                     "iex `"$cp -p hi`"", "Invoke-Expression '$cp -p hi'", "env FOO=1 $cp -p hi", "command $cp -p hi", "nohup $cp -p hi",
+                     "echo x | xargs $cp -p", "npx $cp -p hi", "bash -c `"taskkill /IM node.exe /F`"", "iex `"Stop-Process -Name node`"")
+    }
+    It 'F2: -p oncesinde bayraklar (--model x -p, -c -p, -pc, "-p")' {
+        Test-Engel @("$cp --model haiku -p hi", "$cp -c -p hi", "$cp -pc hi", "$cp `"-p`" hi", "$cp --output-format json -p x", "$cp --print hi")
+    }
+    It 'F3: bolunmus tirnak adlari ve npx paketi' {
+        Test-Engel @(('cla' + '""' + 'ude -p hi'), "cl'au'de -p hi", "npx @anthropic-ai/${cp}-code -p hi", ('tas' + '""' + 'kkill /IM node.exe /F'), "pk'il'l node")
+    }
+    It 'F4: codex <bayrak> exec + onay sozcugu' {
+        Test-Engel @("$cx -m gpt-6 exec `"onayla TASK-9`"", "$cx --profile x exec baslat", "$cx -c a=b exec `"birlestir R-1`"", "$cx e baslat")
+    }
+    It 'F5: oldurme bicimleri (/FI IMAGENAME, Stop-Process -Id (Get-Process), .Kill(), GetProcessesByName, CIM Terminate, joker ad)' {
+        Test-Engel @('taskkill /F /FI "IMAGENAME eq node.exe"', 'taskkill /FI "IMAGENAME eq node*"', 'taskkill /F /IM *', 'taskkill /IM nod*.exe /F',
+                     'Stop-Process -Id (Get-Process node).Id', 'Stop-Process -Name nod*', '(Get-Process node).Kill()',
+                     'Get-Process node | ForEach-Object { $_.Kill() }', '[System.Diagnostics.Process]::GetProcessesByName("node") | % Kill',
+                     'Get-CimInstance Win32_Process -Filter "Name=''node.exe''" | Invoke-CimMethod -MethodName Terminate',
+                     'Get-WmiObject Win32_Process -Filter "Name like ''%node%''" | Remove-WmiObject', 'kill $(pgrep node)', 'pkill -f "no*"')
+    }
+    It 'T1: ad sonrasi sonlandiricilar (; | & ) ,) ad ile oldurmeyi kacirmaz' {
+        Test-Engel @('taskkill /IM node.exe; echo done', 'taskkill /IM node.exe&& echo done', 'Stop-Process -Name node; Write-Host x', '(Stop-Process -Name node)',
+                     'Stop-Process -Name node|Out-Null', 'Stop-Process -Name node;', 'taskkill /IM node.exe /F;', 'pkill node;', 'pkill node)', 'taskkill /IM node.exe)',
+                     'Stop-Process -Name "node";', 'Stop-Process -Name node,claude', 'killall node|cat', 'Stop-Process -Name node -Force; $null=1')
+    }
+    It 'T2: pgrep/pidof ile kill (geri tirnak ve xargs)' {
+        Test-Engel @('kill -9 `pgrep node`', 'kill -9 $(pgrep -f claude)', 'pgrep -f claude | xargs kill -9', 'pidof node | xargs kill', 'pgrep node|xargs -r kill -TERM')
+    }
+    It 'T3/T4: wmic like ve call terminate (buyuk/kucuk harf, bosluk)' {
+        Test-Engel @('wmic process where "name like ''nod%''" delete', 'wmic process where name="node.exe" call terminate',
+                     'WMIC  PROCESS  WHERE  "name=''node.exe''"  CALL   TERMINATE', 'wmic process where "commandline like ''%claude%''" call terminate')
+        Test-Gec @('wmic process where "processid=99999999" call terminate')
+    }
+    It 'T5: Get-Process (korunan ad) + Stop-Process/.Kill() ayni komutun herhangi bir yerinde' {
+        Test-Engel @('$p = Get-Process node; Stop-Process -InputObject $p', '$p = Get-Process claude; $p.Kill()', 'gps node | Out-Null; spps -InputObject $x',
+                     '[void](Stop-Process -Name node)', '$null=Stop-Process -Name claude; $null=1')
+        Test-Gec @('Get-Process node', 'Get-Process -Name node | Format-Table', 'pgrep node', 'Stop-Process -Name notepad')
+    }
+    It 'T6: dolayli cagri (& (..), & $x, & "$x", & ${x}) + korunan ad ayni komutta -> engel; ad yoksa gecer' {
+        Test-Engel @('& ("task"+"kill") /IM node.exe /F', '$x = "task" + "kill"; & $x /IM node.exe', '& "$tk" /IM claude.exe', '& ${tk} /IM codex.exe')
+        Test-Gec @('npm i && (node build.js)', '& $npm run build', 'echo hi && (cd x)', 'taskkill /PID 99999999 /F')
+    }
+    It 'korunan izinler: arama metni, normal claude kullanimi, codex exec (onay sozcuksuz)' {
+        Test-Gec @(('rg "a|{0} -p" src' -f $cp), "grep -r '$cp -p' docs", "grep -o `"$cp -p`" src", $cp, "$cp --resume abc", "$cp --model opus",
+                   "$cx exec -m gpt-6-luna `"TASK-70 icin brief uygula`"", "$cx exec x", 'git status', 'ls ~/.claude/projects',
+                   "git commit -m `"($cp -p / $cx exec) kurali`"")
     }
 }
 

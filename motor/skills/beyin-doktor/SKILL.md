@@ -1,6 +1,6 @@
 ---
 name: beyin-doktor
-description: Ikinci beynin (Claude Code + Codex ortak hafizasi) saglik kontrolu ve tek komutluk durum ozeti. Kancalar, betikler, hafiza dosyalari, derleme kuyrugu, sir taramasi, kayip kapilari, es zamanlilik, kurtarma yolu ve Obsidian yuzeyi taranir. "beyin doktor", "beyin saglik", "beynim ne durumda", "beyin durum", "hafiza calismiyor", "gunluk log yazilmadi", "kavram notu cikmiyor", "devam noktalari", "beyin nerede" gibi isteklerde kullan.
+description: "Beyin (ortak hafiza) saglik kontrolu: kancalar, betikler, notlar, kuyruk, sir taramasi. Kullan: \"beyin doktor\", \"beyin durum\", \"hafiza calismiyor\", \"gunluk log yazilmadi\". Second-brain health check and status."
 ---
 
 # beyin doktor

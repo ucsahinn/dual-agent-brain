@@ -297,6 +297,42 @@ foreach ($g in $GOREVLER) {
         $basarisiz.Add("$ad ($($_.Exception.Message))")
     }
 }
+# TELAFI (1.10.8, olculdu 2026-12-09): Windows Update gece yeniden baslatinca oturum sabaha
+# kadar kapali kaldi; Interactive gorevler kosamadi ve StartWhenAvailable kacirilan kosuyu
+# yapmadi. 'beyin-telafi' oturum acilisinda (+5 dk) ve kilit acilisinda telafi.ps1 -Uygula
+# kosar: derleme 26 saatten eskiyse gece zincirini BIR KEZ kosar (kilitli, cakismaz).
+# WakeToRun BILEREK yok: uyuyan makineyi uyandirmak kullanici karari ve bu olayi cozmuyordu.
+# Eylem dagitici yolunu -Dagitici ile tasir: Test-GorevBizim / kaldir.ps1 sahipligi tanir.
+$telafiB = Join-Path $Vault 'motor\scripts\telafi.ps1'
+if (Test-Path -LiteralPath $telafiB -PathType Leaf) {
+    $tAd = Gorev-Adi 'telafi'
+    $tArg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$telafiB`" -Vault `"$Vault`" -Uygula -Dagitici `"$dispatcher`""
+    $tEylem = Get-BeyinGorevEylemi -Arg $tArg
+    "  {0,-22} oturum acilisi (+5 dk) + kilit acilisi  kacirilan gece zincirini telafi et (derleme > 26 saat ise)" -f $tAd
+    if ($KuruCalisma) { "      $($tEylem.Execute) $($tEylem.Arguments)"; $n++ }
+    else {
+        try {
+            $tTetik = @()
+            $tLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+            $tLogon.Delay = 'PT5M'
+            $tTetik += $tLogon
+            try {
+                $sc = Get-CimClass -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskSessionStateChangeTrigger' -ErrorAction Stop
+                $tKilit = New-CimInstance -CimClass $sc -ClientOnly -ErrorAction Stop
+                $tKilit.StateChange = 8   # TASK_SESSION_UNLOCK
+                $tKilit.UserId = $env:USERNAME
+                $tKilit.Delay = 'PT2M'
+                $tKilit.Enabled = $true
+                $tTetik += $tKilit
+            } catch { "      (kilit acilisi tetigi kurulamadi: $($_.Exception.Message) - yalniz oturum acilisi)" }
+            $tAyar = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 4) `
+                     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfIdle:$false
+            Register-ScheduledTask -TaskName $tAd -TaskPath $YOL -Action $tEylem -Trigger $tTetik -Principal $principal -Settings $tAyar `
+                -Description "Ikinci beyin: kacirilan gece zincirinin telafisi. Kaynak: $Vault" -Force -ErrorAction Stop | Out-Null
+            if (Get-ScheduledTask -TaskName $tAd -TaskPath $YOL -ErrorAction SilentlyContinue) { $n++ } else { $basarisiz.Add("$tAd (kayit sonrasi bulunamadi)") }
+        } catch { $basarisiz.Add("$tAd ($($_.Exception.Message))") }
+    }
+}
 ''
 if ($eksikRota -gt 0) {
     "$eksikRota gorev ATLANDI: kurulu dagitici ($dispatcher) o komutlari tanimiyor."
@@ -304,7 +340,7 @@ if ($eksikRota -gt 0) {
     ''
 }
 "$n gorev $(if ($KuruCalisma) { 'kaydedilecekti (kuru calisma)' } else { 'kaydedildi/guncellendi' }). Durum: kurulum\zamanla.ps1 -Liste  |  beyin doktor -> 'zamanlanmis gorevler'"
-'PC gece uyuyorsa gorevler uyandirmaz; makine acilinca ilk firsatta kosar (StartWhenAvailable).'
+'PC gece uyuyorsa gorevler uyandirmaz; makine acilinca ilk firsatta kosar (StartWhenAvailable). Oturum kapali kaldiysa beyin-telafi acilista zinciri bir kez kosar.'
 if ($basarisiz.Count -gt 0) {
     ''
     "$($basarisiz.Count) GOREV KAYDEDILEMEDI:"

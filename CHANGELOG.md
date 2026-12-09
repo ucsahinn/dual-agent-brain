@@ -21,6 +21,44 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.10.8 - 2026-12-09 - gece telafisi, konsolidasyon ve gece geri getirme olcumu
+
+- **Kacirilan gece zinciri telafi edilir.** 2026-12-09'da Windows Update makineyi 02:50-02:58
+  arasinda yeniden baslatti, oturum 09:05'e kadar acilmadi; gorevler yalniz oturum aciksa
+  kostugu icin (Interactive) derle/gom/bagla/topla/copcu/maliyet hic kosmadi ve
+  StartWhenAvailable bunu telafi etmedi. Yeni `beyin-telafi` gorevi (oturum acilisi +5 dk ve
+  kilit acilisi) `motor/scripts/telafi.ps1 -Uygula` kosar: derleme 26 saatten eskiyse zinciri
+  bir kez, kilitli ve sirali kosar; gece zinciri 2 saat icinde zaten kosacaksa ya da bir gece
+  gorevi su an kosuyorsa bekler. WakeToRun bilerek eklenmedi. Gorev ancak `beyin zamanla` ile kurulur.
+  Yalniz BASARILI derleme taze sayilir (gorevin LastTaskResult'u 0 degilse ya da telafi icinde
+  derle duserse `TELAFI_HATA`, exit 1, sonraki acilista yeniden dener). Kilit alindiktan sonra
+  karar yeniden verilir; okunamayan kilit bayat sayilmaz, baskasinin kilidi icerigi yeniden
+  dogrulanmadan silinmez. Adimlar arasinda gece gorevi baslarsa ya da gece zinciri
+  yaklasirsa kalan adimlar birakilir. Elle: `beyin telafi` (kuru plan) / `beyin telafi -Uygula`.
+- **Kavram konsolidasyonu (`motor/scripts/konsolide.ps1`, varsayilan KURU).** (a) cok sayida
+  `## Guncelleme` bolumu tasiyan notlari tek model cagrisiyla govdeye katlar, (b) son
+  `beyin denetle` raporundaki yakin ciftleri birlestirir (B'ye insan baglantisi varsa atlar),
+  (c) 90 gun enjekte edilmemis/baglanti almamis notlari bahcivan olcumuyle arsive tasir.
+  Gece tavani `-EnFazla 5` model cagrisi; orijinal her zaman once
+  `90-archive/86-compiled/konsolide/<gun>/` altina kopyalanir, kopya alinamazsa not degismez.
+  Cikti kapisi: baglanti kaybi, kalan `## Guncelleme`, %60'tan kisalma, frontmatter reddedilir.
+  `## Ilgili notlar` modele gitmez, aynen geri eklenir. Hicbir sey silinmez.
+  Model cagrisi oncesi A/B ozeti alinir; arsiv kopyasi, yazim, B'nin tasinmasi ve index.md
+  temizligi tek `compiled.lock` altinda, ozet yeniden dogrulanarak yapilir (arada degisen not
+  atlanir). Birlesmede A'daki `[[b]]`/`[[a]]` duz metne doner, A'nin Ilgili bolumundeki B satiri
+  atilir; B'ye gelen baglanti sayiminda yol nitelikli `[[x/b]]` de sayilir. Emekli tasimasi
+  yalniz `-Uygula`'da ve model islerinden sonra yapilir, makbuza sayilir. `beyin konsolide`.
+- **`beyin ara` arsivi de tarar.** Arsivlenmis kavramlar enjekte edilmez ama `beyin ara` ve
+  `beyin ara -Id <slug>` onlari bulur. On-goruntuler (`slug.<damga>.md`, status superseded) ve
+  canli karsiligi olan slug'lar listelenmez; her slug bir kez.
+- **Gece geri getirme olcumu.** `gom` gece basariyla bitince `gece-olc.ps1` dondurulmus holdout'u
+  olcer; vektor rank-1 bir onceki olcumden 0,05'ten fazla duserse ya da kapi duserse
+  `geri-getirme-gerileme.json` + engine.log uyarisi yazar ve doktor `geri getirme gerilemesi`
+  satirini kirmizi gosterir. Diger gece isleri engellenmez (`BEYIN_GECE_OLC=0` kapatir).
+  gom'un log/makbuzu olcumden ONCE yazilir; olcum 600 sn'de bitmezse PID ile sonlandirilir;
+  olculemeyen gece onceki gerileme bayragini korur; exit 5 rapor yenilenmese de gerilemedir.
+- **Dagitici:** `beyin konsolide` ve `beyin telafi` yollari eklendi.
+- **Doktor `bakim zamanlamasi`** ipucu telafi yolunu gosterir.
 ## 1.10.7 - 2026-12-09 - aktarim teslimi, sessiz kayip ve baglam tasarrufu
 
 - **Tek kanonik proje adi.** Acilis, `Get-BeyinProjectLeaf` kurallariyla (takma ad,

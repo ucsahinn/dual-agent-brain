@@ -71,7 +71,8 @@ if ($Id) {
     $kimlik = $Id
     if ($kimlik -notmatch '\A[\w\-\.]+\z') { Write-Output "HATA: gecersiz kimlik: '$kimlik' (yalniz harf, rakam, - _ .)"; exit 2 }
     $slug = $kimlik -replace '\.md$', ''
-    foreach ($kok in @((Join-Path $p.Compiled 'concepts'), (Join-Path $p.Compiled 'sources'))) {
+    # 1.10.8: emekli/konsolide edilmis notlar arsivde de bulunur (geri getirme oradan okumaz).
+    foreach ($kok in @((Join-Path $p.Compiled 'concepts'), (Join-Path $p.Compiled 'sources'), (Join-Path $Vault '90-archive\86-compiled\concepts'))) {
         $f = Join-Path $kok "$slug.md"
         if (Test-Path -LiteralPath $f -PathType Leaf) {
             $metin = Get-Content -LiteralPath $f -Raw -Encoding UTF8
@@ -164,6 +165,32 @@ if (-not $Bolum -or $Bolum -eq 'kavram') {
         } })
 }
 
+# --- 1b) Arsivlenmis kavramlar (1.10.8): geri getirme okumaz, ara bulur -------
+if (-not $Bolum -or $Bolum -eq 'kavram') {
+    $arsivDir = Join-Path $Vault '90-archive\86-compiled\concepts'
+    $arsivIsabet = New-Object System.Collections.Generic.List[object]
+    # Arsivde iki tur dosya var: emekli/birlesmis notlar (slug.md, status korunur) ve
+    # Write-BeyinKavramNotu'nun on-goruntuleri (slug.yyyyMMdd-HHmmss.md, status superseded).
+    # On-goruntuler ve canli karsiligi olan slug'lar listelenmez; her slug bir kez (en yenisi).
+    $canliDir = Join-Path $p.Compiled 'concepts'
+    $gorulen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    if (Test-Path -LiteralPath $arsivDir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $arsivDir -Filter '*.md' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
+            if ($arsivIsabet.Count -ge $EnFazla) { break }
+            $slug = [regex]::Replace($f.BaseName, '\.\d{8}-\d{6}$', '')
+            if ($gorulen.Contains($slug)) { continue }
+            if (Test-Path -LiteralPath (Join-Path $canliDir "$slug.md")) { continue }
+            $t = ''; try { $t = [IO.File]::ReadAllText($f.FullName) } catch { continue }
+            if ([regex]::IsMatch($t, '(?m)^status:\s*"?superseded')) { continue }
+            if (-not (Tum-Terimler $t)) { continue }
+            [void]$gorulen.Add($slug)
+            $bas = ''; $mb = [regex]::Match($t, '(?m)^title:\s*"?([^"\r\n]*)'); if ($mb.Success) { $bas = $mb.Groups[1].Value }
+            $arsivIsabet.Add([pscustomobject]@{ id = $slug; baslik = Kisalt $bas 90 })
+        }
+    }
+    $sonuc['arsiv'] = [object[]]$arsivIsabet.ToArray()
+}
+
 # --- 2) Aktarim gecmisi (acik + arsiv) ---------------------------------------
 if (-not $Bolum -or $Bolum -eq 'aktarim') {
     $sonuc.aktarim = @(Get-BeyinHandoffListe -Paths $p -Hepsi | Where-Object {
@@ -220,6 +247,10 @@ if (-not $Bolum -or $Bolum -eq 'kavram') {
     Write-Output ''
     Write-Output "Kavram notlari ($(@($safeSonuc.kavram).Count)):"
     foreach ($k in $safeSonuc.kavram) { Write-Output ("  {0}  [{1}{2}]  {3}" -f $k.id, $k.skor, $(if ($null -ne $k.cos) { " cos $($k.cos)" } else { '' }), $k.baslik) }
+    if (@($safeSonuc.arsiv).Count) {
+        Write-Output "Arsivdeki kavramlar ($(@($safeSonuc.arsiv).Count); enjekte edilmez):"
+        foreach ($k in $safeSonuc.arsiv) { Write-Output ("  {0}  [arsiv]  {1}" -f $k.id, $k.baslik) }
+    }
 }
 if (-not $Bolum -or $Bolum -eq 'aktarim') {
     Write-Output ''

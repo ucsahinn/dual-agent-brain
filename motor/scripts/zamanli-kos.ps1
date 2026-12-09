@@ -117,6 +117,16 @@ if ($Komut -eq 'topla-uygula') {
 $sn = [math]::Round($sw.ElapsedMilliseconds / 1000.0, 1)
 Write-BeyinLog -Vault $Vault -Message "[zamanlayici] bitti: $komutTam (kod=$kod, $sn sn) $son"
 Write-BeyinMakbuz -Paths $p -Script 'zamanli' -Outcome $(if ($kod -eq 0) { 'ZAMANLI_OK' } else { 'ZAMANLI_HATA' }) -Reason $Komut -DurationMs $sw.ElapsedMilliseconds -Note "$komutTam kod=${kod}: $son"
+# GECE GERI GETIRME OLCUMU (1.10.8): gom basariyla bittiyse holdout olculur; gerileme
+# doktor uyarisi + engine.log satiri birakir. gom'un kodunu ve diger isleri DEGISTIRMEZ.
+# gom'un log satiri ve makbuzu ONCE yazilir: olcum asilir/duserse gom'un kaydi kaybolmaz
+# (gece-olc kendi zaman asimini da uygular).
+if ($Komut.ToLowerInvariant() -eq 'gom' -and $kod -eq 0 -and $env:BEYIN_GECE_OLC -ne '0') {
+    try {
+        $goB = Join-Path $PSScriptRoot 'gece-olc.ps1'
+        if (Test-Path -LiteralPath $goB -PathType Leaf) { $null = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $goB -Vault $Vault 2>$null | Out-String) }
+    } catch { Write-BeyinLog -Vault $Vault -Message "[zamanlayici] UYARI - gece geri getirme olcumu: $($_.Exception.Message)" }
+}
 # NEDEN: her durumda exit 0 -> Gorev Zamanlayici hep 0x0 gosteriyor, doktor'un LastTaskResult kontrolu
 # yapisal olarak hic tetiklenmiyordu; betik duzeyi hatalar (ZAMANLI_HATA) yalniz makbuzda kaliyordu.
 # Cocugun kodu aynen doner (firlatmaz). RestartCount yok, MultipleInstances=IgnoreNew -> tekrar firtinasi olmaz.

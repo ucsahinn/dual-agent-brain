@@ -154,6 +154,8 @@ BAKIM
   arsivle [gun]    Eski gunluk loglari 90-archive'a tasi (varsayilan 90 gun)
   bahcivan [gun]   Kavram/skill/betik kullanim raporu: canli, uyuyor, olu-aday (kuru)
   bahcivan-uygula  Olu aday kavramlari 90-archive'a tasi (makbuz kapsami dolmadan tasimaz)
+  konsolide        Guncelleme katla / yakin cift birlestir / emekli (kuru); -Uygula model cagirir, -Is, -EnFazla, -Json
+  telafi           Kacirilan gece zincirini (derle..maliyet) bir kez kos (kuru); -Uygula, -EsikSaat, -Json
   copcu            Disk copcusu: repolardaki yok sayilan cikti klasorlerini olc (kuru); -Kok, -MinMB
   copcu-uygula     Kapilardan gecenleri KALICI sil (-CopKutusu: geri donusum kutusu)
   gom              Kavram notlarini bge-m3 ile gom (vektor geri getirme; Ollama gerekir; -Zorla)
@@ -806,6 +808,16 @@ switch ($KomutN) {
     { $_ -in @('denetle', 'lint') } {
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-mincos', '-enfazla') -Bayrak @('-derin', '-json') -Slot 0
         Cagir 'denetle.ps1' @($a.Gecen)
+    }
+    'konsolide' {
+        # Varsayilan KURU (plan). -Uygula model cagirir (gunluk butceden duser); hicbir not silinmez.
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-is', '-enfazla', '-minguncelleme', '-emekligun', '-model') -Bayrak @('-uygula', '-json') -Slot 0
+        Cagir 'konsolide.ps1' @($a.Gecen)
+    }
+    'telafi' {
+        # Varsayilan KURU (karar + plan). -Uygula kacirilan gece zincirini kilit altinda bir kez kosar.
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-esiksaat', '-yakinsaat') -Bayrak @('-uygula', '-json') -Slot 0
+        Cagir 'telafi.ps1' @($a.Gecen)
     }
     { $_ -in @('arsivle', 'archive') } {
         # beyin arsivle [gun]: ondeki sayi -GunSayisi'na baglanir (arsivle.ps1'in

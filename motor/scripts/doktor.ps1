@@ -2107,6 +2107,17 @@ try {
     }
 } catch { }
 } else { $script:DoktorOzetDisi.Add('geri getirme olcumu') }
+# GECE GERILEME (1.10.8): gece-olc.ps1 (gom'den sonra) yazar; doktor yalniz okur. 7 gunden eski kayit sayilmaz.
+try {
+    $grF = Join-Path $p.ScrState 'geri-getirme-gerileme.json'
+    if (Test-Path -LiteralPath $grF -PathType Leaf) {
+        $gr = Get-Content -LiteralPath $grF -Raw -Encoding UTF8 | ConvertFrom-Json
+        $grYas = [int]((Get-Date) - [datetime]::Parse([string]$gr.ts, [Globalization.CultureInfo]::InvariantCulture)).TotalDays
+        $grVar = ([bool]$gr.gerileme -and $grYas -le 7)
+        Add-Row 'geri getirme gerilemesi' (-not $grVar) "gece olcumu $grYas gun once: $([string]$gr.neden)" `
+            $(if ($grVar) { 'beyin geri-getirme-olc ile bak; son motor/indeks degisikligini incele (diger gece isleri engellenmedi)' } else { '' })
+    }
+} catch { }
 
 # ============================================================================
 # ZAMANLANMIS GOREVLER  (Faz 5D, 2026-09-15)
@@ -2694,7 +2705,7 @@ try {
 try {
     $bkD = Get-BeyinBakimUyarisi -Paths $p
     Add-Row 'bakim zamanlamasi' (-not $bkD) $(if ($bkD) { $bkD -replace '^\[Hafiza\] UYARI bakim: ', '' } else { 'yedek <= 7 gun, derleme <= 26 saat' }) `
-        $(if ($bkD) { 'beyin yedek / beyin zamanla (gorevler kosmuyorsa: StartWhenAvailable, makine uykuda mi?)' } else { '' })
+        $(if ($bkD) { 'beyin yedek / beyin zamanla (gorevler kosmuyorsa: makine gece yeniden basladi ya da oturum kapaliydi mi? telafi: motor\scripts\telafi.ps1 -Uygula; beyin-telafi gorevi oturum acilisinda/kilit acilisinda bunu kendisi yapar)' } else { '' })
 } catch { }
 
 # ============================================================================

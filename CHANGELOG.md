@@ -21,6 +21,20 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.10.11 - 2026-12-10 - codex-kanal inceleme duzeltmeleri, rol uyarisi
+
+- **Hata olayi maskeleme.** Codex hata olaylari JSON'a yazilmadan once maskelenir; Bearer token kayda sizmaz.
+- **Yan etkiden sonra yeniden deneme yok.** Bir arac cagrisi (mcp_tool_call dahil) yan etki biraktiysa ayni istem tekrar calistirilmaz.
+- **Kesin tavan** bosta kalma sinirina yukseltilmez.
+- **Yazilabilirlik on kontrolu** calisma klasorunun kendisini sinar.
+- **Rollout yoklamasi** hata verirse dogrulanmis canli sonuc korunur (`belirsiz`).
+- **Kota hatasi** yalniz son JSONL olayinda gecse de dogru siniflanir.
+- **Ozetler** kesilmeden once tam metin uzerinden maskelenir.
+- **Git disi klasorlerde** ilerleme dosya sistemi imzasiyla izlenir; kaybolan dosya imzayi bozmaz.
+- **CLIXML** isaretcisi buyuk/kucuk harften bagimsiz bulunur.
+- **`beyin codex ac`** `-Rol` verilmezse uyarir.
+- Kanal testleri 110/110; 11 duzeltmenin her biri icin eski kodda dusen bir test var.
+
 ## 1.10.10 - 2026-12-10 - codex-kanal guvenilirlik, kota/konsolide duzeltmeleri, komut onerisi
 
 - **codex-kanal ilerleme tabanli zaman asimi.** `Timeout` artik bosta kalma suresi (ilerleme yoksa); yeni `MaxTimeout`

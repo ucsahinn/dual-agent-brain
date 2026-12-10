@@ -41,8 +41,10 @@ Describe 'G11 progress-based turn timeout' {
  It 'enforces the hard ceiling even with steady progress' {
   $work=Join-Path $TestDrive 'w4';New-Item -ItemType Directory $work|Out-Null
   $shim=New-KanalTestShim $work "setInterval(()=>console.log(JSON.stringify({type:'item.started',item:{type:'reasoning'}})),500);"
-  $ctx=New-KanalTestContext $work $shim;$ctx.Timeout=5;$ctx.MaxTimeout=3
+  $ctx=New-KanalTestContext $work $shim;$ctx.Timeout=12;$ctx.MaxTimeout=3
   $r=Submit-KanalTurn $ctx -Proje $work -Metin 'ceiling';$r.Status|Should Be 'failed';$r.TimeoutKind|Should Be 'ceiling'
+  # idle limit (12s) > ceiling (3s): the ceiling must not be raised to the idle limit
+  $r.DurationSeconds -lt 10|Should Be $true
  }
 }
 Describe 'G16 classified errors, stale locks, recovery reason' {
@@ -164,5 +166,83 @@ Describe 'Review fixes: classification, git probes, preflight probe' {
  It 'stops the worker before taking the timeout snapshot' {
   $src=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'core.ps1'))
   $src.IndexOf('ChannelJob.Dispose()') | Should BeLessThan $src.IndexOf('(Get-KanalWorktreeState $Record.Project)')
+ }
+}
+Describe 'Review round 2 fixes' {
+ BeforeEach { Mock Get-KanalCapacity { @{onerilen=8} };Mock Get-KanalTeamCount {0};Mock Get-KanalDelivery { @{Status='yutuldu'} } }
+ It 'masks error events before JSON escaping can hide a Bearer token' {
+  $work=Join-Path $TestDrive 'm1';New-Item -ItemType Directory $work|Out-Null
+  $shim=New-KanalTestShim $work "console.log(JSON.stringify({type:'error',message:'Authorization: Bearer\n'+'A'.repeat(30)}));process.exit(1);"
+  $ctx=New-KanalTestContext $work $shim
+  $r=Submit-KanalTurn $ctx -Proje $work -Metin 'x';$r.Status|Should Be 'failed'
+  $ev=[IO.File]::ReadAllText((Join-Path (Join-Path $ctx.State $r.Id) 'events.jsonl'))
+  $ev|Should Not Match ('A'*30);($r.Error+$r.ErrorDetail)|Should Not Match ('A'*30)
+ }
+ It 'does not replay a prompt after a successful MCP call even if setup then fails' {
+  Mock Start-Sleep {}
+  $work=Join-Path $TestDrive 'm2';New-Item -ItemType Directory $work|Out-Null
+  $shim=New-KanalTestShim $work "console.log(JSON.stringify({type:'item.completed',item:{type:'mcp_tool_call',status:'completed'}}));console.error('setup refresh had errors');process.exit(9);"
+  $r=Submit-KanalTurn (New-KanalTestContext $work $shim) -Proje $work -Metin 'x'
+  $r.Status|Should Be 'failed';$r.Attempts|Should Be 1
+ }
+ It 'keeps the live result when the rollout probe throws' {
+  Mock Get-KanalDelivery { throw 'rollout unreadable' }
+  $work=Join-Path $TestDrive 'm3';New-Item -ItemType Directory $work|Out-Null
+  $shim=New-KanalTestShim $work "done();"
+  $r=Submit-KanalTurn (New-KanalTestContext $work $shim) -Proje $work -Metin 'x'
+  $r.Status|Should Be 'completed';$r.Delivery.RolloutStatus|Should Be 'belirsiz'
+ }
+ It 'classifies a quota error carried only by the last JSONL error event' {
+  $work=Join-Path $TestDrive 'm4';New-Item -ItemType Directory $work|Out-Null
+  $shim=New-KanalTestShim $work "console.log(JSON.stringify({type:'error',message:'You exceeded your current quota'}));process.exit(1);"
+  $r=Submit-KanalTurn (New-KanalTestContext $work $shim) -Proje $work -Metin 'x'
+  $r.ErrorKind|Should Be 'usage-limit'
+ }
+ It 'masks the summary before truncating it' {
+  Mock Test-KanalCatalogHandoff { $false }
+  Mock Invoke-KanalProcess { @{SessionId='11111111-1111-4111-8111-111111111111';Answer=('x'*226+' sk-'+('Q'*32)+' tail')} }
+  $work=Join-Path $TestDrive 'm5';New-Item -ItemType Directory $work|Out-Null
+  $r=Submit-KanalTurn (New-KanalTestContext $work (New-KanalTestShim $work 'done();')) -Proje $work -Metin 'x'
+  $r.Summary|Should Not Match 'sk-Q'
+ }
+ It 'masks the error message before truncating it to the summary length' {
+  Mock Test-KanalCatalogHandoff { $false }
+  Mock Invoke-KanalProcess { throw ('x'*106+' sk-'+('Q'*32)+' tail') }
+  $work=Join-Path $TestDrive 'm6';New-Item -ItemType Directory $work|Out-Null
+  $ctx=New-KanalTestContext $work (New-KanalTestShim $work 'done();')
+  try { Submit-KanalTurn $ctx -Proje $work -Metin 'x' | Out-Null } catch { }
+  $rec=Get-ChildItem $ctx.State -Filter 'CK-*.json' -Recurse | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+  $rec.Error|Should Not BeNullOrEmpty
+  $rec.Error|Should Not Match 'sk-Q'
+ }
+ Context 'vanishing file' {
+  It 'skips a file that vanishes between git status and stat' {
+   $work=Join-Path $TestDrive 'vz';New-Item -ItemType Directory $work|Out-Null;& git -C $work init -q 2>$null
+   Mock Invoke-KanalGit { "?? gone.txt`0?? here.txt`0" }
+   [IO.File]::WriteAllText((Join-Path $work 'here.txt'),'a')
+   Mock Get-Item { throw 'vanished' } -ParameterFilter { $LiteralPath -like '*here.txt' }
+   { Get-KanalWorktreeSignature $work } | Should Not Throw
+   (Get-KanalWorktreeSignature $work)|Should Match 'gone.txt'
+  }
+ }
+ It 'falls back to a filesystem signature outside a git repository' {
+  $work=Join-Path $TestDrive 'ng';New-Item -ItemType Directory $work|Out-Null
+  $s0=Get-KanalWorktreeSignature $work;$s0|Should Not BeNullOrEmpty
+  [IO.File]::WriteAllText((Join-Path $work 'new.txt'),'abc')
+  (Get-KanalWorktreeSignature $work)|Should Not Be $s0
+ }
+ It 'finds the CLIXML marker case-insensitively with a single index' {
+  $c=Clear-KanalStderr ("pre`n#< clixml`n"+'<Objs Version="1.1.0.1"><S S="Error">boom_x000D__x000A_</S></Objs>')
+  $c|Should Not Match 'clixml';$c|Should Match 'boom'
+  Clear-KanalStderr 'plain text'|Should Be 'plain text'
+ }
+ It 'probes the worktree itself, not the git dir' {
+  $work=Join-Path $TestDrive 'ro';New-Item -ItemType Directory $work|Out-Null;& git -C $work init -q 2>$null
+  $ctx=New-KanalContext $repo
+  $rec=[pscustomobject]@{CodexLaunch=@{command='x';args=@()};Sandbox='workspace-write';WindowsSandbox='elevated';Project=$work}
+  $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name
+  & icacls $work /deny ($me+':(WD,AD)') | Out-Null
+  try{$res=Test-KanalPreflight $ctx $rec}finally{& icacls $work /remove:d $me | Out-Null}
+  $res.Ok|Should Be $false;$res.Reason|Should Be 'worktree-not-writable'
  }
 }

@@ -8,9 +8,11 @@ function Clear-KanalStderr([string]$Text) {
     # PowerShell serializes error streams as "#< CLIXML" + <Objs> XML when a
     # child runs non-interactively; keep only the human readable error text.
     $Text = ConvertTo-KanalLf $Text
-    if ($Text -notmatch '#< CLIXML') { return $Text }
-    $before = $Text.Substring(0, $Text.IndexOf('#< CLIXML'))
-    $rest = $Text.Substring($Text.IndexOf('#< CLIXML') + 9)
+    $marker = '#< CLIXML'
+    $idx = $Text.IndexOf($marker, [StringComparison]::OrdinalIgnoreCase)
+    if ($idx -lt 0 -or ($idx + $marker.Length) -gt $Text.Length) { return $Text }
+    $before = $Text.Substring(0, $idx)
+    $rest = $Text.Substring($idx + $marker.Length)
     # Several <Objs> blocks may follow (errors, then progress records).
     $parts = New-Object Collections.Generic.List[string]
     foreach ($m in [regex]::Matches($rest, '(?s)<S S="Error">(.*?)</S>')) {
@@ -71,10 +73,21 @@ function Get-KanalWorktreeState([string]$Directory) {
     } catch { $state.Reason = 'capture-failed' }
     return $state
 }
+function Get-KanalFileSystemSignature([string]$Directory) {
+    # Fallback for non-git directories: bounded count + newest mtime + total size.
+    try {
+        $count = 0; $ticks = [long]0; $bytes = [long]0
+        foreach ($f in (Get-ChildItem -LiteralPath $Directory -Recurse -File -Force -ErrorAction SilentlyContinue | Select-Object -First 5000)) {
+            $count++; $bytes += $f.Length
+            if ($f.LastWriteTimeUtc.Ticks -gt $ticks) { $ticks = $f.LastWriteTimeUtc.Ticks }
+        }
+        return "fs:$count;$ticks;$bytes"
+    } catch { return '' }
+}
 function Get-KanalWorktreeSignature([string]$Directory) {
     # Cheap file-activity fingerprint: porcelain list + mtimes of changed files.
     $status = Invoke-KanalGit $Directory @('status', '--porcelain', '-z', '--untracked-files=all')
-    if ($null -eq $status) { return '' }
+    if ($null -eq $status) { return (Get-KanalFileSystemSignature $Directory) }
     $sig = New-Object Text.StringBuilder
     [void]$sig.Append($status)
     $entries = $status.Split([char]0); $count = 0
@@ -84,7 +97,8 @@ function Get-KanalWorktreeSignature([string]$Directory) {
         if ($e[0] -eq 'R' -or $e[0] -eq 'C' -or $e[1] -eq 'R' -or $e[1] -eq 'C') { $i++ }  # next entry is the origin path
         $count++
         $f = Join-Path $Directory $e.Substring(3)
-        if (Test-Path -LiteralPath $f -PathType Leaf) { [void]$sig.Append((Get-Item -LiteralPath $f).LastWriteTimeUtc.Ticks) }
+        # A file can vanish between status and stat; skip it rather than fail the probe.
+        try { if (Test-Path -LiteralPath $f -PathType Leaf) { [void]$sig.Append((Get-Item -LiteralPath $f -ErrorAction Stop).LastWriteTimeUtc.Ticks) } } catch { }
     }
     return $sig.ToString()
 }
@@ -135,7 +149,8 @@ function Test-KanalPreflight($Context, $Record) {
     if ($sandbox -ne 'read-only') {
         $probe = $null
         try {
-            $probe = Join-Path (Get-KanalProbeDirectory $project) ('.beyin-preflight-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            # Probe the real worktree: the git dir or temp can be writable while the worktree is not.
+            $probe = Join-Path $project ('.beyin-preflight-' + [guid]::NewGuid().ToString('N') + '.tmp')
             [IO.File]::WriteAllText($probe, 'x')
         }
         catch { return (& $fail 'worktree-not-writable' $_.Exception.Message) }

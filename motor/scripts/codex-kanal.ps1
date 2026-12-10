@@ -47,7 +47,7 @@ try {
         }
         'sema' { if($Uret){Export-KanalSchema $ctx|ConvertTo-Json -Depth 10}else{Get-KanalSchemaStatus $ctx|ConvertTo-Json -Depth 10} }
         'sunucu' { Run-KanalBridgeHost $ctx $Id }
-        'ac' { Open-KanalBridge $ctx $Proje $Rol | ConvertTo-Json -Depth 12 }
+        'ac' { if(-not $Rol){[Console]::Error.WriteLine('Uyari: -Rol verilmedi; kanal kaydi rolsuz acilir (is icin -Rol agentchef:<rol>).')}; Open-KanalBridge $ctx $Proje $Rol | ConvertTo-Json -Depth 12 }
         {$_ -in @('sor','steer','interrupt','onay','tetikle','limitler')} {
             if($Komut -eq 'sor'){$owned=Read-KanalRecord $ctx $Id;$Metin=(New-KanalCompiledPrompt $ctx $owned.RoleText (New-KanalBrief $Metin $owned.Project)).Text}
             Send-KanalBridge $ctx $Id $Komut $Metin $Istek $Karar -Background:$Arkaplan | ConvertTo-Json -Depth 12

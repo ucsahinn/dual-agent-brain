@@ -95,17 +95,9 @@ if (-not $devam) {
     } | Out-Null
 }
 Clear-BeyinStaleClaims -Paths $p -OlderThanDays 7
-# Teslim isaretleri (handoff-teslim\<oturum>): 14 gunden eski oturum klasorleri silinir.
-# handoff-anlik (2026-10-07 ilk surum, yerini handoff-teslim aldi) tamamen kaldirilir.
-try {
-    $hTeslim = Join-Path $p.ScrState 'handoff-teslim'
-    if (Test-Path -LiteralPath $hTeslim) {
-        Get-ChildItem -LiteralPath $hTeslim -Directory -ErrorAction SilentlyContinue |
-            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-14) } | ForEach-Object { [IO.Directory]::Delete($_.FullName, $true) }
-    }
-    $hAnlikEski = Join-Path $p.ScrState 'handoff-anlik'
-    if (Test-Path -LiteralPath $hAnlikEski) { [IO.Directory]::Delete($hAnlikEski, $true) }
-} catch { }
+# Oturum durumu (E22, 2026-12-10): teslim isaretleri (handoff-teslim\<oturum>) ve
+# prompt-counter oturum dosyalari (hooks\.state\sessions) 7 gunden eskiyse silinir.
+Clear-BeyinOturumDurumu -Paths $p -Vault $vault -Gun 7
 
 # --- TAKIM ISCISI KAYDI (2026-10-12): oturum kimligi -> kart eslemesi (maliyet kart basina
 #     jeton icin; motorun bildirdigi codexThreadId ile birlikte, gozlem kazanir). Toparlama
@@ -669,7 +661,7 @@ try {
     # -Isci (v3, 2026-10-12): isci yalniz kendi kartina adresli mesaji alir; sef toWorker'li mesaji almaz.
     # CANLI UYANDIRMA onerisi (2026-10-19): Claude oturumu Monitor araciyla dinleyiciyi baslatirsa yeni aktarim
     # geldigi anda uyanir (aktar tek basina yalniz bir sonraki arac/mesajda teslim edilir).
-    if ($akAjan -eq 'claude' -and -not $isciMod) { $parts.Add('[Hafiza] Canli aktarim: kurulum ve kullanim ayrintilari vault/kurulum/KILAVUZ.md icinde.') }
+    # C17 (2026-12-10): 'Canli aktarim: ... KILAVUZ.md' sabit satiri kaldirildi - CLAUDE.md zaten KILAVUZ'a yonlendiriyor.
     # TTL (1.10.7): 7 gunden (devir 3) eski acik aktarim enjekte edilmez; `beyin aktar` hepsini gosterir.
     $akAcik = @(Get-BeyinHandoffAcik -Paths $p -Kime $akAjan -Proje $akProje -KonumProje (Get-BeyinProjectLeaf -Path $cwd -Paths $p) -Isci $ssTakimKart -OturumKey $st.key -TtlGun 7)
     $akGorulen = @(@($st.seenHandoff) + @(Get-BeyinTeslimEdilen -Paths $p -SessionKey $st.key))
@@ -1213,7 +1205,7 @@ $ssHepKorunan = { param($x) $x.StartsWith('[Hafiza: Kosu isaretcisi') -or $x.Sta
 if ($hook.source -eq 'compact') {
     $ssKorunan = @($parts | Where-Object { & $ssHepKorunan ([string]$_) })
     $parts.Clear()
-    $parts.Add('[Hafiza] Sikistirma sonrasi toparlanma: aktif hedefi ve son durumu vault/80-memory/current-context.md ile 86-compiled/son-durum.md dosyalarindan oku; acik isi kullaniciya sorarak surdur.')
+    $parts.Add('[Hafiza] Sikistirma sonrasi toparlanma: hedef ve son durum 80-memory/current-context.md + 86-compiled/son-durum.md.')
     foreach ($x in $ssKorunan) { $parts.Add([string]$x) }
     $dusenler.Clear()
 }

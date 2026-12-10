@@ -1903,6 +1903,30 @@ function Set-BeyinByteMark {
     Write-BeyinText -Path $f -Text $json
 }
 
+# E22 (2026-12-10): oturum basina durum temizligi. Teslim isaretleri ve prompt-counter oturum
+# dosyalari 7 gunden eskiyse silinir; eski handoff-anlik klasoru tamamen kaldirilir. Hata sessiz.
+function Clear-BeyinOturumDurumu {
+    param($Paths, [string]$Vault, [int]$Gun = 7)
+    $sinir = (Get-Date).AddDays(-$Gun)
+    try {
+        $hTeslim = Join-Path $Paths.ScrState 'handoff-teslim'
+        if (Test-Path -LiteralPath $hTeslim) {
+            Get-ChildItem -LiteralPath $hTeslim -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTime -lt $sinir } | ForEach-Object { try { [IO.Directory]::Delete($_.FullName, $true) } catch { } }
+        }
+        $hAnlikEski = Join-Path $Paths.ScrState 'handoff-anlik'
+        if (Test-Path -LiteralPath $hAnlikEski) { [IO.Directory]::Delete($hAnlikEski, $true) }
+    } catch { }
+    try {
+        $oDir = Join-Path $Vault 'motor\hooks\.state\sessions'
+        if (Test-Path -LiteralPath $oDir) {
+            Get-ChildItem -LiteralPath $oDir -File -Filter '*.json' -ErrorAction SilentlyContinue |
+                # Oturum dosyalari 14 gun: Clear-BeyinStaleSessions politikasi (Codex thread'leri haftalarca yasar)
+                Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-14) } | ForEach-Object { try { [IO.File]::Delete($_.FullName) } catch { } }
+        }
+    } catch { }
+}
+
 function Clear-BeyinStaleClaims {
     # claims\*.lock dosyalari hicbir zaman silinmiyordu: Enter-BeyinClaim
     # yaratiyor, kilit surec olunce SERBEST kaliyor ama dosya diskte kaliyor.
@@ -2723,6 +2747,15 @@ function Test-BeyinModelAuth {
             return @{ Ok = $ok; Kesin = $kesin; Backend = 'codex'; Detay = $(if ($ok) { 'oturum acik' } else { 'oturum yok (codex login status)' }) }
         }
     } catch { return @{ Ok = $false; Kesin = $false; Backend = $b; Detay = "kontrol hatasi: $($_.Exception.Message)" } }
+}
+
+# E42 (2026-12-10): metindeki goreli tarih ifadelerini dondurur (kucuk harf, tekil). Bos dizi = temiz.
+function Get-BeyinGoreliTarih {
+    param([string]$Text)
+    if (-not $Text) { return @() }
+    $re = '(?i)(?<![\p{L}])(d[uü]n|bug[uü]n|yar[ıi]n|[oö]b[uü]r g[uü]n|ge[cç]en (hafta|ay)|bu (hafta|sabah|ak[sş]am)|yesterday|today|tomorrow|last week)(?![\p{L}])'
+    $m = [regex]::Matches($Text, $re)
+    return @($m | ForEach-Object { $_.Value.ToLowerInvariant() } | Select-Object -Unique)
 }
 
 function Test-BeyinOzetBicimi {

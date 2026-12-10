@@ -13,13 +13,19 @@ const sessionsDir = path.join(stateDir, 'sessions');
 const env = process.env;
 const startedAt = process.hrtime.bigint();
 
-function failOnce() {
+// E21: never read engine.log back; rate-limit with a small stamp file (one line per 10 min)
+// so later errors are still recorded and the hook cost stays constant as the log grows.
+function failOnce(detail = '') {
   try {
-    const p = path.join(vault, 'motor', 'scripts', '.state', 'engine.log');
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    const marker = 'prompt-counter Node error';
-    const old = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
-    if (!old.includes(marker)) fs.appendFileSync(p, `${new Date().toISOString()} ${marker}\n`, 'utf8');
+    const dir = path.join(vault, 'motor', 'scripts', '.state');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = path.join(dir, 'prompt-counter-error.stamp');
+    let last = 0;
+    try { last = fs.statSync(stamp).mtimeMs; } catch { /* first error */ }
+    if (Date.now() - last < 600000) return;
+    fs.writeFileSync(stamp, '', 'utf8');
+    const msg = String(detail).replace(/[\r\n]+/g, ' ').slice(0, 200);
+    fs.appendFileSync(path.join(dir, 'engine.log'), `${new Date().toISOString()} prompt-counter Node error${msg ? ': ' + msg : ''}\n`, 'utf8');
   } catch { /* hook must never block the prompt */ }
 }
 
@@ -45,7 +51,7 @@ function runPowerShell(raw) {
     env: { ...env, BEYIN_PROMPT_COUNTER_FAST_FALLBACK: '1' },
   });
   if (result.stdout) process.stdout.write(result.stdout);
-  if (result.error || result.status !== 0) failOnce();
+  if (result.error || result.status !== 0) failOnce(result.error ? `ps ${result.error.code || 'error'}` : `ps exit ${result.status}`);
   recordTiming({ fallback: true, fallbackMs: Math.round(Number(process.hrtime.bigint() - fallbackStart) / 1e6) });
 }
 
@@ -260,7 +266,7 @@ function fileTicks(file) {
   return 621355968000000000n + fs.statSync(file, { bigint: true }).mtimeNs / 100n;
 }
 
-try { await main(); } catch { failOnce(); }
+try { await main(); } catch (e) { failOnce(e && e.name); }
 // An aborted embed fetch can leave undici's connect attempt referenced for its
 // 10 s connect timeout; the hook's work is done, so flush stdout and exit now.
 process.stdout.write('', () => process.exit(0));

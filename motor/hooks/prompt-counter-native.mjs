@@ -42,7 +42,7 @@ export function getConcepts(vault) {
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.md')).map(f => path.join(dir, f));
   if (!files.length) return [];
   let newest = 0n; for (const f of files) { try { const ticks = mtimeTicks(f); if (ticks > newest) newest = ticks; } catch {} }
-  const stamp = `v3-heading-${files.length}-${newest}`;
+  const stamp = `v4-gecerlilik-${localDate(new Date())}-${files.length}-${newest}`;
   try { const c = JSON.parse(fs.readFileSync(cache, 'utf8')); if (c.parmak === stamp && c.items) return c.items; } catch {}
   const items = [];
   for (const f of files) try {
@@ -50,8 +50,12 @@ export function getConcepts(vault) {
     const title = first.match(/^title:\s*"?([^"\r\n]+)"?\s*$/m)?.[1]?.trim() || first.match(/^#\s+(.+)$/m)?.[1]?.trim() || path.basename(f, '.md');
     const tail = first.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
     const body = tail.split(/\r?\n/).map(x => x.trim()).find(x => x && !x.startsWith('#') && !x.startsWith('---')) || '';
+    // E34: gecerlilik - superseded/invalid ya da gecmis invalid_at not geri getirmeye girmez.
+    if (/^status:\s*"?(superseded|invalid)/m.test(first)) continue;
+    const ia = first.match(/^invalid_at:\s*"?(\d{4}-\d\d-\d\d)/m)?.[1];
+    if (ia && ia <= localDate(new Date())) continue;
     const updated = first.match(/^updated:\s*"?(\d{4}-\d\d-\d\d)/m)?.[1] || '';
-    const txt = all.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replace(/^##\s*[Iiİı]lgili notlar\s*\r?\n[\s\S]*?(?=^#{1,6}\s+\S|$)/m, '');
+    const txt = all.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replace(/^##\s*[Iiİı]lgili notlar\s*\r?\n[\s\S]*?(?=^#{1,6}\s+\S|$)/m, '').replace(/^\s*Gecersiz \(\d{4}-\d\d-\d\d\):.*$/gm, '');
     items.push({ dosya: path.basename(f), baslik: title, guncel: updated, ozet: body.slice(0, 240), bterim: terms(title + ' ' + path.basename(f, '.md')), gterim: terms(body), parcalar: txt.split(/^#{1,6}\s+.*$/m).map(terms).map(terim => ({terim})).filter(x => x.terim.length) });
   } catch {}
   // PowerShell owns this derived cache's byte representation. Node keeps the
@@ -191,10 +195,14 @@ export function withFileLock(lockFile, fn, timeoutMs = 2000) {
   if (lfd === undefined) return false;
   try { fn(); return true; } finally { try { fs.closeSync(lfd); fs.unlinkSync(nl); } catch {} }
 }
+export function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 export function appendReceipt(vault, row) {
-  // Write-BeyinMakbuz ile ayni JSONL semasi; gun Europe/Istanbul (yerel) tarihidir.
+  // Write-BeyinMakbuz ile ayni JSONL semasi. E20 (2026-12-10): gun, PowerShell (Get-Date) ile
+  // ayni tek kaynaktan, makinenin YEREL tarihinden alinir; sabit saat dilimi yok.
   const dir = path.join(vault, 'motor', 'scripts', '.state', 'makbuz');
-  const d = new Date(); const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const d = new Date(); const date = localDate(d);
   const value = { v: 1, ts: d.toISOString(), script: row.script, src: row.src || process.env.BEYIN_KAYNAK || (process.env.BEYIN_AGENT ? 'hook' : 'cli'), agent: row.agent || '', model: '', key: row.key || '', reason: row.reason || '', outcome: row.outcome || '', ms: row.ms || 0, budget: 0, files: [], concepts: row.concepts || [], note: String(row.note || '').slice(0, 300) };
   return withFileLock(path.join(dir, 'makbuz.lock'), () => fs.appendFileSync(path.join(dir, `${date}.jsonl`), JSON.stringify(value) + '\n', 'utf8'));
 }

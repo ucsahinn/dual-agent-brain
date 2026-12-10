@@ -451,7 +451,8 @@ function Get-BeyinConceptIndex {
     $enYeni = ($dosyalar | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc.Ticks
     # 'v2-' (2026-10-05): terimler artik ek soyucudan geciyor ve 'guncel' alani
     # eklendi; eski onbellek ayni parmak iziyle bayat kalirdi.
-    $parmak = "v3-heading-$($dosyalar.Count)-$enYeni"
+    # Tarih damgasi: invalid_at gun donunce onbellek gecersizlesir (review #4)
+    $parmak = "v4-gecerlilik-$((Get-Date).ToString('yyyy-MM-dd'))-$($dosyalar.Count)-$enYeni"
     # UZANTI '.dat', '.json' DEGIL (2026-09-11).
     #
     # brain-cli vault'taki .json dosyalarini sema denetiminden geciriyor ve
@@ -503,6 +504,11 @@ function Get-BeyinConceptIndex {
             # TAZELIK (2026-10-05, hafiza-os kaynak-bagi fikrinin ucuz hali): notun
             # 'updated' gunu enjeksiyon satirina yazilir; model eski bilgiyi
             # guncel karardan ayirabilsin.
+            # E34 (2026-12-10): GECERLILIK. status superseded/invalid ya da gecmis invalid_at
+            # tasiyan not geri getirmeye girmez; govdedeki 'Gecersiz (YYYY-MM-DD):' satirlari parcalara girmez.
+            if ($metin -match '(?m)^status:\s*"?(superseded|invalid)') { continue }
+            $mia = [regex]::Match($metin, '(?m)^invalid_at:\s*"?(\d{4}-\d{2}-\d{2})')
+            if ($mia.Success -and $mia.Groups[1].Value -le (Get-Date).ToString('yyyy-MM-dd')) { continue }
             $guncel = ''
             $mu = [regex]::Match($metin, '(?m)^updated:\s*"?(\d{4}-\d{2}-\d{2})')
             if ($mu.Success) { $guncel = $mu.Groups[1].Value }
@@ -510,6 +516,7 @@ function Get-BeyinConceptIndex {
             if ($f.Length -le 1MB) {
                 $body = [IO.File]::ReadAllText($f.FullName) -replace '(?s)\A\uFEFF?---\r?\n.*?\r?\n---\r?\n', ''
                 $body = [regex]::Replace($body, $script:BeyinIlgiliBolumRx, '', $script:BeyinRxCIMS)
+                $body = [regex]::Replace($body, '(?m)^\s*Gecersiz \(\d{4}-\d{2}-\d{2}\):.*$', '')
                 $chunkTerms = @(Split-BeyinHeadingChunks -Text $body | ForEach-Object { [pscustomobject]@{ terim=@(Get-BeyinKelimeler -Text $_) } })
             }
             $items.Add([pscustomobject]@{

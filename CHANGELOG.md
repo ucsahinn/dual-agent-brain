@@ -21,6 +21,19 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.10.10 - 2026-12-10 - codex-kanal guvenilirlik, kota/konsolide duzeltmeleri, komut onerisi
+
+- **codex-kanal ilerleme tabanli zaman asimi.** `Timeout` artik bosta kalma suresi (ilerleme yoksa); yeni `MaxTimeout`
+  (3600 sn) kesin tavan, `ProgressProbeSeconds` (15 sn) ilerleme yoklamasi. `BEYIN_KANAL_TIMEOUT` ayari korunur.
+  Yeni `guvenilirlik.ps1` + testleri; teslim akisi buna baglandi.
+- **kota:** Acik (Codex'in yazdigi) rollout dosyalari paylasimli okunur, kilitli dosya taramayi dusurmez; suresi
+  gecmis ikincil limit 0 sayilir.
+- **konsolide:** Buyuk not yoksa bos dizi doner (tek ogeye donusme hatasi); `-boyutsiniri` CLI'dan gecer.
+- **Komut onerisi:** Yanlis yazilan komutta (`kotta`, `konsolde`) en yakin komut onerilir; esik ad uzunluguna gore.
+- **Onbellek anahtari** gun degisiminde yenilenir (Node ve PowerShell ayni bicim, parity testi).
+- **compile:** Yakin-kopya kapisinda nadir sozcuk vetosu yalniz oran %5'i asinca; ayni kosuda yazilan notlar da
+  korpusa girer. **Oturum durumu** dosyalari 14 gun tutulur, silme hatalari tek tek yutulur.
+
 ## 1.10.9 - 2026-12-10 - kill guard yanlis pozitifi, aktarim tasmasi, makbuz kaynagi, flush jeton olcumu
 
 - **Kill guard kalan bes kacak bicim kapandi.** Metni uretip calistirma (`echo "claude -p x" | iex`,

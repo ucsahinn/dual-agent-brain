@@ -37,7 +37,8 @@ param(
     [switch]$Json,
     # Test kancasi: model yerine bu betik cagrilir (-Prompt <metin> -Vault <yol>; stdout = cikti).
     # Butce yine sayilir; yalniz testler kullanir.
-    [string]$ModelBetik = ''
+    [string]$ModelBetik = '',
+    [int]$BoyutSiniri = 6000
 )
 if (-not $Vault) { $Vault = if ($env:BEYIN_VAULT) { $env:BEYIN_VAULT } else { Split-Path (Split-Path $PSScriptRoot -Parent) -Parent } }
 $vaultOk = $false
@@ -196,6 +197,9 @@ function Get-KonsolidePrompt([string]$Tur, [string]$Metin) {
 $plan = [ordered]@{ ts = (Get-Date).ToString('o', $inv); uygula = [bool]$Uygula; enFazla = $EnFazla; katla = @(); birlestir = @(); atlanan = @(); emekli = $null; sonuc = @() }
 $butceKalan = $EnFazla
 $notlar = @(Get-ChildItem -LiteralPath $conceptDir -Filter '*.md' -File -ErrorAction SilentlyContinue)
+# E33 (2026-12-10): yumusak boyut siniri. 6K karakteri asan not RAPORLANIR (yazma yok); KATLA adayi
+# degilse elle yogunlastirma ya da bolme adayidir. Sinir: -BoyutSiniri (varsayilan 6000).
+$plan.buyuk = @(@(foreach ($f in $notlar) { $u = 0; try { $u = [IO.File]::ReadAllText($f.FullName).Length } catch { continue }; if ($u -gt $BoyutSiniri) { [pscustomobject]@{ slug = $f.BaseName; karakter = $u } } }) | Sort-Object karakter -Descending)
 
 if ($Is -in @('katla', 'hepsi')) {
     $aday = foreach ($f in $notlar) {
@@ -363,6 +367,7 @@ if ($plan.emekli) {
         if ($plan.emekli.red) { "    RED: $($plan.emekli.red)" }
     }
 }
+if (@($plan.buyuk).Count) { "(d) BUYUK (> $BoyutSiniri karakter, yogunlastirma/bolme adayi): $(@($plan.buyuk).Count)"; foreach ($x in @($plan.buyuk | Select-Object -First 15)) { "    {0,6}  {1}" -f $x.karakter, $x.slug } }
 if (@($plan.atlanan).Count) { ''; 'ATLANAN:'; foreach ($x in $plan.atlanan) { "    $x" } }
 if (@($plan.sonuc).Count) { ''; 'SONUC:'; foreach ($x in $plan.sonuc) { "    $x" } }
 if (-not $Uygula) { ''; "Uygulamak icin: beyin konsolide -Uygula  (en fazla $EnFazla model cagrisi; orijinaller 90-archive\86-compiled\konsolide\$gun\)" }

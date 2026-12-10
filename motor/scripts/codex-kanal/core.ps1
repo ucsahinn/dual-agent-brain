@@ -1,12 +1,13 @@
-. (Join-Path $PSScriptRoot 'surec.ps1')
+﻿. (Join-Path $PSScriptRoot 'surec.ps1')
 . (Join-Path $PSScriptRoot 'gorunum.ps1')
 . (Join-Path $PSScriptRoot 'teslim.ps1')
 . (Join-Path $PSScriptRoot 'profil.ps1')
 . (Join-Path $PSScriptRoot 'ikili.ps1')
 . (Join-Path $PSScriptRoot 'setup-lock.ps1')
+. (Join-Path $PSScriptRoot 'guvenilirlik.ps1')
 function New-KanalContext([string]$Vault) {
     return @{ Vault = $Vault; State = (Join-Path $Vault 'motor/scripts/.state/codex-kanal');
-        Codex = ''; Entry = (Join-Path $Vault 'motor/scripts/codex-kanal.ps1'); Timeout = [int](Get-BeyinAyar 'BEYIN_KANAL_TIMEOUT' '900') }
+        Codex = ''; Entry = (Join-Path $Vault 'motor/scripts/codex-kanal.ps1'); Timeout = [int](Get-BeyinAyar 'BEYIN_KANAL_TIMEOUT' '900'); MaxTimeout = 3600; ProgressProbeSeconds = 15 }  # Timeout = idle; MaxTimeout = hard ceiling
 }
 function Resolve-KanalEngine([string]$Value,[string]$Planned='') {
     if(-not $Value){$Value=$Planned}
@@ -191,6 +192,7 @@ function Start-KanalPowerShell([string]$Code, [string]$Directory, [string]$JobNa
     $info.RedirectStandardInput = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
     $info.StandardErrorEncoding = New-Object Text.UTF8Encoding $false
+    $info.EnvironmentVariables['PYTHONUTF8'] = '1'; $info.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
     $proc = New-Object Diagnostics.Process
     $proc.StartInfo = $info
     # .NET Framework constructs StandardInput with Console.InputEncoding during
@@ -226,7 +228,11 @@ function Invoke-KanalProcess($Context, $Record) {
     try{$proc = Start-KanalPowerShell $code $Record.Project -JobName ('Local\Beyin-'+$Record.Id)}catch{Close-KanalSetupLock $setupLock $Record 'launch-failed';throw}
     try{Register-KanalProcess $Context $Record $proc}catch{Close-KanalSetupLock $setupLock $Record 'registration-failed';Close-KanalPowerShell $proc;throw}
     $stderrTask = $proc.StandardError.ReadToEndAsync() # only a redacted tail is persisted on failure
-    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $watch = [Diagnostics.Stopwatch]::StartNew()   # hard ceiling clock
+    $idle = [Diagnostics.Stopwatch]::StartNew()    # reset on any output/event/file activity
+    $maxTimeout = $(if ($Context.MaxTimeout) { [double]$Context.MaxTimeout } else { 3600 }); if ($maxTimeout -lt $Context.Timeout) { $maxTimeout = [double]$Context.Timeout }
+    $probeEvery = $(if ($Context.ProgressProbeSeconds) { [double]$Context.ProgressProbeSeconds } else { 15 }); $lastProbe = 0.0
+    $lastSignature = Get-KanalWorktreeSignature $Record.Project
     $session = [string]$Record.SessionId; $answer = ''; $complete = $false; $failed = $false; $setupFailed = $false; $setupToolFailed=$false; $successfulItems=0
     try {
         # Windows PowerShell's .NET Framework writer emits a UTF-8 BOM.
@@ -236,10 +242,21 @@ function Invoke-KanalProcess($Context, $Record) {
         $pending = $proc.StandardOutput.ReadLineAsync()
         while ($true) {
             if($setupLock -and $setupWatch.Elapsed.TotalSeconds -ge 60){Close-KanalSetupLock $setupLock $Record 'deadline';$setupLock=$null}
-            if ($watch.Elapsed.TotalSeconds -gt $Context.Timeout) { throw 'Codex turn timed out' }
-            if (-not $pending.Wait(200)) { continue }
+            if ($watch.Elapsed.TotalSeconds -gt $maxTimeout) { $timeoutFailure = New-Object Exception 'Codex turn timed out (hard ceiling reached)'; $timeoutFailure.Data['KanalTimeout'] = 'ceiling'; throw $timeoutFailure }
+            if ($idle.Elapsed.TotalSeconds -gt $Context.Timeout) { $timeoutFailure = New-Object Exception 'Codex turn timed out (no progress)'; $timeoutFailure.Data['KanalTimeout'] = 'idle'; throw $timeoutFailure }
+            if (-not $pending.Wait(200)) {
+                # File activity in the worktree also counts as progress.
+                if ($idle.Elapsed.TotalSeconds - $lastProbe -ge $probeEvery) {
+                    $lastProbe = $idle.Elapsed.TotalSeconds
+                    $signature = Get-KanalWorktreeSignature $Record.Project
+                    if ($signature -ne $lastSignature) { $lastSignature = $signature; $idle.Restart(); $lastProbe = 0.0 }
+                }
+                continue
+            }
+            $idle.Restart(); $lastProbe = 0.0
             $line = $pending.Result
             if ($null -eq $line) { break }
+            $line = ConvertTo-KanalLf $line
             try { $event = $line | ConvertFrom-Json -ErrorAction Stop } catch { throw 'Invalid Codex JSONL event' }
             if($setupLock -and $event.type -in @('item.started','item.completed') -and $event.item.type -in @('command_execution','agent_message')){Close-KanalSetupLock $setupLock $Record 'first-command-or-agent';$setupLock=$null}
             if(Test-KanalToolSetupFailure $event){$setupFailed=$true;$setupToolFailed=$true}
@@ -250,7 +267,7 @@ function Invoke-KanalProcess($Context, $Record) {
                 $session = [string]$event.thread_id
                 $Record.SessionId = $session; Save-KanalRecord $Context $Record
             }
-            if ($event.type -eq 'item.completed' -and $event.item.type -eq 'agent_message') { $answer = [string]$event.item.text }
+            if ($event.type -eq 'item.completed' -and $event.item.type -eq 'agent_message') { $answer = ConvertTo-KanalLf ([string]$event.item.text) }
             if ($event.type -eq 'turn.completed') { $complete = $true }
             if ($event.type -match 'error|warn' -or $event.type -eq 'turn.failed' -or ($event.type -eq 'item.completed' -and ($event.item.status -eq 'failed' -or ($null -ne $event.item.exit_code -and $event.item.exit_code -ne 0)))) {
                 $message=Protect-KanalText $Context ($event|ConvertTo-Json -Compress -Depth 15)
@@ -262,14 +279,14 @@ function Invoke-KanalProcess($Context, $Record) {
             }
             $pending = $proc.StandardOutput.ReadLineAsync()
         }
-        $remaining = [int][math]::Max(1, ($Context.Timeout - $watch.Elapsed.TotalSeconds) * 1000)
-        if (-not $proc.WaitForExit($remaining)) { throw 'Codex turn timed out' }
+        $remaining = [int][math]::Max(1, [math]::Min($Context.Timeout, ($maxTimeout - $watch.Elapsed.TotalSeconds)) * 1000)
+        if (-not $proc.WaitForExit($remaining)) { $timeoutFailure = New-Object Exception 'Codex turn timed out (process did not exit)'; $timeoutFailure.Data['KanalTimeout'] = 'exit'; throw $timeoutFailure }
         $valid=$complete -and $session -and $answer -and (Test-KanalHandoff (ConvertFrom-KanalHandoffJson $answer))
         $Record|Add-Member -NotePropertyName WorkerExit -NotePropertyValue (Get-KanalWorkerExit $proc.ExitCode (Resolve-KanalEngine $Record.Engine 'codex')) -Force
         if($Record.WorkerExit.Kind -eq 'signal'){$failure=New-Object Exception 'Worker interrupted by signal';$failure.Data['KanalSignal']=$true;throw $failure}
         if (-not $valid) {
             [void]$stderrTask.Wait(1000)
-            $tail=$(if($stderrTask.IsCompleted){Protect-KanalText $Context $stderrTask.Result}else{''})
+            $tail=$(if($stderrTask.IsCompleted){Protect-KanalText $Context (Clear-KanalStderr $stderrTask.Result)}else{''})
             if($tail.Length -gt 8192){$tail=$tail.Substring($tail.Length-8192)}
             $Record|Add-Member -NotePropertyName StderrTail -NotePropertyValue $tail -Force
             $Record.Error=($Record.Error+"`n"+$tail).Trim()
@@ -277,17 +294,23 @@ function Invoke-KanalProcess($Context, $Record) {
             throw "Codex failed or returned an incomplete turn (exit $($proc.ExitCode)); raw diagnostics withheld"
         }
         [void]$stderrTask.Wait(1000)
-        $warningTail=$(if($stderrTask.IsCompleted){Protect-KanalText $Context $stderrTask.Result}else{''})
+        $warningTail=$(if($stderrTask.IsCompleted){Protect-KanalText $Context (Clear-KanalStderr $stderrTask.Result)}else{''})
         if($warningTail.Length -gt 8192){$warningTail=$warningTail.Substring($warningTail.Length-8192)}
         if($Record.Error -or $warningTail){$Record|Add-Member -NotePropertyName Warnings -NotePropertyValue (@($Record.Warnings)+@(($Record.Error+"`n"+$warningTail).Trim())) -Force;$Record.Error=''}
         return @{ SessionId = $session; Answer = (Protect-KanalText $Context (ConvertFrom-KanalHandoffJson $answer)) }
     } catch {
         $original=$_.Exception
+        if($original.Data['KanalTimeout']){
+            # Keep the work: record what the worker left in the worktree.
+            $Record|Add-Member -NotePropertyName TimeoutKind -NotePropertyValue ([string]$original.Data['KanalTimeout']) -Force
+        }
         # Finish this owned tree before draining failure diagnostics (also timeout
         # or invalid JSON). Never wait on a still-live stderr pipe indefinitely.
         $proc.ChannelJob.Dispose();[void]$stderrTask.Wait(1000)
+        # Snapshot only after the owned tree is gone so the worker cannot change it mid-capture.
+        if($original.Data['KanalTimeout']){$Record|Add-Member -NotePropertyName WorktreeState -NotePropertyValue (Get-KanalWorktreeState $Record.Project) -Force}
         if($stderrTask.Status -eq 'RanToCompletion'){
-            $tail=Protect-KanalText $Context $stderrTask.Result;if($tail.Length -gt 8192){$tail=$tail.Substring($tail.Length-8192)};$Record|Add-Member -NotePropertyName StderrTail -NotePropertyValue $tail -Force
+            $tail=Protect-KanalText $Context (Clear-KanalStderr $stderrTask.Result);if($tail.Length -gt 8192){$tail=$tail.Substring($tail.Length-8192)};$Record|Add-Member -NotePropertyName StderrTail -NotePropertyValue $tail -Force
             if($tail -match 'setup refresh had errors' -and -not $original.Data['KanalSetupFailure']){$failure=New-KanalSetupFailure;if($successfulItems){$failure.Data['UnsafeRetry']=$true};$Record.Error=($Record.Error+"`n"+$original.Message).Trim();throw $failure}
         }
         throw
@@ -346,6 +369,9 @@ function Complete-KanalTurn($Context, $Record) {
     try {
         $key=$(if($Record.TaskKey){$Record.TaskKey}else{$Record.Project+'|'+$Record.PromptHash})
         $claim=Open-KanalClaim $Context $key
+        $pre=Test-KanalPreflight $Context $Record
+        $Record|Add-Member -NotePropertyName Preflight -NotePropertyValue @{Ok=$pre.Ok;Reason=$pre.Reason;At=[datetime]::UtcNow.ToString('o')} -Force
+        if(-not $pre.Ok){$preFailure=New-Object Exception ('Preflight failed: '+$pre.Reason+' - '+$pre.Detail);$preFailure.Data['KanalPreflight']=$pre.Reason;throw $preFailure}
         while ($true) {
             $Record.Attempts++;$Record.Error='';$Record|Add-Member -NotePropertyName StderrTail -NotePropertyValue '' -Force; Save-KanalRecord $Context $Record
             try {
@@ -377,7 +403,16 @@ function Complete-KanalTurn($Context, $Record) {
         $Record.Status = $(if ($Record.HandoffValid) { 'completed' } else { 'invalid-handoff' })
         $Record.Summary = ($Record.Answer -replace '\s+', ' ').Trim()
         if ($Record.Summary.Length -gt 240) { $Record.Summary = $Record.Summary.Substring(0,240) }
-    } catch { $Record.Status = $(if($_.Exception.Data['KanalSignal']){'interrupted'}else{'failed'}); $Record.Error = Protect-KanalText $Context ($Record.Error+"`n"+$_.Exception.Message+"`n"+$Record.StderrTail).Trim();if($Record.Error.Length -gt 16384){$Record.Error=$Record.Error.Substring($Record.Error.Length-16384)} }
+    } catch {
+        $Record.Status = $(if($_.Exception.Data['KanalSignal']){'interrupted'}else{'failed'})
+        $detail = Protect-KanalText $Context (Clear-KanalStderr ($Record.Error+"`n"+$_.Exception.Message+"`n"+$Record.StderrTail)).Trim()
+        $hint=$(if($_.Exception.Data['KanalTimeout']){'timeout'}elseif($_.Exception.Data['KanalPreflight']){'preflight'}elseif($_.Exception.Data['KanalSignal']){'crash'}else{''})
+        $kind=Get-KanalErrorClass (Clear-KanalStderr ($_.Exception.Message+"`n"+$Record.StderrTail)) $hint   # final message + stderr tail only; not accumulated warnings
+        if($detail.Length -gt 4096){$detail=$detail.Substring($detail.Length-4096)}
+        $Record|Add-Member -NotePropertyName ErrorKind -NotePropertyValue $kind -Force
+        $Record|Add-Member -NotePropertyName ErrorDetail -NotePropertyValue $detail -Force
+        $Record.Error = Protect-KanalText $Context (Format-KanalErrorSummary $kind $_.Exception.Message)
+    }
     finally {
         if($claim){$claim.Dispose()}
         $checkpointDir=Join-Path $Context.State $Record.Id
@@ -425,6 +460,7 @@ function Submit-KanalTurn {
     $admission = Open-KanalLock (Join-Path $Context.State 'admission.lock')
     $turnLock = $null; $record = $null; $carry=''
     try {
+        $null = Remove-KanalStaleLocks $Context
         if ($Id) {
             $null = Read-KanalRecord $Context $Id
             $record = @(Get-KanalRecords $Context | Where-Object { $_.Id -eq $Id })[0]

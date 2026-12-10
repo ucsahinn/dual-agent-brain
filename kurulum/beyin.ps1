@@ -119,6 +119,7 @@ TANI
   geri-getirme-olc Geri getirme holdout olcumu: vektor/kelime rank-1, bos donus; -Dondur fixture uretir, -Esik 0.8
   aktar dinle      Canli uyandirma: yeni aktarim gelince tek satir basar (Claude Code Monitor araciyla baslat:
                    beyin aktar dinle -Kime claude [-Proje x]); tam metni basmaz, hicbir sey yazmaz
+  kota             Kota kapisi: Claude + Codex kota yuzdesi; Codex >= %80 ise isi Claude uzmanina oner. -Esik, -Json.
   kapasite         Canli es zamanli ajan onerisi (bos RAM + commit esigi, tek formul); -Json makine icin.
                    .state\kapasite.json'u tazeler; AgentChef takim kosusu isci sayisini buradan alir
   bekci            Kaynak bekcisi: commit/RAM, bosta oturumlar, yetim doktor, Codex MCP birikimi, disk raporu;
@@ -585,6 +586,11 @@ switch ($KomutN) {
         foreach ($x in $PA) { $tkArg += [string]$x.T }
         Cagir 'takim.ps1' $tkArg
     }
+    { $_ -in @('kota', 'quota') } {
+        # beyin kota [-Esik 80] [-Json] - G06 kota kapisi: Claude + Codex kota, yonlendirme onerisi (salt okuma)
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-esik') -Bayrak @('-json') -Slot 0
+        Cagir 'kota.ps1' @($a.Gecen)
+    }
     { $_ -in @('kapasite', 'capacity') } {
         # beyin kapasite [-Json] - canli es zamanli ajan onerisi; .state\kapasite.json'u tazeler (AgentChef okur)
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault') -Bayrak @('-json') -Slot 0
@@ -811,7 +817,7 @@ switch ($KomutN) {
     }
     'konsolide' {
         # Varsayilan KURU (plan). -Uygula model cagirir (gunluk butceden duser); hicbir not silinmez.
-        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-is', '-enfazla', '-minguncelleme', '-emekligun', '-model') -Bayrak @('-uygula', '-json') -Slot 0
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-is', '-enfazla', '-minguncelleme', '-emekligun', '-model', '-boyutsiniri') -Bayrak @('-uygula', '-json') -Slot 0
         Cagir 'konsolide.ps1' @($a.Gecen)
     }
     'telafi' {
@@ -1011,9 +1017,26 @@ switch ($KomutN) {
     { $_ -in @('yardim', 'help', '-h', '--help', '-?', '-help', '--h', '/?') } { Yaz-Yardim; exit 0 }
 
     default {
+        # B04 (2026-12-10): eyleme donuk hata. 109 satirlik yardim yerine en yakin komut onerisi
+        # (Levenshtein <= 3) ve tek satir yonlendirme; tam liste 'beyin yardim'.
         Write-Host "Bilinmeyen komut: $Komut" -ForegroundColor Red
-        ''
-        Yaz-Yardim
+        $adaylar = @([regex]::Matches((Get-Content -LiteralPath $PSCommandPath -Raw), "(?m)^\s+\{ \`$_ -in @\(([^)]*)\)") | ForEach-Object { [regex]::Matches($_.Groups[1].Value, "'([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value } }) + @([regex]::Matches((Get-Content -LiteralPath $PSCommandPath -Raw), "(?m)^\s+'([a-z-]+)'\s+\{") | ForEach-Object { $_.Groups[1].Value })
+        $enIyi = ''; $enMesafe = 99
+        foreach ($c in ($adaylar | Select-Object -Unique)) {
+            $x = $KomutN; $y = $c; $onceki = @(0..$y.Length)
+            for ($i = 1; $i -le $x.Length; $i++) {
+                $simdi = @($i) + @(1..([math]::Max(1, $y.Length)) | ForEach-Object { 0 })
+                for ($j = 1; $j -le $y.Length; $j++) {
+                    $mal = if ($x[$i - 1] -eq $y[$j - 1]) { 0 } else { 1 }
+                    $simdi[$j] = [math]::Min([math]::Min($onceki[$j] + 1, $simdi[$j - 1] + 1), $onceki[$j - 1] + $mal)
+                }
+                $onceki = $simdi
+            }
+            $mesafe = $onceki[$y.Length]
+            if ($mesafe -lt $enMesafe) { $enMesafe = $mesafe; $enIyi = $c }
+        }
+        if ($enIyi -and $enMesafe -le [math]::Min(3, [math]::Max(1, [math]::Floor($KomutN.Length / 2)))) { "  Bunu mu demek istedin: beyin $enIyi" }
+        "  Tum komutlar: beyin yardim"
         exit 2
     }
 }

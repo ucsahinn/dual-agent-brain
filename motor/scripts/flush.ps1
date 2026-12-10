@@ -392,6 +392,9 @@ CIKTI BICIMI - yalniz bu, baska hicbir sey yok:
   nerede kalindi; siradaki somut adim; dokunulmamasi gereken dosya/is varsa o.
   Yalniz transkriptte acikca gorulen; is bittiyse ya da belirsizse "yok")
 
+TARIH KURALI: "dun", "bugun", "yarin", "gecen hafta" gibi goreli ifade YAZMA; tarihi
+mutlak ver (YYYY-MM-DD). Gunluk log aylar sonra okunur.
+
 Kayda deger hicbir sey yoksa TEK BASINA su satiri yaz, baska hicbir sey yazma:
 FLUSH_BOS
 '@
@@ -479,6 +482,10 @@ FLUSH_BOS
         $bcOrnek = (Protect-BeyinSecrets -Text $bcOrnek -Vault $Vault).Text
         Stop-Flush -Code 'FLUSH_RET' -Log "flush: DURDU - ozetleyici ciktisi bicim disi (ret/serbest metin: '$bcOrnek'); gunluk loga YAZILMADI, watermark ilerlemedi (deneme $($bcMark.Skips + 1)/3)"
     }
+
+    # E42 (2026-12-10): goreli tarih uyarisi. Yazimi engellemez; motor loguna sayi ile duser.
+    $grTarih = @(Get-BeyinGoreliTarih -Text $summary)
+    if ($grTarih.Count) { Write-BeyinLog -Vault $Vault -Message "flush: UYARI ozette goreli tarih ($($grTarih -join ', ')); mutlak tarih kurali" }
 
     # ========================================================================
     # 5) Cikti redaksiyonu + mutlak yol temizligi

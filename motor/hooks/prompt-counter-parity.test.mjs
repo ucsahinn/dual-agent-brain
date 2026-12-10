@@ -141,7 +141,7 @@ test('25 prompt-counter cases match PowerShell output and written state', async 
           const conceptDir=path.join(root,'86-compiled','concepts'); let newest=0n;
           for(const name of fs.readdirSync(conceptDir).filter(x=>x.endsWith('.md'))){const st=fs.statSync(path.join(conceptDir,name),{bigint:true});const ticks=621355968000000000n+st.mtimeNs/100n;if(ticks>newest)newest=ticks;}
           const indexFile=path.join(state,'kavram-indeks.dat'), cached=JSON.parse(fs.readFileSync(indexFile,'utf8'));
-          cached.parmak=`v3-heading-${fs.readdirSync(conceptDir).filter(x=>x.endsWith('.md')).length}-${newest}`;
+          cached.parmak=`v4-gecerlilik-${(d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`)(new Date())}-${fs.readdirSync(conceptDir).filter(x=>x.endsWith('.md')).length}-${newest}`;
           fs.writeFileSync(indexFile,JSON.stringify(cached),'utf8');
         }
         const statePath = path.join(hooks, '.state', 'sessions', 'parity-1.json');

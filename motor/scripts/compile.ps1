@@ -455,6 +455,37 @@ function Update-CompileKavramNotu {
     return $r
 }
 
+function Get-CompileTokenler([string]$Metin) {
+    $t = @{}
+    foreach ($m in [regex]::Matches($Metin.ToLowerInvariant(), '[\p{L}\p{N}_-]{4,}')) { $k = $m.Value; if ($t.ContainsKey($k)) { $t[$k]++ } else { $t[$k] = 1 } }
+    return $t
+}
+function Find-CompileYakinKopya {
+    # E36 (2026-12-10): deterministik yakin-kopya kapisi (model yok). Yeni notun TF-IDF
+    # kosinusu mevcut bir notla >= Esik ise ve NADIR TOKEN VETOSU yoksa o notun adini dondurur:
+    # cagiran blogu yeni not yerine GUNCELLEMEYE cevirir. Veto: yeni notta korpusta hic
+    # gecmeyen >= VetoSayi token varsa (gercekten yeni bilgi) kopya sayilmaz.
+    param([string]$Icerik, [object[]]$Korpus, [double]$Esik = 0.8, [int]$VetoSayi = 3)
+    if (-not $Korpus -or $Korpus.Count -eq 0) { return '' }
+    $df = @{}; foreach ($d in $Korpus) { foreach ($k in $d.Tok.Keys) { if ($df.ContainsKey($k)) { $df[$k]++ } else { $df[$k] = 1 } } }
+    $n = $Korpus.Count; $yeni = Get-CompileTokenler $Icerik
+    $nadir = @($yeni.Keys | Where-Object { -not $df.ContainsKey($_) }).Count
+    # Oran sarti: Turkce cekim/tarih tokenlari mutlak sayiyi hep asar (review #5)
+    if ($nadir -ge $VetoSayi -and ($nadir / [math]::Max(1, $yeni.Count)) -gt 0.05) { return '' }
+    $a = @{}; $na = 0.0
+    foreach ($k in $yeni.Keys) { $a[$k] = $yeni[$k] * ([math]::Log(($n + 1) / (1 + $df[$k])) + 1); $na += $a[$k] * $a[$k] }
+    $na = [math]::Sqrt($na); if ($na -eq 0) { return '' }
+    $enIyi = ''; $enCos = 0.0
+    foreach ($d in $Korpus) {
+        $dot = 0.0; $nb = 0.0
+        foreach ($k in $d.Tok.Keys) { $wb = $d.Tok[$k] * ([math]::Log(($n + 1) / (1 + $df[$k])) + 1); $nb += $wb * $wb; if ($a.ContainsKey($k)) { $dot += $a[$k] * $wb } }
+        if ($dot -eq 0 -or $nb -eq 0) { continue }
+        $c = $dot / ($na * [math]::Sqrt($nb))
+        if ($c -gt $enCos) { $enCos = $c; $enIyi = $d.Name }
+    }
+    if ($enCos -ge $Esik) { return $enIyi }
+    return ''
+}
 function Invoke-CompileCiktiUygula {
     # Model ciktisini AYRISTIR ve UYGULA. compile.ps1'in kalbi.
     # Donus: @{ Written; Updated; Skipped; Rejected }
@@ -473,6 +504,7 @@ function Invoke-CompileCiktiUygula {
     $updated    = New-Object System.Collections.Generic.List[object]
     $skipped    = New-Object System.Collections.Generic.List[string]
     $reddedilen = New-Object System.Collections.Generic.List[string]
+    $yakinKorpus = $null
 
     $mevcutAd = @($ExistingNames)
     $slugSet = @{}
@@ -544,6 +576,14 @@ function Invoke-CompileCiktiUygula {
         $varOlan = ''
         if ($normSlug -and $slugSet.ContainsKey($normSlug)) { $varOlan = [string]$slugSet[$normSlug] }
         elseif (Test-Path -LiteralPath (Join-Path $ConceptDir $name) -PathType Leaf) { $varOlan = $name }
+        if (-not $varOlan) {
+            if ($null -eq $yakinKorpus) {
+                $yakinKorpus = @(foreach ($f in @(Get-ChildItem -LiteralPath $ConceptDir -Filter '*.md' -File -ErrorAction SilentlyContinue)) {
+                    try { [pscustomobject]@{ Name = $f.Name; Tok = (Get-CompileTokenler ([IO.File]::ReadAllText($f.FullName))) } } catch { } })
+            }
+            $yk = Find-CompileYakinKopya -Icerik $icerik -Korpus $yakinKorpus
+            if ($yk) { $varOlan = $yk; Write-BeyinLog -Vault $Vault -Message "compile: yakin kopya kapisi (TF-IDF >= 0.8): $name -> $yk guncellemesine cevrildi" }
+        }
 
         if ($varOlan) {
             # 2.3: BURADA BILGI COPE GIDIYORDU ('kopya kavram atlandi').
@@ -581,6 +621,8 @@ function Invoke-CompileCiktiUygula {
         if ($normSlug) { $slugSet[$normSlug] = $name }
         # Ayni kosuda yazilan nota verilen link kirik sayilmasin.
         $mevcutAd = @(@($mevcutAd) + @($name))
+        # Ayni kosuda yazilan not yakin-kopya korpusuna da girsin: ayni cevaptaki iki benzer FILE blogu ikisi de yazilmasin (review #8)
+        if ($null -ne $yakinKorpus) { $yakinKorpus = @($yakinKorpus) + @([pscustomobject]@{ Name = $name; Tok = (Get-CompileTokenler $icerik) }) }
         $written.Add([pscustomobject]@{
             Name = $name; Slug = [IO.Path]::GetFileNameWithoutExtension($name)
             Title = [string]$ayir.Title; Ozet = $ozet; Before = [long]$y.Before; After = [long]$y.After
@@ -938,6 +980,13 @@ MUTLAK KURALLAR:
   desenler, kararlar ve gerekceleri, cozulmus tuzaklar, arac/komut bilgisi.
 - Her not TEK bir kavram anlatsin, 10-40 satir.
 - Emin olmadigini "Varsayim:" diye isaretle.
+- Goreli tarih (dun, bugun, gecen hafta) YAZMA; mutlak tarih ver (YYYY-MM-DD).
+- TIP (E37): her yeni notun govdesinin SON satiri 'Tip: <tuzak|karar|desen|arac|kural>' olsun (BASLIK/OZET basligini ve ilk ozet satirini bozmamak icin en sonda).
+- GECERLILIK (E34): GUNCELLE eski bir ifadeyi curutuyorsa yeni bilgiyi yaz ve eski ifadeyi
+  'Gecersiz (YYYY-MM-DD): <eski ifade>' satiriyla isaretle; bu satirlar geri getirmeye girmez.
+- KALICILIK REDDI (E37, not_durable): su bilgiden NOT URETME - tek seferlik durum/ilerleme
+  ("PR acik", "test kosuyor"), gecici sayi/yuzde/kota, oturuma ozel kimlik ve yollar,
+  bir kez yapilip bitmis is listesi. Yalniz bu tur bilgi varsa COMPILE_BOS yaz.
 
 LINK KURALI (onemli):
 - Yalniz su mevcut notlara link verebilirsin: $slugList

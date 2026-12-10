@@ -159,7 +159,7 @@ console.log('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":
     It 'records redacted error events and failed stderr without retrying unrelated errors' {
         [IO.File]::WriteAllText($fixture,"console.log(JSON.stringify({type:'error',message:'unrelated error sk-'+ 'Q'.repeat(32)}));process.stderr.write('unrelated stderr sk-'+ 'Q'.repeat(32));process.exit(7);")
         $a=Submit-KanalTurn $ctx -Proje $TestDrive -Metin 'first'
-        $a.Status|Should Be 'failed';$a.Attempts|Should Be 1;$a.Error|Should Match 'unrelated error';$a.StderrTail|Should Match 'unrelated stderr'
+        $a.Status|Should Be 'failed';$a.Attempts|Should Be 1;($a.Error+' '+$a.ErrorDetail)|Should Match 'unrelated error';("$($a.Error) $($a.ErrorDetail)")|Should Not Match ('sk-'+('Q'*32));$a.StderrTail|Should Match 'unrelated stderr'
         ([IO.File]::ReadAllText((Join-Path (Join-Path $ctx.State $a.Id) 'events.jsonl')))|Should Not Match ('sk-'+('Q'*32))
     }
     It 'does not retry ordinary final-answer text containing the setup error phrase' {

@@ -21,6 +21,14 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.11.0 - 2026-12-10 - ruya, guvenli guncelleme, dogrulanabilir yayin
+
+- **Yeni komut: `beyin ruya`.** Onayli hafiza bakimi. Sectigin TEK projenin son kostan beri acilan oturumlarindan (Claude + Codex, arac ciktisi yok, sirlar maskeli) modelsiz bir ozet cikarir ve `00-inbox/ruya/` altinda bos bir inceleme notu acar. `ruya` skill'i ozeti vault ile karsilastirip kural adayi, eskiyen bilgi, kayda gecmemis karar ve unutulmus acik is onerir; hicbir not onaysiz degismez. `-Kapat` izi ilerletir, `-Temizle` vazgecer. Ilk kosu son 7 gune bakar. (Fikir: avenoxbeyin extras/ruya.)
+- **`guncelle` elle duzenledigin motor dosyasini artik ezmez.** Kurulum sonrasi her gonderilen dosyanin SHA-256'si `.state\kurulum-manifest.json`'a yazilir. Guncellemede yerel ozeti manifestten farkli bir yonetilen dosya varsa hicbir sey yazilmaz, cakisan dosyalar listelenir ve cikis kodu 3 (`GUNCELLE_CAKISMA`) olur. `-Zorla` eski davranisi (yedekle + uzerine yaz) korur. `-Json` ciktisinda her zaman `cakismalar` alani var. Manifest yoksa (ilk guncelleme) davranis eskisi gibidir ve manifest yazilir.
+- **Yarim guncelleme artik "GUNCEL" gorunmez.** `.beyin-version` dosyalar kopyalandiktan SONRA damgalanir; kopya ortasinda kesilen guncelleme bir sonraki kosuda tamamlanir.
+- **`guncelle -Kaynak <klasor>`:** paketi GitHub yerine yerel klasorden alir (cevrimdisi kurulum ve testler icin).
+- **`yayinla` paket + SHA-256 + surum etiketi.** Her yayin `<hedef>-paket\beyin-motor-<surum>.zip` ve yanina `sha256sum` bicimli `.sha256` uretir, depoyu `v<surum>` ile etiketler. Ayni surumun farkli icerikli paketi ezilmez, baska commit'i gosteren etiket tasinmaz: yayin cikis 3 ile durur (surumu artir). `-Gonder` push'tan sonra uzak `main`'i yerel HEAD ile karsilastirir. Checksum imza degildir; yalniz bozulmayi ve sessiz yeniden yayini yakalar.
+
 ## 1.10.11 - 2026-12-10 - codex-kanal inceleme duzeltmeleri, rol uyarisi
 
 - **Hata olayi maskeleme.** Codex hata olaylari JSON'a yazilmadan once maskelenir; Bearer token kayda sizmaz.

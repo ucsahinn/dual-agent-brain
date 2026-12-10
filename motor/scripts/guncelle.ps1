@@ -50,6 +50,10 @@ param(
     # SONRA; param varsayilaninda cagrilamaz, lib o an henuz yok).
     [string]$Depo  = '',
     [string]$Dal   = 'main',
+    # Yerel paket klasoru: verilirse ag KULLANILMAZ; paket bu klasorden okunur
+    # (cevrimdisi guncelleme ve testler icin). Klasor, uzak zipin acilmis
+    # halidir: kokunde .beyin-version, motor\, kurulum\ ... bulunur.
+    [string]$Kaynak = '',
     [switch]$KuruCalisma,
     [switch]$Zorla,
     [switch]$Json,
@@ -210,6 +214,7 @@ function Bitir {
             yerelSurum = $script:yerelSurum
             uzakSurum  = $script:uzakSurum
             zaman      = (Get-Date).ToString('o', $inv)
+            cakismalar = @()
         }
         if ($Ek) { foreach ($k in @($Ek.Keys)) { $o[[string]$k] = $Ek[$k] } }
         ([pscustomobject]$o | ConvertTo-Json -Depth 6)
@@ -334,6 +339,42 @@ function Copy-Dosya {
     Copy-Item -LiteralPath $Kaynak -Destination $Hedef -Force
 }
 
+# --- Kurulum manifesti (taban cizgisi) --------------------------------------
+# NEDEN: "kullanici bu dosyayi duzenledi mi" sorusu yalniz SU AN kurulu dosya ile
+# uzak paketi karsilastirarak cevaplanamaz - ikisi farkliysa bunun nedeni ya
+# uzagin yeni surumu ya da yerel duzenlemedir. Ayirt etmek icin onceki
+# guncellemenin KURDUGU dosyalarin SHA256 ozeti saklanir. Yerel dosya bu
+# ozetten farkliysa kullanici onu degistirmistir -> CAKISMA (ezilmez).
+# Yer: motor\scripts\.state\kurulum-manifest.json (.state yedek/geri yuklemede
+# hedef kumenin disindadir; bu yuzden yedek klasorunun kokune ayrica kopyalanir
+# ve Restore-Yedek onu dosyalarla birlikte geri koyar - bkz. $MANIFEST_YEDEK).
+$MANIFEST_YEDEK = 'manifest.json'
+function Get-ManifestYolu { return (Join-Path $p.ScrState 'kurulum-manifest.json') }
+
+# Donus: rel -> sha256 hashtable'i; manifest yok/bozuksa $null (taban cizgisi YOK
+# = eski davranis: ustune yaz).
+function Read-Manifest {
+    param([string]$Yol)
+    if (-not (Test-Path -LiteralPath $Yol -PathType Leaf)) { return $null }
+    try {
+        $j = (Get-Content -LiteralPath $Yol -Raw -Encoding UTF8) | ConvertFrom-Json
+        if (-not $j -or -not $j.dosyalar) { return $null }
+        $h = New-Object System.Collections.Hashtable ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($pr in $j.dosyalar.PSObject.Properties) { $h[[string]$pr.Name] = [string]$pr.Value }
+        return $h
+    } catch { return $null }
+}
+
+function Write-Manifest {
+    param([string]$Yol, [string]$Surum, $Dosyalar)
+    $d = [ordered]@{}
+    foreach ($k in @($Dosyalar.Keys | Sort-Object)) { $d[[string]$k] = [string]$Dosyalar[$k] }
+    $o = [ordered]@{ v = 1; surum = $Surum; zaman = (Get-Date).ToString('o', $inv); dosyalar = $d }
+    $dizin = Split-Path -Parent $Yol
+    if (-not (Test-Path -LiteralPath $dizin -PathType Container)) { New-Item -ItemType Directory -Force -Path $dizin | Out-Null }
+    Write-BeyinText -Path $Yol -Text ((ConvertTo-Json -InputObject ([pscustomobject]$o) -Depth 4) + "`r`n")
+}
+
 # --- Ag: once curl.exe, sonra Invoke-WebRequest (TLS 1.2 elle) -------------
 # NEDEN WebClient YOK: `New-Object System.Net.WebClient` + gizli pencere
 # kombinasyonunu bazi guvenlik urunleri kotucul bir kalip sayip engelliyor
@@ -452,6 +493,21 @@ function Restore-Yedek {
         } catch {
             $basarisiz.Add("sil: $rel  ($($_.Exception.Message))")
         }
+    }
+    # Manifest: dosyalar yedeklendigi haline donunce taban cizgisi de o hale
+    # donmeli; yoksa geri alinan her dosya bir sonraki guncellemede sahte
+    # CAKISMA olurdu. Yedekte manifest yoksa (eski kurulum) simdikini sil =
+    # taban cizgisi yok.
+    try {
+        $mYedek = Join-Path $YedekKok $MANIFEST_YEDEK
+        $mYol = Get-ManifestYolu
+        if (Test-Path -LiteralPath $mYedek -PathType Leaf) {
+            Copy-Dosya -Kaynak $mYedek -Hedef $mYol
+        } elseif (Test-Path -LiteralPath $mYol -PathType Leaf) {
+            Remove-Item -LiteralPath $mYol -Force
+        }
+    } catch {
+        $basarisiz.Add("manifest: $($_.Exception.Message)")
     }
     return @{ geri = $geri; sil = $sil; basarisiz = @($basarisiz) }
 }
@@ -636,6 +692,31 @@ if ($GeriAl) {
 # ===========================================================================
 # 2) SURUM KARSILASTIRMASI  (yerel surum yukarida okundu)
 # ===========================================================================
+$paket = ''
+if ($Kaynak) {
+    # Yerel paket: ag yok. Ayni dogrulama/yedek/yazim hatti kosar.
+    $kaynakTam = ''
+    try { $kaynakTam = [IO.Path]::GetFullPath($Kaynak).TrimEnd('\') } catch { }
+    if (-not $kaynakTam -or -not (Test-Path -LiteralPath $kaynakTam -PathType Container)) {
+        Bitir -Outcome 'GUNCELLE_PAKET_BOZUK' -Kod 2 -Not "kaynak klasoru yok: $Kaynak" -Satir @(
+            "GUNCELLE: kaynak klasoru bulunamadi: $Kaynak - hicbir sey yazilmadi."
+        )
+    }
+    if ([string]::Equals($kaynakTam, $Vault, [StringComparison]::OrdinalIgnoreCase)) {
+        Bitir -Outcome 'GUNCELLE_PAKET_BOZUK' -Kod 2 -Not 'kaynak klasoru vault ile ayni' -Satir @(
+            'GUNCELLE: -Kaynak vault klasorunun kendisi olamaz - hicbir sey yazilmadi.'
+        )
+    }
+    $paket = $kaynakTam
+    try { $script:uzakSurum = (Get-Content -LiteralPath (Join-Path $paket '.beyin-version') -Raw -Encoding UTF8).Trim() } catch { $script:uzakSurum = '' }
+    if (-not $script:uzakSurum) {
+        Bitir -Outcome 'GUNCELLE_PAKET_BOZUK' -Kod 2 -Not 'kaynakta .beyin-version yok ya da bos' -Satir @(
+            "GUNCELLE: kaynakta .beyin-version yok ya da bos: $paket - hicbir sey yazilmadi."
+        )
+    }
+    $sahip = 'yerel'
+    $depoAd = 'kaynak'
+} else {
 $rxDepo = [regex]::new('github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?/*$', 'IgnoreCase, CultureInvariant')
 $m = $rxDepo.Match($Depo)
 if (-not $m.Success) {
@@ -666,6 +747,7 @@ if (-not $script:uzakSurum) {
         "  Adres: $surumUrl"
     )
 }
+}
 
 Yaz "GUNCELLE  yerel: $($script:yerelSurum)   uzak: $($script:uzakSurum) ($sahip/$depoAd@$Dal)"
 
@@ -680,6 +762,7 @@ if ([string]::Equals($script:yerelSurum, $script:uzakSurum, [StringComparison]::
 # ===========================================================================
 # 3) INDIRME
 # ===========================================================================
+if (-not $Kaynak) {
 $zipUrl = "https://codeload.github.com/$sahip/$depoAd/zip/refs/heads/$Dal"
 $zip = Join-Path $script:gecici 'paket.zip'
 Yaz "  indiriliyor: $zipUrl"
@@ -703,6 +786,7 @@ try {
 $paket = $acik
 $ustler = @(Get-ChildItem -LiteralPath $acik -Directory -ErrorAction SilentlyContinue)
 if ($ustler.Count -eq 1) { $paket = $ustler[0].FullName }
+}
 
 # ===========================================================================
 # 4) DOGRULAMA
@@ -734,6 +818,14 @@ $eklenen = New-Object System.Collections.Generic.List[string]
 $degisen = New-Object System.Collections.Generic.List[string]
 # Yerel olarak degistirilmis korumali dosyalar: yazilmaz, adiyla raporlanir.
 $atlanan = New-Object System.Collections.Generic.List[string]
+# CAKISMA: korumali olmayan yonetilen dosya, onceki guncellemenin kurdugu
+# hash'ten (manifest) FARKLI = kullanici duzenlemis. Eskiden yedeklenip sessizce
+# ezilirdi. Artik -Zorla yoksa ezilmez, listelenir, cikis kodu 3. Taban cizgisi
+# yoksa (ilk guncelleme / eski kurulum) eski davranis: yedekle ve yaz.
+# .beyin-version disarida: motorun kendi damgasi, kullanici icerigi degil.
+$cakisan = New-Object System.Collections.Generic.List[string]
+$manifestYol = Get-ManifestYolu
+$taban = Read-Manifest -Yol $manifestYol
 foreach ($rel in $uzakDosyalar) {
     if (-not $yerelSet.Contains($rel)) { $eklenen.Add($rel); continue }
     $h1 = Get-DosyaHash (Join-Path $paket $rel)
@@ -745,6 +837,13 @@ foreach ($rel in $uzakDosyalar) {
     # Eskiden tek bir 'beyin guncelle' ucunu de sorulmadan uzak paketle
     # degistiriyordu. Fark varsa varsayilan ATLAMAK; -Zorla acikca ister.
     if ((Test-Korumali $rel) -and -not $Zorla) { $atlanan.Add($rel); continue }
+    if ($taban -and -not (Test-Korumali $rel) -and
+        -not [string]::Equals($rel, '.beyin-version', [StringComparison]::OrdinalIgnoreCase) -and
+        $taban.ContainsKey($rel) -and $h2 -and
+        -not [string]::Equals($h2, $taban[$rel], [StringComparison]::OrdinalIgnoreCase)) {
+        $cakisan.Add($rel)
+        if (-not $Zorla) { continue }
+    }
     $degisen.Add($rel)
 }
 $atlananSet = New-Set -Ogeler @($atlanan)
@@ -794,9 +893,34 @@ if ($KuruCalisma) {
         $satirlar.Add('  Bu dosyalar yerelde degistirilmis; uzerine yazmak icin: beyin guncelle -Zorla')
     }
     $satirlar.Add('')
+    foreach ($s in (Ozet-Satirlari -Baslik 'CAKISMA (kurulumdan sonra elle duzenlenmis)' -Liste $cakisan)) { $satirlar.Add($s) }
+    if ($cakisan.Count -gt 0) {
+        $satirlar.Add('  Gercek calistirmada bunlar yuzunden guncelleme DURUR (cikis 3); ezmek icin: beyin guncelle -Zorla')
+    }
+    $satirlar.Add('')
     $satirlar.Add('  Uygulamak icin: beyin guncelle')
-    Bitir -Outcome 'GUNCELLE_KURU' -Kod 0 -Not "ekle=$($eklenen.Count) degis=$($degisen.Count) sil=$($silinen.Count) atla=$($atlanan.Count)" -Satir @($satirlar) -Ek @{
-        eklenen = @($eklenen); degisen = @($degisen); silinen = @($silinen); atlanan = @($atlanan)
+    Bitir -Outcome 'GUNCELLE_KURU' -Kod 0 -Not "ekle=$($eklenen.Count) degis=$($degisen.Count) sil=$($silinen.Count) atla=$($atlanan.Count) cakisma=$($cakisan.Count)" -Satir @($satirlar) -Ek @{
+        eklenen = @($eklenen); degisen = @($degisen); silinen = @($silinen); atlanan = @($atlanan); cakismalar = @($cakisan)
+    }
+}
+
+# ===========================================================================
+# 11b) CAKISMA: kullanicinin duzenledigi yonetilen dosya -> HICBIR SEY YAZMA
+# ===========================================================================
+# Yedek bile alinmaz: bu dal yazmadan cikar. -Zorla ile eski davranis (yedekle,
+# ustune yaz) aynen korunur.
+if ($cakisan.Count -gt 0 -and -not $Zorla) {
+    $satirlar = New-Object System.Collections.Generic.List[string]
+    $satirlar.Add("GUNCELLE: CAKISMA - $($cakisan.Count) dosya kurulumdan sonra elle duzenlenmis; HICBIR SEY YAZILMADI.")
+    $satirlar.Add('')
+    foreach ($s in (Ozet-Satirlari -Baslik 'CAKISAN DOSYALAR' -Liste $cakisan)) { $satirlar.Add($s) }
+    $satirlar.Add('')
+    $satirlar.Add('  Bu dosyalarin yerel hali, onceki guncellemenin kurdugu halden farkli.')
+    $satirlar.Add('  Guncelleme onlari sessizce ezmez.')
+    $satirlar.Add('  Ezmek icin (yedek alinir) : beyin guncelle -Zorla')
+    $satirlar.Add('  Once ne olacagini gormek  : beyin guncelle -KuruCalisma')
+    Bitir -Outcome 'GUNCELLE_CAKISMA' -Kod 3 -Not "cakisma: $($cakisan.Count) dosya yerelde duzenlenmis ($($cakisan[0]) ...)" -Satir @($satirlar) -Ek @{
+        cakismalar = @($cakisan)
     }
 }
 
@@ -816,6 +940,9 @@ try {
     foreach ($rel in $yerelDosyalar) {
         Copy-Dosya -Kaynak (Join-Path $Vault $rel) -Hedef (Join-Path $script:yedekKok $rel)
         $yedeklenen++
+    }
+    if (Test-Path -LiteralPath $manifestYol -PathType Leaf) {
+        Copy-Dosya -Kaynak $manifestYol -Hedef (Join-Path $script:yedekKok $MANIFEST_YEDEK)
     }
     Write-YedekIsaret -YedekKok $script:yedekKok -Dosyalar $yerelDosyalar
 } catch {
@@ -856,8 +983,16 @@ try {
         foreach ($rel in $atlanan) { Yaz "    $rel" }
         Yaz '    (uzerine yazmak icin: beyin guncelle -Zorla)'
     }
+    # SURUM DAMGASI EN SON: .beyin-version $HEDEF_DOSYA'nin ilk sirasinda oldugu
+    # icin eskiden DOSYALARDAN ONCE yaziliyordu. Yazim ortasinda surec olurse
+    # (Ctrl+C catch'e dusmez; AV kilidi, uyku, guc) kurulum yarim ama YENI
+    # surumle damgali kalir: bir sonraki 'beyin guncelle' "GUNCEL" der ve yarim
+    # motor kalici olurdu. Simdi damga tum dosyalar ve silmelerden SONRA gelir;
+    # kesintide eski damga durur ve guncelleme yeniden denenebilir.
+    $surumRel = '.beyin-version'
     foreach ($rel in $uzakDosyalar) {
         if ($atlananSet.Contains($rel)) { continue }
+        if ([string]::Equals($rel, $surumRel, [StringComparison]::OrdinalIgnoreCase)) { continue }
         Copy-Dosya -Kaynak (Join-Path $paket $rel) -Hedef (Join-Path $Vault $rel)
         $yazildi++
     }
@@ -874,6 +1009,10 @@ try {
             Remove-Item -LiteralPath $yol -Force
             $silindi++
         }
+    }
+    if ($uzakSet.Contains($surumRel) -and -not $atlananSet.Contains($surumRel)) {
+        Copy-Dosya -Kaynak (Join-Path $paket $surumRel) -Hedef (Join-Path $Vault $surumRel)
+        $yazildi++
     }
 } catch {
     $hata = $_.Exception.Message
@@ -929,6 +1068,28 @@ if ($kurKod -ne 0) {
     }
 }
 
+# Manifest: kur.ps1 basarili oldugu icin artik bu paket KURULU sayilir; yeni
+# taban cizgisi = paketin dosya hash'leri. Atlanan (yerelde korunan) dosyanin
+# eski taban cizgisi korunur; yoksa yazilmaz. Yazilamazsa guncelleme basarisiz
+# SAYILMAZ (sonraki guncelleme taban cizgisiz = eski davranis).
+$manifestUyari = ''
+try {
+    $yeni = New-Object System.Collections.Hashtable ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($rel in $uzakDosyalar) {
+        if ([string]::Equals($rel, '.beyin-version', [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($atlananSet.Contains($rel)) {
+            if ($taban -and $taban.ContainsKey($rel)) { $yeni[$rel] = $taban[$rel] }
+            continue
+        }
+        $hh = Get-DosyaHash (Join-Path $paket $rel)
+        if ($hh) { $yeni[$rel] = $hh }
+    }
+    Write-Manifest -Yol $manifestYol -Surum $script:uzakSurum -Dosyalar $yeni
+} catch {
+    $manifestUyari = $_.Exception.Message
+    Write-BeyinLog -Vault $Vault -Message "guncelle: manifest yazilamadi ($manifestUyari)"
+}
+
 # ===========================================================================
 # 8) DOGRULAMA: doktor -Ozet
 # ===========================================================================
@@ -977,12 +1138,18 @@ foreach ($s in (Ozet-Satirlari -Baslik 'ATLANAN (yerel olarak degistirilmis)' -L
 if ($atlanan.Count -gt 0) {
     $son.Add('  Bu dosyalar korundu; uzerine yazmak icin: beyin guncelle -Zorla')
 }
+if ($cakisan.Count -gt 0) {
+    $son.Add('')
+    foreach ($s in (Ozet-Satirlari -Baslik 'CAKISAN (-Zorla ile yedeklenip ezildi)' -Liste $cakisan)) { $son.Add($s) }
+}
+if ($manifestUyari) { $son.Add("  UYARI: kurulum manifesti yazilamadi ($manifestUyari); sonraki guncelleme cakisma denetimi yapamaz.") }
 
 Bitir -Outcome 'GUNCELLE_OK' -Kod 0 -Not "$($script:uzakSurum): ekle=$($eklenen.Count) degis=$($degisen.Count) sil=$silindi atla=$($atlanan.Count) doktor=$dokKod" -Satir @($son) -Ek @{
     eklenen  = @($eklenen)
     degisen  = @($degisen)
     silinen  = @($silinen)
     atlanan  = @($atlanan)
+    cakismalar = @($cakisan)
     yazilan  = $yazildi
     yedek    = $script:yedekKok
     kurKod   = $kurKod

@@ -109,6 +109,7 @@ TANI
   ipucu-denetle    Belge/ipucu komut ve bayraklarini statik kontrol et; -AgentChef <kok>, -Json (yazmaz)
   merkez [-Sekme]  Tum sistemin canli izleme ekrani: liderler, takim kosulari, isciler, pano, aktarim, kaynak (yazmaz; -Sekme yeni WT sekmesinde acar)
   kullanim [gun]   Enjekte edilen kavram notu sonradan ACILDI mi? (retrieval makbuzu x Claude transkripti; -Json)
+  ruya [-Proje x]  Onayli hafiza bakimi: secilen projenin oturumlarindan maskeli ozet + inceleme notu (-Kapat / -Temizle)
   ara "sorgu"      Hafizada istek uzerine ara: kavram notu + aktarim gecmisi + gunluk bloklari (kisa indeks; yazmaz)
                    -Id <slug|aktarim-id> tam metin, -EnFazla 8, -Bolum kavram|aktarim|gunluk, -Json
   skill-aday [gun] Tekrar eden yordamsal kavram notlarindan skill adayi listesi (86-compiled/skill-adaylari.md;
@@ -662,6 +663,11 @@ switch ($KomutN) {
         $s = Sayi-Konum '-Gun' $a.Konum
         Konum-Reddet $Komut $s.Konum 'Kullanim: beyin kullanim [gun] [-Json]'
         Cagir 'kullanim.ps1' (@($s.Gecen) + @($a.Gecen))
+    }
+    { $_ -in @('ruya', 'dream') } {
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-proje', '-kapat', '-temizle', '-gun', '-enfazlakarakter') -Bayrak @('-json')
+        Konum-Reddet $Komut $a.Konum 'Kullanim: beyin ruya [-Proje <ad>] [-Kapat <klasor>] [-Temizle <klasor>] [-Gun 7] [-Json]'
+        Cagir 'ruya.ps1' $a.Gecen
     }
     { $_ -in @('maliyet', 'cost') } {
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-gun', '-run') -Bayrak @('-json', '-yalniztara') -Slot 1

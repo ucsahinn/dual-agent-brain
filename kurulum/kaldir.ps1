@@ -291,7 +291,7 @@ Write-Host '3) Skill baglantilari' -ForegroundColor Cyan
 # baglar; burada da ad listesi degil, junction HEDEFI belirleyici: hedef
 # <vault>\motor\skills\ altindaysa bizimdir. vault.txt yoksa/eskiyse geri donus:
 # bilinen adlar + '\motor\skills\' iceren hedef. Junction silinir, icerik DEGIL.
-$bilinen = @('beyin-doktor', 'gecmis-import')
+$bilinen = @('beyin-doktor', 'gecmis-import', 'ruya')
 $skillOnek = if ($vaultYolu) { (Join-Path $vaultYolu 'motor\skills') + '\' } else { '' }
 foreach ($kok in @((Join-Path $env:USERPROFILE '.claude\skills'),
                    (Join-Path $env:USERPROFILE '.codex\skills'),

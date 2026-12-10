@@ -712,13 +712,80 @@ if ($degisiklik.Count -eq 0) {
     "  commit: $($degisiklik.Count) degisiklik"
 }
 
+# ===========================================================================
+# PAKET + SURUM ETIKETI (2026-12-10, avenoxbeyin release.yml fikri)
+# ===========================================================================
+# NEDEN: depo yalniz git'ten dagitiliyordu; indirilen kopyanin yayinlanan
+# surumle ayni oldugunu dogrulamanin yolu yoktu ve ayni surum numarasi farkli
+# icerikle yeniden yayinlanabiliyordu (1.10.10 boyle iki kez cikti).
+#   - HEAD'in 'git archive' ZIP'i + yanina .sha256 (sha256sum bicimi):
+#     <Hedef>-paket\beyin-motor-<surum>.zip. Ayni surumun paketi VARSA ve
+#     ozeti FARKLIYSA ezilmez: yayin durur (surum numarasini artir).
+#   - Yerel etiket v<surum>. Etiket baska bir commit'i gosteriyorsa yayin durur;
+#     etiket hicbir zaman tasinmaz.
+#   - SINIR: checksum imza DEGILDIR; yalniz bozulmayi ve sessiz yeniden
+#     yayini yakalar. Kaynagi dogrulamaz.
+$surumP = if (Test-Path -LiteralPath (Join-Path $Vault '.beyin-version')) {
+    (Get-Content -LiteralPath (Join-Path $Vault '.beyin-version') -Raw).Trim()
+} else { '' }
+$paketYol = $null; $paketOzet = $null
+if ($surumP -notmatch '^\d+\.\d+\.\d+$') {
+    "  UYARI: surum okunamadi ('$surumP') - paket ve etiket atlandi"
+} else {
+    $etiket = "v$surumP"
+    $head = (& git -C $Hedef rev-parse HEAD).Trim()
+    $etiketCommit = (& git -C $Hedef rev-parse -q --verify "refs/tags/$etiket^{commit}")
+    if ($etiketCommit -and ($etiketCommit.Trim() -ne $head)) {
+        "  DUR: $etiket etiketi baska bir commit'i gosteriyor ($($etiketCommit.Trim().Substring(0,7))). Ayni surum farkli icerikle yayinlanamaz; .beyin-version'u artir."
+        exit 3
+    }
+    $paketDizin = "$Hedef-paket"
+    if (-not (Test-Path -LiteralPath $paketDizin)) { New-Item -ItemType Directory -Path $paketDizin | Out-Null }
+    $paketYol = Join-Path $paketDizin "beyin-motor-$surumP.zip"
+    $gecici = "$paketYol.tmp-$PID"
+    & git -C $Hedef archive --format=zip --prefix="beyin-motor-$surumP/" -o $gecici HEAD
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $gecici)) { '  DUR: git archive basarisiz'; exit 3 }
+    $paketOzet = (Get-FileHash -LiteralPath $gecici -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (Test-Path -LiteralPath $paketYol) {
+        $eskiOzet = (Get-FileHash -LiteralPath $paketYol -Algorithm SHA256).Hash.ToLowerInvariant()
+        Remove-Item -LiteralPath $gecici -Force
+        if ($eskiOzet -ne $paketOzet) {
+            "  DUR: beyin-motor-$surumP.zip zaten var ve icerigi farkli. Ezilmedi; .beyin-version'u artir."
+            exit 3
+        }
+        "  paket degismedi: beyin-motor-$surumP.zip"
+    } else {
+        Move-Item -LiteralPath $gecici -Destination $paketYol
+        "  paket yazildi: $paketYol"
+    }
+    $ozetMetin = "$paketOzet  beyin-motor-$surumP.zip`n"
+    [IO.File]::WriteAllText("$paketYol.sha256", $ozetMetin, (New-Object Text.UTF8Encoding($false)))
+    "  sha256: $paketOzet"
+    if (-not $etiketCommit) {
+        & git -C $Hedef -c user.name='beyin' -c user.email='beyin@localhost' tag -a $etiket -m "Beyin motor $surumP" HEAD
+        "  etiket: $etiket"
+    }
+}
+
 if ($Gonder) {
     $uzaklar = @(& git -C $Hedef remote)
     if ($uzaklar.Count -eq 0) {
         '  UZAK DEPO YOK - push atlandi. -Uzak "https://github.com/<kullanici>/<depo>.git" ile ayarla.'
     } else {
         & git -C $Hedef push -u origin main
-        if ($LASTEXITCODE -eq 0) { '  push TAMAM' } else { '  push BASARISIZ (yukaridaki hataya bak)' }
+        if ($LASTEXITCODE -eq 0) { '  push TAMAM' } else { '  push BASARISIZ (yukaridaki hataya bak)'; exit 4 }
+        if ($surumP -match '^\d+\.\d+\.\d+$') {
+            # Etiket yalniz yeni olarak gonderilir: uzakta farkli commit'te varsa push reddedilir (--force yok).
+            & git -C $Hedef push origin "refs/tags/v$surumP"
+            if ($LASTEXITCODE -ne 0) { "  DUR: v$surumP etiketi gonderilemedi (uzakta farkli olabilir)"; exit 4 }
+        }
+        # YAYIN SONRASI DOGRULAMA: uzaktaki main gercekten bizim HEAD mi?
+        $yerel = (& git -C $Hedef rev-parse HEAD).Trim()
+        $uzakSatir = @(& git -C $Hedef ls-remote origin refs/heads/main) | Select-Object -First 1
+        $uzakHead = if ($uzakSatir) { ($uzakSatir -split '\s+')[0] } else { '' }
+        if ($uzakHead -eq $yerel) { "  dogrulandi: uzak main = $($yerel.Substring(0,7))" }
+        else { "  DUR: uzak main ($uzakHead) yerel HEAD ($yerel) ile ayni degil"; exit 4 }
+        if ($paketYol) { "  paketi GitHub surumune eklemek icin: gh release create v$surumP `"$paketYol`" `"$paketYol.sha256`"" }
     }
 }
 

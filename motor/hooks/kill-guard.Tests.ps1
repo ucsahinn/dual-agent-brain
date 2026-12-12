@@ -1,4 +1,4 @@
-# kill-guard.Tests.ps1 - BB5 (2026-10-06): pre-tool-use.ps1 surec oldurme korumasi.
+﻿# kill-guard.Tests.ps1 - BB5 (2026-10-06): pre-tool-use.ps1 surec oldurme korumasi.
 $here = $PSScriptRoot
 $vault = Split-Path (Split-Path $here -Parent) -Parent
 . (Join-Path $here 'lib.ps1')

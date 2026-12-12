@@ -1,4 +1,4 @@
-. (Join-Path $PSScriptRoot 'sema.ps1')
+﻿. (Join-Path $PSScriptRoot 'sema.ps1')
 function Get-KanalActiveCount($Context){
     $count=Get-KanalTeamCount $Context
     $states=@($Context.State,(Join-Path $Context.Vault 'motor/scripts/.state/codex-kanal'),(Join-Path $Context.Vault 'motor/scripts/.state/claude-kanal'))|Select-Object -Unique

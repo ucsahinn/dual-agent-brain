@@ -1,4 +1,4 @@
-$repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+﻿$repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 . (Join-Path $repo 'motor/hooks/lib.ps1');. (Join-Path $PSScriptRoot 'core.ps1')
 Describe 'Role MCP diet and brief budget' {
  It 'reads model and review_model without changing config or reading nested model overrides' {

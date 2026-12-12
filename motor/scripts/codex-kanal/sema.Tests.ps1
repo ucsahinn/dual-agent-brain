@@ -1,4 +1,4 @@
-. (Join-Path $PSScriptRoot 'sema.ps1')
+﻿. (Join-Path $PSScriptRoot 'sema.ps1')
 Describe 'Read-only schema drift gate' {
  It 'warns for missing schemas and a changed installed version without invoking a CLI' {
   $ctx=@{State=$TestDrive};$pin=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'schema-lock.json'))|ConvertFrom-Json

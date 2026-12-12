@@ -109,6 +109,8 @@ TANI
   ipucu-denetle    Belge/ipucu komut ve bayraklarini statik kontrol et; -AgentChef <kok>, -Json (yazmaz)
   merkez [-Sekme]  Tum sistemin canli izleme ekrani: liderler, takim kosulari, isciler, pano, aktarim, kaynak (yazmaz; -Sekme yeni WT sekmesinde acar)
   kullanim [gun]   Enjekte edilen kavram notu sonradan ACILDI mi? (retrieval makbuzu x Claude transkripti; -Json)
+  gemini <alt>     Gemini (agy) ile video/ses/gorsel/PDF okut: kontrol|izle|dinle|sor|md|kare; gizlilik kapisi + makbuz
+  ortak ac|durum|servis  Claude-Codex ortak kanal: Codex terminali ac, servis durumu; aktarimla otomatik is verme
   ruya [-Proje x]  Onayli hafiza bakimi: secilen projenin oturumlarindan maskeli ozet + inceleme notu (-Kapat / -Temizle)
   ara "sorgu"      Hafizada istek uzerine ara: kavram notu + aktarim gecmisi + gunluk bloklari (kisa indeks; yazmaz)
                    -Id <slug|aktarim-id> tam metin, -EnFazla 8, -Bolum kavram|aktarim|gunluk, -Json
@@ -575,6 +577,20 @@ switch ($KomutN) {
         foreach ($x in $PA) { $ckArg += [string]$x.T }
         Cagir 'codex-kanal.ps1' $ckArg
     }
+    { $_ -in @('gemini', 'agy') } {
+        # HAM GECIS: kulak-goz bayraklari (--istek ...) aynen gider; kapi ve makbuz gemini.ps1'de.
+        $gmArg = @()
+        foreach ($x in $PA) { $gmArg += [string]$x.T }
+        Cagir 'gemini.ps1' $gmArg
+    }
+    'ortak' {
+        # Claude<->Codex ortak kanal: ac [dizin] | durum | servis (motor/scripts/ortak/ortak.mjs)
+        $orArg = @()
+        foreach ($x in $PA) { $orArg += [string]$x.T }
+        if ($orArg.Count -eq 0) { $orArg = @('durum') }
+        & node (Join-Path $scripts 'ortak\ortak.mjs') @orArg
+        exit $LASTEXITCODE
+    }
     'claude' {
         $clArg = @()
         foreach ($x in $PA) { $clArg += [string]$x.T }
@@ -598,8 +614,8 @@ switch ($KomutN) {
         Cagir 'kapasite.ps1' @($a.Gecen)
     }
     { $_ -in @('bekci', 'watchdog') } {
-        # beyin bekci [-BostaDk n] [-Json] [-PanoyaKopyalama]  - yalniz gosterir, hicbir sureci kapatmaz
-        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-bostadk') -Bayrak @('-json', '-panoyakopyalama') -Slot 0
+        # beyin bekci [-BostaDk n] [-Hepsi] [-Json] [-PanoyaKopyalama]  - yalniz gosterir, hicbir sureci kapatmaz
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-bostadk') -Bayrak @('-hepsi', '-json', '-panoyakopyalama') -Slot 0
         Cagir 'bekci.ps1' @($a.Gecen)
     }
     { $_ -in @('copcu', 'janitor') } {

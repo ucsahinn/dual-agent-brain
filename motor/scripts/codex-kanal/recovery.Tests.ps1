@@ -1,4 +1,4 @@
-$repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+﻿$repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 . (Join-Path $repo 'motor/hooks/lib.ps1');. (Join-Path $PSScriptRoot 'core.ps1')
 Describe 'Exec recovery after a failed setup turn' {
  It 'resumes the owned thread after three setup failures without replaying a valid live response' {

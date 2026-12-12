@@ -1,4 +1,4 @@
-# Read-only history policy shared by channel CLI and merkez. No model calls.
+﻿# Read-only history policy shared by channel CLI and merkez. No model calls.
 # UTC parsing is shared by the channel CLI and merkez, both of which load this layer.
 function ConvertTo-KanalUtc($Value) {
     if ($null -eq $Value) { return $null }

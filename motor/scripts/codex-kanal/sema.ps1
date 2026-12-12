@@ -1,4 +1,4 @@
-function Get-KanalSchemaStatus($Context,[string]$Version=''){
+﻿function Get-KanalSchemaStatus($Context,[string]$Version=''){
     $pin=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'schema-lock.json'))|ConvertFrom-Json
     $launch=$null;if(-not $Version){$launch=Resolve-KanalCodex $Context;$Version=$launch.Version}
     $manifest=Join-Path $Context.State ('schemas/'+$Version+'/version.json')

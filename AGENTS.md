@@ -105,3 +105,13 @@ here. Codex reads only this file, so the rules live here; the command and flag r
 ## Completion
 
 A Brain write is complete only when the target note is correct, provenance is present, no unrelated note changed, no secret-like value was added, and the user can review the resulting Markdown.
+
+## Shared command reference
+
+Use `kurulum/KILAVUZ.md` to check arguments and side effects. This list grants no permission to write, start agents or send data.
+
+- **History and receipts** — `beyin ara`, `beyin gecmis`, `beyin canli`, `beyin merkez`, `beyin rapor`, `beyin makbuz`
+- **Usage and capacity** — `beyin kullanim`, `beyin maliyet`, `beyin maliyet-tara`, `beyin kota`, `beyin kapasite`, `beyin bekci`
+- **Quality checks** — `beyin geri-getirme-olc`, `beyin ipucu-denetle`, `beyin denetle`, `beyin skill-aday`
+- **Team and agent channels** — `beyin takim`, `beyin codex`, `beyin claude`, `beyin gemini`, `beyin ortak`
+- **Maintenance** — `beyin yedek`, `beyin ayar`, `beyin zamanla`, `beyin telafi`, `beyin gom`, `beyin konsolide`, `beyin ruya`, `beyin bahcivan`, `beyin copcu`

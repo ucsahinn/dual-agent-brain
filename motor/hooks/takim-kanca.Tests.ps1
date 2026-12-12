@@ -1,4 +1,4 @@
-# takim-kanca.Tests.ps1 - Takim modu (2026-10-12) kanca sozlesmesi: onay fiilleri, isci modu,
+﻿# takim-kanca.Tests.ps1 - Takim modu (2026-10-12) kanca sozlesmesi: onay fiilleri, isci modu,
 # adresli aktarim (sema v3), isci session-end brifingi, anlik teslim suzgeci.
 #
 # Her test GECICI vault'ta kosar (gercek vault'a aktarim/onay yazilmaz; canli oturumlara

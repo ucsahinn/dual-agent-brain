@@ -1534,21 +1534,27 @@ try {
         $(if ($ikiz.Count) { "$($ikiz.Count) grup: $((($ikiz | Select-Object -First 3) | ForEach-Object { $slugGrup[$_] -join ' ~ ' }) -join ' | ')" } else { "$($kavramlar.Count) kavram, tipografik ikiz yok" }) `
         'Ayni dersin iki kopyasi: icerigi zengin olani birak, digerini sil ve 86-compiled/index.md satirini da kaldir. Yeni ikizleri compile.ps1 slug tekillestirmesi engelliyor.'
 
-    # 3) OLU BILGI: hicbir yerden baglanti almayan ve indekste olmayan kavram.
-    #    Boyle bir not ne gezinerek ne aramayla bulunur - uretilmis ama
-    #    erisilemez bilgidir.
-    $idxDosya = Join-Path $p.Compiled 'index.md'
-    $idxMetin = ''
-    if (Test-Path -LiteralPath $idxDosya) { $idxMetin = Get-Content -LiteralPath $idxDosya -Raw -Encoding UTF8 }
+    # Derleyici eski satirlari index-arsiv.md'ye tasir. Iki katalogda da
+    # bulunmayan notlari bildir. Baslik veya benzer slug eslesmesi yetmez.
+    $idxSlugs = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($idxName in @('index.md', 'index-arsiv.md')) {
+        $idxDosya = Join-Path $p.Compiled $idxName
+        if (-not (Test-Path -LiteralPath $idxDosya -PathType Leaf)) { continue }
+        foreach ($idxLine in (Get-Content -LiteralPath $idxDosya -Encoding UTF8)) {
+            if ($idxLine -cmatch '^\s*-\s*\[\[concepts/([a-zA-Z0-9._-]+)\|') {
+                [void]$idxSlugs.Add($Matches[1])
+            }
+        }
+    }
     $olu = @()
     foreach ($f in $kavramlar) {
         $slug = [IO.Path]::GetFileNameWithoutExtension($f.Name)
-        if ($idxMetin -and $idxMetin.Contains($slug)) { continue }
+        if ($idxSlugs.Contains($slug)) { continue }
         $olu += $f.Name
     }
     Add-Row 'indekste olmayan kavram' ($olu.Count -eq 0) `
-        $(if ($olu.Count) { "$($olu.Count) not index.md'de yok: $(($olu | Select-Object -First 4) -join ', ')" } else { 'tum kavramlar indekste' }) `
-        'index.md kavram katalogudur; orada olmayan not oturum acilisinda da gorunmez. Cozum: beyin derle (index.md oku-birlestir-yaz ile guncellenir).'
+        $(if ($olu.Count) { "$($olu.Count) not iki katalogda da yok: $(($olu | Select-Object -First 4) -join ', ')" } else { 'tum kavramlar indekste' }) `
+        '86-compiled/index.md ve index-arsiv.md dosyalarini kavram notlariyla karsilastir. Eksik satirlar icin derleme kayitlarini incele.'
 } catch { }
 
 # ============================================================================

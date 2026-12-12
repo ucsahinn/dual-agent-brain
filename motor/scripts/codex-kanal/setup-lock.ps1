@@ -1,4 +1,4 @@
-# Same Windows-session mutex for exec and app-server, independent of vault/state.
+﻿# Same Windows-session mutex for exec and app-server, independent of vault/state.
 param([switch]$Serve,[string]$Name='Local\Beyin-codex-setup',[int]$WaitMs=60000,[int]$HoldMs=60000)
 function Open-KanalSetupLock([string]$Name='Local\Beyin-codex-setup',[int]$WaitMs=60000){
     $mutex=New-Object Threading.Mutex($false,$Name)

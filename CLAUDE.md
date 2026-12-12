@@ -73,7 +73,9 @@ Her anlamli oturum iz birakir: ya bir not, ya bir karar, ya guncellenmis bir dos
   edilmez. Tam metin ve hepsi: `beyin aktar`. Resume'da yalniz degisen bloklar gelir.
   Teslim: hedef ajan calisiyorsa bir sonraki Bash/PowerShell cagrisinda (PreToolUse), degilse
   bir sonraki mesajda ya da acilista. Bosta Claude oturumunu yalniz Claude Code'un oturumlar
-  arasi mesaji uyandirir (ListAgents + SendMessage); bosta Codex'i uyandiran kanal yok.
+  arasi mesaji uyandirir (ListAgents + SendMessage) ya da `beyin ortak` Stop kancasi.
+  Bosta Codex'i yalniz `beyin ortak ac` ile acilmis Codex terminali alir (masaustu uygulamasi
+  uyandirilamaz): `-Kime codex -Proje <klasor>` aktarimi o klasordeki ortak Codex'te tur acar.
 - Ortak gorev panosuna YALNIZ `beyin pano` ile dokunulur (coordination-board'u dogrudan
   cagirmak onay kapisini ve brifingi atlar). Pano karti `done` icin INSAN ONAYI gerekir:
   kullanici sohbete yalniz `onayla TASK-x` satirini yazar; ajan mesaji ve cumle icindeki
@@ -87,6 +89,16 @@ Her anlamli oturum iz birakir: ya bir not, ya bir karar, ya guncellenmis bir dos
 - Kullanici bir niyet soylerse `beyin niyet` ile kaydetmeyi ONER (cumlesi oldugu gibi).
   Makale/rapor verirse metni yapistirma, `beyin al <yol>` oner. Varsayilan kuru calisan
   komutlarda (`topla`, `kirp`, `ice-aktar`, `guncelle -KuruCalisma`) yazma kullanicinin karari.
-- Komutlar (iki ajanda ayni): `beyin doktor|durum|aktar|ara|niyet|pano|takim|codex|claude|al|yedek|ayar|guncelle|makbuz|maliyet|kapasite|bekci|merkez|kullanim|topla|gecmis|rapor|ipucu-denetle`.
+- Komutlar (iki ajanda ayni): `beyin doktor|durum|aktar|ara|niyet|pano|takim|codex|claude|ortak|al|yedek|ayar|guncelle|makbuz|maliyet|kapasite|bekci|merkez|kullanim|topla|gecmis|rapor|ipucu-denetle`.
   Tam komut: `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.beyin\beyin.ps1" <komut>`.
   Ayrinti ve bayraklar: `kurulum/KILAVUZ.md` (bayrak saymak yerine oraya yonlendir).
+
+## Ortak komut rehberi
+
+Parametreler ve yan etkiler için `kurulum/KILAVUZ.md` dosyasına bak. Bu liste yazma, ajan başlatma veya veri gönderme izni vermez.
+
+- **Geçmiş ve kayıtlar** — `beyin ara`, `beyin gecmis`, `beyin canli`, `beyin merkez`, `beyin rapor`, `beyin makbuz`
+- **Kullanım ve kapasite** — `beyin kullanim`, `beyin maliyet`, `beyin maliyet-tara`, `beyin kota`, `beyin kapasite`, `beyin bekci`
+- **Kalite kontrolleri** — `beyin geri-getirme-olc`, `beyin ipucu-denetle`, `beyin denetle`, `beyin skill-aday`
+- **Takım ve ajan kanalları** — `beyin takim`, `beyin codex`, `beyin claude`, `beyin gemini`, `beyin ortak`
+- **Bakım** — `beyin yedek`, `beyin ayar`, `beyin zamanla`, `beyin telafi`, `beyin gom`, `beyin konsolide`, `beyin ruya`, `beyin bahcivan`, `beyin copcu`

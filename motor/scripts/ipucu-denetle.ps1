@@ -58,11 +58,11 @@ function Test-BeyinHintConsistency {
     foreach ($hint in $sources) {
         $m = [regex]::Match($hint.Text, '^beyin\s+([a-z][a-z0-9-]*)(.*)$')
         if (-not $m.Success) { continue }
-        $command = $m.Groups[1].Value; $tail = ($m.Groups[2].Value -split '[;`)]' | Select-Object -First 1)
+        $command = $m.Groups[1].Value; $tail = ($m.Groups[2].Value -split '[;`()]' | Select-Object -First 1)
         if (-not $commands.ContainsKey($command)) { $errors.Add("$($hint.Source): unknown command $command"); continue }
         # Only actual syntax tokens outside quoted example text are flags.
         $tail = $tail -replace '"[^"\r\n]*"', '' -replace "'[^'\r\n]*'", ''
-        if ($command -in @('pano','takim','codex','claude')) {
+        if ($command -in @('pano','takim','codex','claude','gemini')) {
             if ($command -eq 'takim' -and $teamCommands.Count) {
                 $sub = [regex]::Match($tail.Trim(), '^([a-z-]+)').Value
                 if ($sub -eq 'kullan') { $sub = '' } # grammatical suffix after the command name

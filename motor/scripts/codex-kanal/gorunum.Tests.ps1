@@ -1,4 +1,4 @@
-. (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'hooks/lib.ps1')
+﻿. (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'hooks/lib.ps1')
 . (Join-Path $PSScriptRoot 'core.ps1')
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'merkez-veri.ps1')
 Describe 'Channel history visibility' {

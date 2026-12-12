@@ -1,4 +1,4 @@
-# Each host owns a KILL_ON_JOB_CLOSE job. No name-based process termination.
+﻿# Each host owns a KILL_ON_JOB_CLOSE job. No name-based process termination.
 function Initialize-KanalJob {
     if ('BeyinChannelJob' -as [type]) { return }
     Add-Type -TypeDefinition @'

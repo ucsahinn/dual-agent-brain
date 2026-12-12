@@ -21,6 +21,15 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.13.0 - 2026-12-12 - Claude-Codex ortak kanal
+
+- **Yeni komut: `beyin ortak`.** Claude ve Codex birbirine insan postaci olmadan is verir. `ortak servis` yerel, jetonla korunan bir Codex app-server ve aktarim dagiticisi calistirir (oturum acilisinda "Beyin Ortak" gorevi); `ortak ac` o klasorde servise bagli Codex terminali acar. `-Kime codex -Proje <klasor>` aktarimi o klasordeki ortak Codex'te kendiliginden tur acar, Codex `-Yanit` ile doner; Claude tarafinda `ortak.mjs claude-bekle` Stop kancasi (asyncRewake) bosta oturumu yeni aktarimla uyandirir. Bosta jeton yok. Koruma: tek teslim, saatte 12 tavan + Windows bildirimi, Codex kendi yazdigini almaz, onay kapilari (commit/push/yayin/silme/kurulum) aktarimla acilmaz. Codex masaustu uygulamasi disaridan uyandirilamaz: ortak is icin terminal kullanilir.
+- `gemini.ps1` ve belgelerden kullaniciya ozel klasor adi cikarildi; izinli klasor `BEYIN_GEMINI_IZINLI` ile verilir.
+
+## 1.12.0 - 2026-12-10 - Gemini ile medya okuma
+
+- **Yeni komut: `beyin gemini`** (kisa ad `agy`). Antigravity CLI uzerinden Gemini'ye video, ses, gorsel ve PDF okutur; kulak-goz skill'inin onune gizlilik kapisi ve makbuz koyar. Kasadaki, ajan ayar klasorlerindeki ve sir adli dosyalar hic gonderilmez; izinli klasor (`Desktop\yt`, `BEYIN_GEMINI_IZINLI`) disindaki dosya `-Onay` ister. `beyin gemini md <pdf>` PDF/gorsel/sesi maskeli bir Markdown nota cevirir; sonra `beyin al` ile kasaya alinir (`al` PDF ve ses okumuyordu). Model ciktisi iddiadir: harf, sayi ve tarih kaynaktan dogrulanir, video bulgulari `beyin gemini kare` ile.
+
 ## 1.11.0 - 2026-12-10 - ruya, guvenli guncelleme, dogrulanabilir yayin
 
 - **Yeni komut: `beyin ruya`.** Onayli hafiza bakimi. Sectigin TEK projenin son kostan beri acilan oturumlarindan (Claude + Codex, arac ciktisi yok, sirlar maskeli) modelsiz bir ozet cikarir ve `00-inbox/ruya/` altinda bos bir inceleme notu acar. `ruya` skill'i ozeti vault ile karsilastirip kural adayi, eskiyen bilgi, kayda gecmemis karar ve unutulmus acik is onerir; hicbir not onaysiz degismez. `-Kapat` izi ilerletir, `-Temizle` vazgecer. Ilk kosu son 7 gune bakar. (Fikir: avenoxbeyin extras/ruya.)

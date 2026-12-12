@@ -1,4 +1,4 @@
-function Get-KanalHash([string]$Text){
+﻿function Get-KanalHash([string]$Text){
     $sha=[Security.Cryptography.SHA256]::Create()
     try{return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text.Replace("`r`n","`n").TrimEnd())))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
 }

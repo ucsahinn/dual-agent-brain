@@ -1,4 +1,4 @@
-# One source of truth for launch AND version. No package.json version guesses.
+﻿# One source of truth for launch AND version. No package.json version guesses.
 function Get-KanalCodexCandidates($Context){
     if($Context.ContainsKey('CodexCandidates')){return @($Context.CodexCandidates)}
     $paths=@()

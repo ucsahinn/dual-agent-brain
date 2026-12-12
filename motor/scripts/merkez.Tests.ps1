@@ -207,7 +207,8 @@ Describe 'merkez PANO in Isler' {
             $makbuz = Join-Path $scripts '.state\makbuz'; $t = Get-Date
             $events = @(); foreach ($dk in @(3,2,1)) { $events += (@{ ts=$t.AddMinutes(-$dk).ToString('o'); script='takim'; outcome='TAKIM_OK'; agent='codex'; key='same'; note='adim' } | ConvertTo-Json -Compress) }
             [IO.File]::WriteAllLines((Join-Path $makbuz ($t.ToString('yyyy-MM-dd') + '.jsonl')), [string[]]$events)
-            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Genel -Genislik 130 -Yukseklik 45 2>&1 | Out-String
+            $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Genel -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
             $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
             $LASTEXITCODE | Should Be 0; $plain | Should Match 'tümü: 3'; $plain | Should Match '×3'
         } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }

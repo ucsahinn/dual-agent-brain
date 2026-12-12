@@ -1,4 +1,4 @@
-function Get-KanalModelProfile($Context){
+﻿function Get-KanalModelProfile($Context){
     $path=$(if($Context.ConfigPath){$Context.ConfigPath}else{Join-Path $env:USERPROFILE '.codex/config.toml'})
     $values=@{Model='';ReviewModel=''}
     if(Test-Path -LiteralPath $path){

@@ -90,14 +90,15 @@ if ($transcript -and $prompts -ge 2 -and $isCodex) {
     # atlanir (o da alt surec). hooks.json'daki timeout DEGISTIRILMEZ: Codex
     # guven hash'i timeout alanini da kapsar, degisen kanca /hooks ile yeniden
     # onaylanana kadar sessizce atlanir.
-    Add-BeyinQueue -Paths $p -TranscriptPath $transcript -Cwd $cwd -Reason $seNeden -Agent 'codex'
-    # Kanit damgasi: doktor 'Codex SessionEnd' satiri engine.log yerine bunu okur
-    # (log 500 KB'de son 200 satira kirpiliyor; 7 gunluk sayim orada guvenilmez).
-    Write-BeyinText -Path (Join-Path $p.ScrState 'last-codex-session-end.txt') -Text (Get-Date -Format 'o')
-    # -DurationMs (2026-09-16): doktor/makbuz 3 sn tavanina yaklasmayi gorsun.
-    Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'KUYRUK' -Agent 'codex' -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
-        -Reason 'session-end' -DurationMs (Get-SeMs) -Note "$prompts prompt, proje=$cwdLeaf (3 sn tavani: flush kuyrukta)"
-    Write-BeyinLog -Vault $vault -Message "session-end: is kuyruga alindi - Codex 3 sn tavani ($prompts prompt, proje=$cwdLeaf, ajan=codex)"
+    if (Add-BeyinQueue -Paths $p -TranscriptPath $transcript -Cwd $cwd -Reason $seNeden -Agent 'codex') {
+        # Kanit damgasi: doktor 'Codex SessionEnd' satiri engine.log yerine bunu okur
+        # (log 500 KB'de son 200 satira kirpiliyor; 7 gunluk sayim orada guvenilmez).
+        Write-BeyinText -Path (Join-Path $p.ScrState 'last-codex-session-end.txt') -Text (Get-Date -Format 'o')
+        # -DurationMs (2026-09-16): doktor/makbuz 3 sn tavanina yaklasmayi gorsun.
+        Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'KUYRUK' -Agent 'codex' -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
+            -Reason 'session-end' -DurationMs (Get-SeMs) -Note "$prompts prompt, proje=$cwdLeaf (3 sn tavani: flush kuyrukta)"
+        Write-BeyinLog -Vault $vault -Message "session-end: is kuyruga alindi - Codex 3 sn tavani ($prompts prompt, proje=$cwdLeaf, ajan=codex)"
+    }
     # BRIFING (2026-10-06): Codex panoyu sarmalayicisiz da gecirebilir; kapanista
     # review/blocked kartlar icin brifing uretilir. Yalniz zaman kaldiysa (3 sn tavani).
     if ((Get-SeMs) -lt 1500) { try { $null = Sync-BeyinPanoBrifing -Paths $p -Tetik 'codex-session-end' } catch { } }
@@ -122,10 +123,11 @@ if ($transcript -and $prompts -ge 2 -and $isCodex) {
         Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'SESSIONEND_OK' -Agent (Get-BeyinAgent) -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
             -Reason 'session-end' -DurationMs (Get-SeMs) -Note "$prompts prompt, proje=$cwdLeaf"
     } else {
-        Add-BeyinQueue -Paths $p -TranscriptPath $transcript -Cwd $cwd -Reason 'session-end' -Agent (Get-BeyinAgent)
-        Write-BeyinLog -Vault $vault -Message "session-end: flush baslatilamadi, is kuyruga alindi (proje=$cwdLeaf)"
-        Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'KUYRUK' -Agent (Get-BeyinAgent) -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
-            -Reason 'session-end' -DurationMs (Get-SeMs) -Note "$prompts prompt, proje=$cwdLeaf (flush baslatilamadi)"
+        if (Add-BeyinQueue -Paths $p -TranscriptPath $transcript -Cwd $cwd -Reason 'session-end' -Agent (Get-BeyinAgent)) {
+            Write-BeyinLog -Vault $vault -Message "session-end: flush baslatilamadi, is kuyruga alindi (proje=$cwdLeaf)"
+            Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'KUYRUK' -Agent (Get-BeyinAgent) -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
+                -Reason 'session-end' -DurationMs (Get-SeMs) -Note "$prompts prompt, proje=$cwdLeaf (flush baslatilamadi)"
+        }
     }
 } elseif ($transcript) {
     # prompts 0 veya 1: eskiden 0'da HICBIR dal calismiyordu - ne flush, ne
@@ -133,10 +135,11 @@ if ($transcript -and $prompts -ge 2 -and $isCodex) {
     # temizlenmis, SessionStart hic ateslenmemis, session_id degismis, JSON
     # bozulmus. Sonuc tam sessiz dusustu. Artik en azindan iz kaliyor ve is
     # kuyruga giriyor (flush 'cok kisa konusma' kararini kendisi verir).
-    Add-BeyinQueue -Paths $p -TranscriptPath $transcript -Cwd $cwd -Reason 'session-end' -Agent (Get-BeyinAgent)
-    Write-BeyinLog -Vault $vault -Message "session-end: $prompts prompt, is kuyruga alindi (proje=$cwdLeaf, ajan=$(Get-BeyinAgent))"
-    Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'KUYRUK' -Agent (Get-BeyinAgent) -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
-        -Reason 'session-end' -DurationMs (Get-SeMs) -Note "$prompts prompt, proje=$cwdLeaf (kisa oturum: flush karar verir)"
+    if (Add-BeyinQueue -Paths $p -TranscriptPath $transcript -Cwd $cwd -Reason 'session-end' -Agent (Get-BeyinAgent)) {
+        Write-BeyinLog -Vault $vault -Message "session-end: $prompts prompt, is kuyruga alindi (proje=$cwdLeaf, ajan=$(Get-BeyinAgent))"
+        Write-BeyinMakbuz -Paths $p -Script 'session-end' -Outcome 'KUYRUK' -Agent (Get-BeyinAgent) -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
+            -Reason 'session-end' -DurationMs (Get-SeMs) -Note "$prompts prompt, proje=$cwdLeaf (kisa oturum: flush karar verir)"
+    }
 }
 
 # ============================================================================

@@ -399,7 +399,7 @@ function Test-Sizinti([string]$Yol, [string]$Rel) {
             $r = Protect-BeyinSecrets -Text $icerik -Vault $Vault
             if ($r -and $r.Redactions -gt 0) { $bulgu.Add("sir deseni: $($r.Redactions) eslesme") }
             if ($r -and $r.Failed -gt 0) { $bulgu.Add("sir taramasi EKSIK yapildi: $($r.FailedPatterns)") }
-        } catch { }
+        } catch { $bulgu.Add("sir taramasi CALISMADI: $($_.Exception.Message)") }   # 1.15.0: fail-closed
     }
 
     return ($bulgu | Select-Object -Unique)

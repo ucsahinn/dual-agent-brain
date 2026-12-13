@@ -111,6 +111,7 @@ function Stop-Compile {
     if ($Log) { Write-BeyinLog -Vault $Vault -Message $Log }
     Write-CompileMakbuz $Code
     Write-Output $Code
+    if ($Code -like 'COMPILE_HATA*') { exit 1 }
     exit 0
 }
 
@@ -1331,8 +1332,7 @@ Her derleme calismasi buraya bir blok ekler. Denetim izidir.
 catch {
     Write-BeyinLog -Vault $Vault -Message "compile: istisna: $($_.Exception.Message) - gunler isaretlenMEDI"
     $script:mkNote = "istisna: $($_.Exception.Message)"
-    Write-CompileMakbuz 'COMPILE_HATA_ISTISNA'
-    Write-Output 'COMPILE_HATA_ISTISNA'
+    Stop-Compile -Code 'COMPILE_HATA_ISTISNA'
 }
 finally {
     Exit-BeyinSlot -Handle $slot

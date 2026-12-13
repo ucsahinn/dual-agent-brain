@@ -170,6 +170,7 @@ try {
         $secilen = @($bulunan | Where-Object { -not (Test-Gosterildi ([string]$_.Item.dosya)) -and -not (Test-BeyinKavramSogumada -Harita $pcSog -Dosya ([string]$_.Item.dosya) -SessionKey $pcSogKey -Saat $pcSogSaat) } | Select-Object -First $enFazla)
 
         if ($secilen.Count -gt 0) {
+            $pcShownFiles = New-Object System.Collections.Generic.List[string]
             $satirlar = New-Object System.Collections.Generic.List[string]
             $uzunluk = 0
             foreach ($r in $secilen) {
@@ -185,6 +186,7 @@ try {
                 $satirlar.Add($satir)
                 $uzunluk += $satir.Length
                 $gAd = [string]$r.Item.dosya
+                $pcShownFiles.Add($gAd)
                 $gosterilen = @($gosterilen | Where-Object { $gx = [string]$_; ($gx -ne $gAd) -and -not $gx.StartsWith($gAd + '|') })
                 $gosterilen += ($gAd + '|' + (Get-KavramTicks $gAd))
             }
@@ -196,16 +198,11 @@ try {
                         "(confidence: unverified) - dogruymus gibi aktarma, gerekirse notu ac ve kontrol et." +
                         ($satirlar -join '') + "`n[Hafiza blok sonu]"
                 $blok = Protect-BeyinBlok -Text $blok -Vault $vault -Ad 'ilgili-kavram'
-                if ($blok) { $parcalar.Add($blok); $enjekte = $true; if ($pcSogSaat -gt 0) { Add-BeyinKavramSoguma -Paths $p -Dosyalar @($secilen | ForEach-Object { [string]$_.Item.dosya }) -SessionKey $pcSogKey } }
+                if ($blok) { $parcalar.Add($blok); $enjekte = $true }
                 # En fazla 40 dosya adi tutulur: oturum durumu kucuk kalmali.
-                $st['kavram'] = @($gosterilen | Select-Object -Last 40)
-                # MAKBUZ (Faz 1A): yalniz gercekten enjeksiyon oldugunda. Bahcivan
-                # 'bu kavram hic kullanildi mi' sorusunu bu satirlardan cevaplar.
-                # Laya golge danismani 2026-10-04'te kaldirildi (gercek vault verisinde %22,8 vs motor %100).
-                Write-BeyinMakbuz -Paths $p -Script 'retrieval' -Outcome 'ENJEKSIYON' -Agent (Get-BeyinAgent) `
-                    -Key (Get-BeyinSessionKey -SessionId $hook.session_id) -Reason 'prompt' `
-                    -Concepts @($secilen | ForEach-Object { [string]$_.Item.dosya }) -DurationMs $mkSw.ElapsedMilliseconds `
-                    -Note "yol=$yol; maske=$($script:BeyinMaskeSayac)"
+                # 1.15.0: yalniz blok gercekten eklendiyse gosterildi sayilir (dusen blok isaretlenmez).
+                if ($blok) { $st['kavram'] = @($gosterilen | Select-Object -Last 40) }
+
             }
         }
     }
@@ -215,7 +212,9 @@ try {
 # icinde gelen yeni aktarim ya da pano brifingi tur basinda BIR KEZ gosterilir.
 # Kapi: handoff klasorunun damgasi (dosya sayisi + en yeni yazim) degismediyse
 # hicbir JSON okunmaz (~3 ms). Gosterilen kimlikler seenHandoff'a yazilir.
+$pcGosterKesin = $false
 $pcSeenYeni = $null
+$gosterilenId = $null
 $pcHdDamga = ''
 try {
     if (-not $sentetik -and $mkSw.ElapsedMilliseconds -lt 1500 -and $p.Handoff -and (Test-Path -LiteralPath $p.Handoff)) {
@@ -282,18 +281,16 @@ try {
                 if ($hMetin -and $gosterilenId.Count -gt 0) {
                     $parcalar.Add($hMetin)
                     $pcSeenYeni = @($pcGor + @($pcYeni | ForEach-Object { [string]$_.id }))
-                    Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'GOSTERILDI' -Agent $pcAjan -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
-                        -Reason 'prompt' -Note "ids=$($gosterilenId -join ',')"
-                    # yanit tek atimliktir: gosterilince kapanir (2026-11-06; eskiden acik kaliyordu)
-                    foreach ($h in @($pcYeni | Where-Object { [string]$_.kind -eq 'yanit' -and $gosterilenId -contains [string]$_.id })) { $null = Close-BeyinHandoff -Paths $p -Id ([string]$h.id) -DoneBy 'gosterildi (tek atimlik yanit)' -Agent $pcAjan }
+                    # 1.15.0: makbuz ve yanit kapatma deadline kontrolunden SONRA (asagida); cikti basilmadan kapanmaz.
+                    $pcGosterKesin = $true
                 }
             }
         }
     }
 } catch { }
 
-if (Test-PromptCounterDeadline) { exit 0 }
-
+# 1.15.0 SESSIZ KAYIP YOK: suresi dolarsa alinan teslim hakki geri birakilir (cikti basilmayacak).
+if (Test-PromptCounterDeadline) { try { if ($gosterilenId -and $gosterilenId.Count -gt 0) { Undo-BeyinTeslimHakki -Paths $p -SessionKey $pcKey -Id @($gosterilenId) } } catch { }; exit 0 }
 # --- 4) INSAN ONAYI (2026-10-06, kullanici karari): yalniz onay komutundan olusan bir
 # kullanici SATIRI ('onayla TASK-012' ya da 'onayla TASK-012, TASK-013') onay kaydi
 # yazar. Ajan kullanici mesaji uretemez; sentetik turlar (ajan raporu, oturumlar arasi
@@ -384,6 +381,34 @@ try {
     }
 } catch { }
 
+$pcDelivered = $false
+try {
+    if ($parcalar.Count -gt 0) {
+        $pcContext = ($parcalar -join "`n`n")
+        if ((Get-BeyinAgent) -eq 'codex') {
+            $pcTavan = 6500
+            if ($env:BEYIN_CODEX_TAVAN -match '^\d{4,5}$' -and [int]$env:BEYIN_CODEX_TAVAN -ge 4000 -and [int]$env:BEYIN_CODEX_TAVAN -le 7000) { $pcTavan = [int]$env:BEYIN_CODEX_TAVAN }
+            $pcContext = Limit-BeyinCodexHookContext -Context $pcContext -Limit $pcTavan
+        }
+        Write-BeyinHookContext -EventName 'UserPromptSubmit' -Context $pcContext
+        $pcDelivered = $pcGosterKesin -and $pcContext.Contains($hMetin)
+    }
+} finally {
+    if ($pcGosterKesin -and -not $pcDelivered) {
+        $pcSeenYeni = $null
+        $pcHdDamga = ''
+        try { Undo-BeyinTeslimHakki -Paths $p -SessionKey $pcKey -Id @($gosterilenId) } catch { }
+    }
+}
+if ($pcDelivered) {
+    try {
+        Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'GOSTERILDI' -Agent $pcAjan -Key (Get-BeyinSessionKey -SessionId $hook.session_id) `
+            -Reason 'prompt' -Note "ids=$($gosterilenId -join ',')"
+        # yanit tek atimliktir: gosterilince kapanir (2026-11-06; eskiden acik kaliyordu)
+        foreach ($h in @($pcYeni | Where-Object { [string]$_.kind -eq 'yanit' -and $gosterilenId -contains [string]$_.id })) { $null = Close-BeyinHandoff -Paths $p -Id ([string]$h.id) -DoneBy 'gosterildi (tek atimlik yanit)' -Agent $pcAjan }
+    } catch { }
+}
+
 # KILIT ALTINDA GERI YAZ. Eskiden burada kilitsiz `Set-BeyinSessionState`
 # vardi: satir 27'deki kilitli artistan bu satira kadar gecen sure (vektor
 # aramasi dahil, ~800 ms'ye kadar) bir penceredir ve araya giren baska bir
@@ -423,13 +448,18 @@ Update-BeyinSessionState -Paths $p -SessionId $hook.session_id -Degistir {
 try { if ($yol -like 'kelime(vektor-dusme)*') { Start-BeyinEmbedWarmup -Paths $p } } catch { }
 
 if ($parcalar.Count -gt 0) {
-    $pcContext = ($parcalar -join "`n`n")
-    if ((Get-BeyinAgent) -eq 'codex') {
-        $pcTavan = 6500
-        if ($env:BEYIN_CODEX_TAVAN -match '^\d{4,5}$' -and [int]$env:BEYIN_CODEX_TAVAN -ge 4000 -and [int]$env:BEYIN_CODEX_TAVAN -le 7000) { $pcTavan = [int]$env:BEYIN_CODEX_TAVAN }
-        $pcContext = Limit-BeyinCodexHookContext -Context $pcContext -Limit $pcTavan
+    # A deadline or a rejected block must not consume the cross-session cooldown.
+    if ($enjekte -and $pcContext.Contains($blok)) {
+        try {
+            if ($pcSogSaat -gt 0) { Add-BeyinKavramSoguma -Paths $p -Dosyalar @($pcShownFiles) -SessionKey $pcSogKey }
+        } catch { }
+        try {
+            Write-BeyinMakbuz -Paths $p -Script 'retrieval' -Outcome 'ENJEKSIYON' -Agent (Get-BeyinAgent) `
+                -Key (Get-BeyinSessionKey -SessionId $hook.session_id) -Reason 'prompt' `
+                -Concepts @($pcShownFiles) -DurationMs $mkSw.ElapsedMilliseconds `
+                -Note "yol=$yol; maske=$($script:BeyinMaskeSayac)"
+        } catch { }
     }
-    Write-BeyinHookContext -EventName 'UserPromptSubmit' -Context $pcContext
 }
 if ($env:BEYIN_PROMPT_COUNTER_TIMING_FILE) {
     $pcPhaseMs.retrievalAndHandling = $pcPhaseSw.ElapsedMilliseconds

@@ -2130,9 +2130,13 @@ try {
 # DISK  (Faz 3E, 2026-09-15)  -  bos alan + copcu'nun son olcumu
 # ============================================================================
 try {
-    $dsk = Get-PSDrive -Name ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop
-    $bosGB = [math]::Round($dsk.Free / 1GB, 1)
-    $topGB = [math]::Round(($dsk.Free + $dsk.Used) / 1GB, 0)
+    # Get-PSDrive may expose null capacity under restricted accounts.
+    $dsk = [IO.DriveInfo]::new($env:SystemDrive)
+    $totalBytes = $dsk.TotalSize
+    $freeBytes = $dsk.AvailableFreeSpace
+    if ($totalBytes -le 0 -or $null -eq $freeBytes -or $freeBytes -lt 0) { throw 'disk kapasitesi okunamadi' }
+    $bosGB = [math]::Round($freeBytes / 1GB, 1)
+    $topGB = [math]::Round($totalBytes / 1GB, 0)
     $cpNot = ''
     $cpF = Join-Path $p.ScrState 'copcu-son.json'
     if (Test-Path -LiteralPath $cpF) {
@@ -2160,7 +2164,7 @@ try {
     elseif ($bosGB -lt 20 -and $cpGeriMB -gt 2048) { $diskOk = $false }
     Add-Row 'disk' $diskOk "$bosGB / $topGB GB bos$cpNot" `
         $(if (-not $diskOk) { 'beyin copcu (rapor) sonra beyin copcu-uygula (kalici) - yalniz git''in yok saydigi cikti klasorleri silinir. Copcunun bulacagi bir sey yoksa yer acmak motor disi bir istir.' } else { '' })
-} catch { }
+} catch { Add-Row 'disk' $true 'Sistem surucusu kapasitesi okunamadi' '' -Durum 'OLCULEMEDI' }
 
 # ============================================================================
 # EMBEDDING  (Faz 4F, 2026-09-15)  -  vektor geri getirme sagligi

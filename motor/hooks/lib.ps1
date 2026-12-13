@@ -1685,7 +1685,7 @@ function Get-BeyinMark {
     param([hashtable]$Paths, [string]$TranscriptPath)
     $r = @{ Lines = 0; LastSize = 0; Skips = 0; Reason = ''; ByteOffset = [long]0; AttemptSize = [long]0 }
     $f = Join-Path $Paths.Marks ((Get-BeyinKey -Text $TranscriptPath) + '.json')
-    if (Test-Path -LiteralPath $f) {
+    if (Test-Path -LiteralPath $f -PathType Leaf) {
         try {
             $o = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($o.PSObject.Properties['lines'])    { $r.Lines    = [int]$o.lines }
@@ -1712,7 +1712,8 @@ function Get-BeyinMark {
 
 function Set-BeyinAttempt {
     # Basarisiz/atlanmis bir denemeyi kaydeder. Watermark'a (lines) DOKUNMAZ.
-    param([hashtable]$Paths, [string]$TranscriptPath, [string]$Reason)
+    param([hashtable]$Paths, [string]$TranscriptPath, [string]$Reason, [ref]$KaydedilenDeneme)
+    if ($null -ne $KaydedilenDeneme) { $KaydedilenDeneme.Value = 0 }
     try {
         New-Item -ItemType Directory -Force -Path $Paths.Marks | Out-Null
         $cur = Get-BeyinMark -Paths $Paths -TranscriptPath $TranscriptPath
@@ -1761,14 +1762,21 @@ function Set-BeyinAttempt {
         $attemptSize = [long]0
         try { if (Test-Path -LiteralPath $TranscriptPath) { $attemptSize = [long](Get-Item -LiteralPath $TranscriptPath).Length } } catch { }
         $f = Join-Path $Paths.Marks ((Get-BeyinKey -Text $TranscriptPath) + '.json')
+        $skips = $cur.Skips + 1
+        # Ayni veri icin hata turu degisse de tek deneme tavani uygula.
+        $retryReasons = @('istisna', 'redaksiyon-hatasi', 'bayt-gecis-hatasi', 'model-hatasi', 'ozet-bicimi')
+        if ($Reason -in $retryReasons -and ($cur.Reason -notin $retryReasons -or $cur.AttemptSize -ne $attemptSize)) { $skips = 1 }
         $json = @{
             v = 2; lines = $cur.Lines; path = $TranscriptPath
-            lastSize = $size; skips = ($cur.Skips + 1); reason = $Reason
+            lastSize = $size; skips = $skips; reason = $Reason
             byteOffset = $cur.ByteOffset   # bayt isareti deneme kaydinda KAYBOLMASIN
             attemptSize = $attemptSize
             lastTry = (Get-Date -Format 'o')
         } | ConvertTo-Json -Compress
+        # Move-Item bir dizini hedef kabul edip kaydi icine tasiyabilir.
+        if (Test-Path -LiteralPath $f -PathType Container) { throw 'Deneme kaydi yolu dizin' }
         Write-BeyinText -Path $f -Text $json
+        if ($null -ne $KaydedilenDeneme) { $KaydedilenDeneme.Value = $skips }
     } catch {
         # SESSIZ OLAMAZ.
         #
@@ -2373,13 +2381,39 @@ function Add-BeyinQueue {
     # gelen her is gunluk loga 'claude' olarak yaziliyordu - bir Codex oturumu
     # slot/butce yuzunden kuyruga dustugunde yanlis etiketleniyordu.
     param([hashtable]$Paths, [string]$TranscriptPath, [string]$Cwd, [string]$Reason,
-          [string]$Agent = '')
-    if (-not $TranscriptPath) { return }
-    New-Item -ItemType Directory -Force -Path $Paths.Queue | Out-Null
-    $f = Join-Path $Paths.Queue ((Get-BeyinKey -Text $TranscriptPath) + '.json')
-    $json = @{ v = 2; transcript = $TranscriptPath; cwd = $Cwd; reason = $Reason
-               agent = $Agent; ts = (Get-Date -Format 'o') } | ConvertTo-Json -Compress
-    Write-BeyinText -Path $f -Text $json
+          [string]$Agent = '', [int]$MaxDeneme = 0, [string]$HataNedeni = 'model-hatasi', [ref]$TavanaUlasti)
+    if ($null -ne $TavanaUlasti) { $TavanaUlasti.Value = $false }
+    $neden = 'kuyruk-yazimi'
+    try {
+        if (-not $TranscriptPath) { $neden = 'transkript-yolu-yok'; throw $neden }
+        New-Item -ItemType Directory -Force -Path $Paths.Queue -ErrorAction Stop | Out-Null
+        $f = Join-Path $Paths.Queue ((Get-BeyinKey -Text $TranscriptPath) + '.json')
+        # 1.15.0 YENIDEN DENEME TAVANI: basarisiz is sinirsiz kuyruga donup butceyi yakmasin
+        # (12-13: 207 zaman asimi, 16 anahtar tekrar tekrar). MaxDeneme 0 = sinirsiz (eski davranis).
+        $deneme = 0
+        if ($MaxDeneme -gt 0) {
+            # SessionStart kuyruk dosyasini baslatinca alir. Deneme sayisi kalici isarette tutulur.
+            Set-BeyinAttempt -Paths $Paths -TranscriptPath $TranscriptPath -Reason $HataNedeni -KaydedilenDeneme ([ref]$deneme)
+            if ($deneme -le 0) { $neden = 'deneme-kaydi'; throw $neden }
+            if ($deneme -ge $MaxDeneme) {
+                if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop }
+                if ($null -ne $TavanaUlasti) { $TavanaUlasti.Value = $true }
+                return $false
+            }
+        }
+        $json = @{ v = 2; transcript = $TranscriptPath; cwd = $Cwd; reason = $Reason
+                   agent = $Agent; ts = (Get-Date -Format 'o'); deneme = $deneme } | ConvertTo-Json -Compress
+        if (Test-Path -LiteralPath $f -PathType Container) { throw 'Kuyruk hedefi dizin' }
+        Write-BeyinText -Path $f -Text $json
+        return $true
+    } catch {
+        # Deneme tavani normal bir durustur. Yalniz kayit hatalarini ayri bildir.
+        try { Write-BeyinLog -Vault $Paths.Vault -Message "kuyruk: KUYRUK_HATA ($neden, $Reason), is kuyruga alinamadi" } catch { }
+        try {
+            Write-BeyinMakbuz -Paths $Paths -Script 'kuyruk' -Outcome 'KUYRUK_HATA' -Agent $Agent -Reason $Reason -Key (Get-BeyinKey -Text $TranscriptPath) -Note $neden
+        } catch { }
+        return $false
+    }
 }
 
 function Get-BeyinQueue {
@@ -2599,9 +2633,10 @@ function Invoke-BeyinCodex {
             # devam ediyordu (olculdu). taskkill /T tum agaci kapatir.
             Stop-BeyinProcessTree -ProcessId $proc.Id
             $kErr = ''; try { if ($tErr.Wait(1000)) { $kErr = $tErr.Result } } catch { }
-            try { [void]$tOut.Wait(500) } catch { }
+            $partialChars = -1
+            try { if ($tOut.Wait(500)) { $partialChars = $tOut.Result.Length } } catch { }
             Write-BeyinLog -Vault $Paths.Vault -Message "codex: zaman asimi (${TimeoutSeconds}sn), surec agaci olduruldu (pid=$($proc.Id))"
-            return @{ Ok = $false; Out = ''; Err = $kErr; ExitCode = -2; Reason = "zaman-asimi ${TimeoutSeconds}sn" }
+            return @{ Ok = $false; Out = ''; Err = $kErr; ExitCode = -2; PartialChars = $partialChars; Reason = "zaman-asimi ${TimeoutSeconds}sn" }
         }
         $proc.WaitForExit()
         $out = ''; $err = ''
@@ -3342,6 +3377,7 @@ function Invoke-BeyinClaude {
                 Out      = ''
                 Err      = $kErr
                 ExitCode = -2
+                PartialChars = $kismi
                 Reason   = "zaman-asimi ${TimeoutSeconds}sn, $olcu"
             }
         }

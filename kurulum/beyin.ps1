@@ -648,7 +648,8 @@ switch ($KomutN) {
         if (-not (Test-Path -LiteralPath $zy)) { Write-Host "HATA: betik yok -> $zy" -ForegroundColor Red; exit 1 }
         # -File: -Liste/-Kaldir/-KuruCalisma anahtarlari cocuk surecte dogru ayristirilir
         $zArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $zy, '-Vault', $vault)
-        foreach ($g in @($a.Gecen)) { if ($null -ne $g) { $zArgs += [string]$g } }
+        # 1.15.0: -Vault zaten $vault ile cocuga verilir; Gecen'deki kopya cift parametre hatasi yapar.
+        $gv = @($a.Gecen); for ($gi = 0; $gi -lt $gv.Count; $gi++) { if ([string]$gv[$gi] -ieq '-Vault') { $gi++; continue }; if ($null -ne $gv[$gi]) { $zArgs += [string]$gv[$gi] } }
         & powershell.exe @zArgs
         exit $LASTEXITCODE
     }
@@ -1008,7 +1009,8 @@ switch ($KomutN) {
         $kur = Join-Path $vault 'kurulum\kur.ps1'
         if (-not (Test-Path -LiteralPath $kur)) { Write-Host "HATA: $kur yok" -ForegroundColor Red; exit 2 }
         $kArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $kur, '-Vault', $vault)
-        foreach ($g in @($a.Gecen)) { if ($null -ne $g) { $kArgs += [string]$g } }
+        # 1.15.0: -Vault zaten $vault ile cocuga verilir; Gecen'deki kopya cift parametre hatasi yapar.
+        $gv = @($a.Gecen); for ($gi = 0; $gi -lt $gv.Count; $gi++) { if ([string]$gv[$gi] -ieq '-Vault') { $gi++; continue }; if ($null -ne $gv[$gi]) { $kArgs += [string]$gv[$gi] } }
         & powershell @kArgs
         exit $LASTEXITCODE
     }
@@ -1022,7 +1024,8 @@ switch ($KomutN) {
         $kld = Join-Path $vault 'kurulum\kaldir.ps1'
         if (-not (Test-Path -LiteralPath $kld)) { Write-Host "HATA: $kld yok" -ForegroundColor Red; exit 2 }
         $klArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $kld)
-        foreach ($g in @($a.Gecen)) { if ($null -ne $g) { $klArgs += [string]$g } }
+        # 1.15.0: -Vault zaten $vault ile cocuga verilir; Gecen'deki kopya cift parametre hatasi yapar.
+        $gv = @($a.Gecen); for ($gi = 0; $gi -lt $gv.Count; $gi++) { if ([string]$gv[$gi] -ieq '-Vault') { $gi++; continue }; if ($null -ne $gv[$gi]) { $klArgs += [string]$gv[$gi] } }
         & powershell @klArgs
         exit $LASTEXITCODE
     }

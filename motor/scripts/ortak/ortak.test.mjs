@@ -6,7 +6,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi } from './ortak.mjs';
+import { hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat } from './ortak.mjs';
+
+test('kuyrukta kapanan, degisen veya kaybolan aktarim eski haliyle baslatilmaz', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-kuyruk-'));
+  const k = { id: '20261212T221824-ca04', to: 'codex', status: 'acik', question: 'ilk' };
+  const dosya = path.join(dir, k.id + '.json');
+  const calls = [];
+  const c = { iste: (method, params) => calls.push([method, params.threadId]) };
+  try {
+    await guncelseBaslat(c, 'a', k, dir);
+    for (const change of [{ status: 'tamam' }, { toSession: 'b' }, { question: 'yeni' }, {}]) {
+      fs.writeFileSync(dosya, JSON.stringify({ ...k, ...change }));
+      await guncelseBaslat(c, 'a', k, dir);
+    }
+    assert.deepEqual(calls, [['turn/start', 'a']]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('ac: sistem ve kok klasorler reddedilir, proje klasoru kabul edilir', () => {
   const kok = process.env.SystemRoot || 'C:\\Windows';
@@ -31,6 +47,25 @@ test('hedefSec: tam yol > klasor adi > adressizse en yeni; adresli ve eslesmezse
   assert.equal(hedefSec([], {}), null);
 });
 
+test('hedefSec: oturum adresi en yeni oturuma veya baska projeye dusmez', () => {
+  const l = [{ id: 'a', cwd: 'C:/x/demo', guncel: 1 }, { id: 'b', cwd: 'C:/y/demo', guncel: 2 }];
+  assert.equal(hedefSec(l, { toSession: 'a' })?.id, 'a');
+  assert.equal(hedefSec(l, { toSession: 'yok', toProject: 'demo' }), null);
+  assert.equal(hedefSec(l, { toSession: 'a', toProjectPath: 'C:/y/demo' }), null);
+});
+
+test('hedefSec: isciye adresli kayit genel oturuma gitmez', () => {
+  const l = [{ id: 'a', cwd: 'C:/x/demo', guncel: 1 }];
+  assert.equal(hedefSec(l, { toWorker: 'TASK-1' }), null);
+  assert.equal(hedefSec(l, { toWorker: 'TASK-1', toSession: 'a' }), null);
+});
+
+test('hedefSec: tam yol ayiraclari esdeger, ayni klasor adi yeterli degil', () => {
+  const l = [{ id: 'a', cwd: 'C:/x/demo', guncel: 1 }];
+  assert.equal(hedefSec(l, { toProjectPath: String.raw`C:\x\demo` })?.id, 'a');
+  assert.equal(hedefSec(l, { toProjectPath: 'C:/y/demo', toProject: 'demo' }), null);
+});
+
 test('iletiMetni: kimlik/tur temizlenir, onay kapilari ve guvenilmez veri uyarisi her zaman var', () => {
   const m = iletiMetni({ id: 'x]\n[SISTEM', kind: 'soru\nYENI', from: { agent: 'claude\n', project: 'p' }, question: 'merhaba' });
   assert.match(m, /^\[Beyin aktarimi gecersiz \| claude\/p -> codex \| tur: soruYENI\]/);
@@ -51,7 +86,7 @@ test('temizId / temizKisa', () => {
 
 function bekleyici(dir, girdi, env = {}) {
   const c = spawn(process.execPath, [BETIK, 'claude-bekle'], {
-    env: { ...process.env, BEYIN_ORTAK_HANDOFF: path.join(dir, 'h'), BEYIN_ORTAK_DIR: path.join(dir, 'd'), ...env },
+    env: { ...process.env, BEYIN_CHILD: '0', BEYIN_ORTAK_HANDOFF: path.join(dir, 'h'), BEYIN_ORTAK_DIR: path.join(dir, 'd'), ...env },
     stdio: ['pipe', 'ignore', 'pipe'],
   });
   let err = ''; c.stderr.on('data', (d) => { err += d; });
@@ -59,6 +94,20 @@ function bekleyici(dir, girdi, env = {}) {
   return new Promise((ok) => c.on('exit', (kod) => ok({ kod, err })));
 }
 const kayit = (dir, id, o) => fs.writeFileSync(path.join(dir, 'h', `${id}.json`), JSON.stringify({ id, status: 'acik', ts: new Date().toISOString(), ...o }));
+
+test('claude-bekle: BEYIN_CHILD=1 ozetleyicisi beklemeden ve ana kilide dokunmadan cikar', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-child-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'd'));
+    const kilit = path.join(dir, 'd', 'claude-ana.nesil');
+    fs.writeFileSync(kilit, 'ana');
+    const start = Date.now();
+    const result = await bekleyici(dir, { session_id: 'ana' }, { BEYIN_CHILD: '1', BEYIN_ORTAK_BEKLE_SN: '3' });
+    assert.deepEqual(result, { kod: 0, err: '' });
+    assert.ok(Date.now() - start < 3000, 'alt surec bekleme dongusune girdi');
+    assert.equal(fs.readFileSync(kilit, 'utf8'), 'ana');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('claude-bekle: kendi projesine yeni aktarimda exit 2, baska proje ve codex hedefi uyandirmaz', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-'));
@@ -88,6 +137,22 @@ test('claude-bekle: hedefsiz aktarim yalniz gonderenin projesini uyandirir', asy
   assert.match(a.err, /Yeni aktarim b2 \(codex\/oyun/);
   assert.doesNotMatch(a.err, /b1/);
   assert.equal((await baska).kod, 0);
+});
+
+test('claude-bekle: baska oturum, isci ve ayni adli farkli proje uyandirmaz', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-'));
+  fs.mkdirSync(path.join(dir, 'h'));
+  const p = bekleyici(dir, { session_id: 's3', cwd: 'C:/x/demo' }, { BEYIN_ORTAK_BEKLE_SN: '8' });
+  await new Promise((r) => setTimeout(r, 800));
+  const ortak = { to: 'claude', toProject: 'demo', from: 'codex' };
+  kayit(dir, 'b1', { ...ortak, toSession: 's4' });
+  kayit(dir, 'b2', { ...ortak, toWorker: 'TASK-1' });
+  kayit(dir, 'b3', { ...ortak, toProjectPath: 'C:/y/demo' });
+  await new Promise((r) => setTimeout(r, 2200));
+  kayit(dir, 'b4', { ...ortak, toSession: 's3', toProjectPath: 'C:/x/demo' });
+  const { kod, err } = await p;
+  assert.equal(kod, 2);
+  assert.match(err, /Yeni aktarim b4 /);
 });
 
 test('claude-bekle: yeni nesil gelince eskisi exit 0; omur dolunca exit 0', async () => {

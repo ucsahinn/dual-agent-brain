@@ -103,8 +103,8 @@ Describe 'merkez ekrani (2026-10-15): tek kare duman testi' {
         $cikti = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'merkez.ps1') -Vault $vault -Tek 2>&1 | Out-String
         $LASTEXITCODE | Should Be 0
         $cikti | Should Match 'merkez'
-        $cikti | Should Match 'Pano'
-        $cikti | Should Match 'Aktar'
+        $cikti | Should Match 'Ajanlar'
+        $cikti | Should Match 'şey seni bekliyor|Her şey yolunda|bekleyen yok'   # Genel: tek karar cumlesi (Pano/Aktar artik Isler sekmesinde)
         $cikti | Should Not Match 'Exception'
     }
 }
@@ -240,7 +240,9 @@ Describe 'merkez fare (2026-11-06): tiklanabilir satir, sekme ve alt cubuk' {
 }
 
 Describe 'merkez tek kare boyut ve enjeksiyon regresyonu' {
+    BeforeAll { . (Join-Path $PSScriptRoot 'merkez-veri.ps1') }
     It '90, 120 ve 170 sutunda temiz gecici vault ile cizer' {
+        $eskiKok = $env:BEYIN_CLAUDE_PROJE_KOK
         $root = Join-Path ([IO.Path]::GetTempPath()) ('merkez-render-' + [guid]::NewGuid().ToString('N'))
         $motor = Join-Path $root 'motor'; $scripts = Join-Path $motor 'scripts'; $hooks = Join-Path $motor 'hooks'
         New-Item -ItemType Directory -Force -Path $scripts,$hooks | Out-Null
@@ -250,16 +252,24 @@ Describe 'merkez tek kare boyut ve enjeksiyon regresyonu' {
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib.ps1') $hooks
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\lib-hizli.ps1') $hooks
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') $hooks
+            $env:BEYIN_CLAUDE_PROJE_KOK = Join-Path $root 'bos-projeler'
+            $runs = Join-Path $scripts '.state\team-runs'
+            New-Item -ItemType Directory -Force -Path $env:BEYIN_CLAUDE_PROJE_KOK,$runs | Out-Null
             foreach ($width in @(90,120,170)) {
+                if ($width -eq 120) {
+                    @{ runId = 'R-AKTIF'; repoName = 'demo'; status = 'running'; startedAt = (Get-Date).ToUniversalTime().ToString('o'); workers = @() } | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $runs 'R-AKTIF.json')
+                }
                 # Alt surec UTF-8 yazar; ust surec de UTF-8 okumali, yoksa her cerceve karakteri birkac karaktere bolunur.
                 $eskiKod = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
                 try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Genislik $width -Yukseklik 50 2>&1 | Out-String } finally { [Console]::OutputEncoding = $eskiKod }
                 $LASTEXITCODE | Should Be 0
                 $esc = [string][char]27; $bel = [string][char]7; $plain = [regex]::Replace([regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), ''), ($esc + '\][^' + $bel + ']*' + $bel + '?'), '')   # PS 5.1: `e kacisi yok
                 foreach ($line in ($plain -split "`r?`n")) { $line.Length | Should BeLessThan ($width + 1) }
-                foreach ($label in @('SIRADA','KANATLAR','KO','PANO','TE')) { $plain | Should Match $label }
+                if ($width -eq 90) { $plain | Should Not Match 'ŞU AN ÇALIŞAN' }
+                else { $plain | Should Match 'ŞU AN ÇALIŞAN'; $plain | Should Match 'R-AKTIF' }
+                foreach ($label in @('Her şey yolunda|şey seni bekliyor|bekleyen yok','SİSTEM')) { $plain | Should Match $label }   # karar cumlesi: canli makine bellek alarmi gecici vault'a sizabilir
             }
-        } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+        } finally { $env:BEYIN_CLAUDE_PROJE_KOK = $eskiKok; Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'handoff ve kart basligindaki kontrol karakterleri satir veya OSC baslik enjeksiyonu yapmaz' {
         $safe = Protect-MerkezSatir ("soru`n`e]0;INJECT`a devam")
@@ -385,7 +395,7 @@ Describe 'merkez sabit veriyle kenar durumlari (onay, hatali kosu, engelli kart)
             $esc = [string][char]27
             foreach ($w in @(90, 120, 210)) {
                 $eskiKod = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
-                try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Genislik $w 2>&1 | Out-String } finally { [Console]::OutputEncoding = $eskiKod }
+                try { $out = (@('Genel', 'Ajanlar', 'Kosular', 'Isler') | ForEach-Object { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme $_ -Genislik $w 2>&1 | Out-String }) -join [Environment]::NewLine } finally { [Console]::OutputEncoding = $eskiKod }
                 $LASTEXITCODE | Should Be 0
                 $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
                 $satirlar = @($plain -split "`r?`n" | Where-Object { $_.Trim() })
@@ -510,7 +520,7 @@ Describe 'merkez 1.5.0: sekmeler, ayrinti, bugun verisi, satir komutu' {
             }
             # Gercek vault: -Ayrinti ilk ajani secer ve secim gorunur kalsin diye kaydirir. Pano kalabaliksa (2026-11-26:
             # 25 onay bekleyen kart + kota karti) SIRADA basligi ustte kalir; o zaman kaydirma satiri gorunmek zorundadir.
-            $parcalar[0] | Should Match 'SIRADA|▲ \d+ satır yukarıda'; $parcalar[1] | Should Match 'KANATLAR'; $parcalar[2] | Should Match 'KOŞULAR'; $parcalar[3] | Should Match 'OLAYLAR'; (($parcalar[4] -match 'onay yok · koşu yok · teşhis temiz') -or ($parcalar[4] -match 'TEŞHİS')) | Should Be $true; $parcalar[4] | Should Match 'PANO'; $parcalar[4] | Should Match 'SON İŞLEMLER'
+            $parcalar[0] | Should Match 'şey seni bekliyor|Her şey yolunda|bekleyen yok|▲ \d+ satır yukarıda'; $parcalar[1] | Should Match 'AJAN GRUPLARI'; $parcalar[2] | Should Match 'KOŞULAR'; $parcalar[3] | Should Match 'OLAYLAR'; (($parcalar[4] -match 'onay yok · koşu yok · teşhis temiz') -or ($parcalar[4] -match 'TEŞHİS')) | Should Be $true; $parcalar[4] | Should Match 'PANO'; $parcalar[4] | Should Match 'SON İŞLEMLER'
             $out | Should Not Match '[\u26A0\u2714\u2716\u25B6\u23F8\u2699]'
         }
     }
@@ -721,7 +731,7 @@ Describe 'merkez 1.5.1: QA kenar durumlari' {
             Set-Content -LiteralPath (Join-Path $d 'son.json') -Encoding UTF8 -Value '{"v":1,"gun":7,"claudeUsd":"abc","codexJeton":1,"buyukBaglamUsd":0}'
             $o = Ciz $root @('-Genislik', '170', '-Yukseklik', '50')
             $o | Should Match 'maliyet dosyası okunamadı'
-            $o | Should Match 'SIRADA'
+            $o | Should Match 'SİSTEM'
         } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
@@ -929,8 +939,8 @@ Describe 'merkez 1.6.1: Claude Code Workflow/Agent iscileri gorunur (B1, 2026-10
                     try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'merkez.ps1') -Vault $vault -Tek -Sekme $sek -Genislik $w -Yukseklik $(if ($sek -eq 'Genel') { 120 } else { 50 }) 2>&1 | Out-String } finally { [Console]::OutputEncoding = $eskiKod }   # Genel: canli vault uzunlugundan bagimsiz olsun diye yuksek pencere
                     $plain = [regex]::Replace($out, ([string][char]27 + '\[[0-9;?]*[A-Za-z]'), '')
                     if ($sek -eq 'Kosular') { $plain | Should Match 'CLAUDE İŞÇİLERİ \(2 çalışıyor'; $plain | Should Match 'ornek-proje' }
-                    else { $plain | Should Match 'CLAUDE İŞÇİLERİ \(2 çalışıyor' }
-                    if ($sek -eq 'Genel' -and $w -ge 120) { $plain | Should Match 'Claude işi çalışıyor' }
+                    else { $plain | Should Match 'ŞU AN ÇALIŞAN \(' }
+                    if ($sek -eq 'Genel' -and $w -ge 120) { $plain | Should Match 'ornek-proje' }
                     if ($sek -eq 'Genel') { $plain | Should Not Match 'çalışan koşu yok' }
                     foreach ($l in @($plain -split "`r?`n" | Where-Object { $_ })) { "$sek/$w`:$($l.Length)" | Should Be "$sek/$w`:$w" }
                 }
@@ -986,7 +996,8 @@ Describe 'merkez 1.6.1: canli korelasyon - onerilen komut, yenile, taze kaynak (
             $yar = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'merkez.ps1') -Vault $vault -Tek -Yardim -Genislik 170 -Yukseklik 60 2>&1 | Out-String
         } finally { [Console]::OutputEncoding = $eskiKod }
         $plain = [regex]::Replace($out, ([string][char]27 + '\[[0-9;?]*[A-Za-z]'), '')
-        @($plain -split "`r?`n" | Where-Object { $_ -match '^╰' })[0] | Should Match 'r yenile'
+        @($plain -split "`r?`n" | Where-Object { $_ -match '^╰' })[0] | Should Match '\? yardım'
+        @($plain -split "`r?`n" | Where-Object { $_ -match '^╰' })[0] | Should Not Match 'r yenile'   # sade alt cubuk: r tusu calisir ama yalniz yardimda yazar
         [regex]::Replace($yar, ([string][char]27 + '\[[0-9;?]*[A-Za-z]'), '') | Should Match 'kaynağı yeniden ölçer'
     }
 }

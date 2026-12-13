@@ -188,7 +188,8 @@ test('real-vault prompt-counter smoke stays fast and emits retrieval context', {
     const sid=`real-smoke-${i}-${run}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const input=JSON.stringify({session_id:sid,hook_event_name:'UserPromptSubmit',prompt:prompts[i],cwd:realVault});
     const start=performance.now();
-    const result=spawnSync(node,[path.join(realVault,'motor','hooks','prompt-counter.mjs')],{cwd:realVault,input,encoding:'utf8',timeout:10000,windowsHide:true,env:{...process.env,BEYIN_CHILD:'',BEYIN_AGENT:'claude'}});
+    // Repeated latency samples must neither consume nor suppress the user's concept cooldown.
+    const result=spawnSync(node,[path.join(realVault,'motor','hooks','prompt-counter.mjs')],{cwd:realVault,input,encoding:'utf8',timeout:10000,windowsHide:true,env:{...process.env,BEYIN_CHILD:'',BEYIN_AGENT:'claude',BEYIN_KAVRAM_SOGUMA_SAAT:'0'}});
     samples.push(performance.now()-start);
     assert.equal(result.error,undefined,`real prompt ${i+1}: ${result.error}`);
     assert.equal(result.status,0,`real prompt ${i+1}: ${result.stderr}`);

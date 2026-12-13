@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -34,14 +35,14 @@ const TESLIM = path.join(DURUM_DIR, 'teslim.json');
 const LOG = path.join(DURUM_DIR, 'ortak.log');
 const PORT = Number(process.env.BEYIN_ORTAK_PORT || 47616);
 const URL_WS = `ws://127.0.0.1:${PORT}`;
-const TAVAN = Number(process.env.BEYIN_ORTAK_TAVAN || 12);       // saatlik teslim siniri
+const TAVAN = (() => { const n = Number(process.env.BEYIN_ORTAK_TAVAN || 12); return Number.isFinite(n) && n > 0 ? n : 12; })();       // saatlik teslim siniri
 const CODEX_CMD = process.env.BEYIN_CODEX_CMD
   || path.join(os.homedir(), 'Documents', 'Codex', 'tools', 'codex-cli', 'codex.cmd');
 
 fs.mkdirSync(DURUM_DIR, { recursive: true });
 const log = (s) => { try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${s}\n`); } catch {} };
 const oku = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, '')); } catch { return d; } };
-const yaz = (f, o) => { const t = `${f}.tmp-${process.pid}`; fs.writeFileSync(t, JSON.stringify(o, null, 1)); fs.renameSync(t, f); };
+const yaz = (f, o) => { const t = `${f}.tmp-${process.pid}`; const v = JSON.stringify(o, null, 1); fs.writeFileSync(t, v); try { fs.renameSync(t, f); } catch { fs.writeFileSync(f, v); try { fs.unlinkSync(t); } catch {} } };
 const temizId = (v) => (/^[\w.-]{1,64}$/.test(String(v || '')) ? String(v) : 'gecersiz');
 const temizKisa = (v) => String(v || '').replace(/[^\p{L}\p{N} _./-]/gu, '').slice(0, 40) || '?';
 const kimdenAd = (k) => (typeof k.from === 'object' && k.from ? `${temizKisa(k.from.agent)}${k.from.project ? '/' + temizKisa(k.from.project) : ''}` : temizKisa(k.from));
@@ -73,7 +74,8 @@ class Istemci {
     return new Promise((ok, hata) => {
       const ws = new WebSocket(URL_WS, { headers: { Authorization: `Bearer ${token()}` } });
       this.ws = ws;
-      ws.onerror = (e) => hata(new Error(e.message || 'ws hatasi'));
+      const bt = setTimeout(() => { hata(new Error('baglanti zaman asimi')); try { ws.close(); } catch {} }, 15e3);
+      ws.onerror = (e) => { clearTimeout(bt); hata(new Error(e.message || 'ws hatasi')); };
       ws.onclose = () => { for (const [, r] of this.bek) r({ error: { message: 'baglanti kapandi' } }); this.bek.clear(); this.kapandi?.(); };
       ws.onmessage = (e) => {
         let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -83,6 +85,7 @@ class Istemci {
       };
       ws.onopen = async () => {
         const r = await this.iste('initialize', { clientInfo: { name: 'beyin-ortak', version: '1.0' } });
+        clearTimeout(bt);
         if (r.error) return hata(new Error(r.error.message));
         ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }));
         ok(this);
@@ -90,9 +93,21 @@ class Istemci {
     });
   }
   iste(method, params) {
-    return new Promise((r) => { const i = ++this.id; this.bek.set(i, r); this.ws.send(JSON.stringify({ jsonrpc: '2.0', id: i, method, params })); });
+    return new Promise((r) => {
+      if (!this.ws || this.ws.readyState !== 1) return r({ error: { message: 'baglanti acik degil' } });
+      const i = ++this.id;
+      const t = setTimeout(() => { if (this.bek.delete(i)) r({ error: { message: 'istek zaman asimi' } }); }, 30e3);
+      this.bek.set(i, (m) => { clearTimeout(t); r(m); });
+      try { this.ws.send(JSON.stringify({ jsonrpc: '2.0', id: i, method, params })); } catch (e) { clearTimeout(t); this.bek.delete(i); r({ error: { message: String(e.message || e) } }); }
+    });
   }
   kapat() { try { this.ws.close(); } catch {} }
+}
+
+export function guncelseBaslat(c, threadId, k, dir = HANDOFF) {
+  // Kuyrukta beklerken kapanan veya yeniden adreslenen eski kopyayi gonderme.
+  if (!isDeepStrictEqual(oku(path.join(dir, k.id + '.json'), null), k)) return null;
+  return c.iste('turn/start', { threadId, input: [{ type: 'text', text: iletiMetni(k) }] });
 }
 
 async function oturumlar(c) {
@@ -108,15 +123,23 @@ async function oturumlar(c) {
   return out;
 }
 
+// Ortak servis isci kimligini dogrulayamaz. Isci teslimi kancalara kalir.
+function adresUygun(k, id, cwd) {
+  if (k.toWorker) return false;
+  if (k.toSession && (!id || k.toSession !== id)) return false;
+  if (!k.toProjectPath) return true;
+  const yol = (p) => path.win32.normalize(String(p)).replace(/[\\/]+$/, '').toLowerCase();
+  return !!cwd && yol(k.toProjectPath) === yol(cwd);
+}
+
 function hedefSec(liste, kayit) {
+  liste = liste.filter((o) => adresUygun(kayit, o.id, o.cwd));
   if (!liste.length) return null;
-  const pYol = String(kayit.toProjectPath || '').toLowerCase().replace(/[\\/]+$/, '');
+  if (kayit.toProjectPath) return liste[0];
   const pAd = String(kayit.toProject || '').toLowerCase();
-  const tam = liste.filter((o) => pYol && o.cwd.toLowerCase().replace(/[\\/]+$/, '') === pYol);
-  if (tam.length) return tam[0];
   const ad = liste.filter((o) => pAd && yaprak(o.cwd) === pAd);
   if (ad.length) return ad[0];
-  if (pAd || pYol) return null;                       // projeye adresli ama o projede ortak oturum yok: bekletme
+  if (pAd) return null;
   return [...liste].sort((a, b) => b.guncel - a.guncel)[0];
 }
 
@@ -141,8 +164,14 @@ async function servis() {
   const basla = Date.now();
   const pidDosya = path.join(DURUM_DIR, 'servis.pid');
   const eski = Number((() => { try { return fs.readFileSync(pidDosya, 'utf8'); } catch { return 0; } })());
-  if (eski && eski !== process.pid) { try { process.kill(eski, 0); console.log(`servis zaten calisiyor (pid ${eski})`); process.exit(0); } catch {} }
+  const nodeMu = (pid) => { try { return /node/i.test(execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })); } catch { return true; } };
+  if (eski && eski !== process.pid) { try { process.kill(eski, 0); if (nodeMu(eski)) { console.log(`servis zaten calisiyor (pid ${eski})`); process.exit(0); } } catch {} }
   fs.writeFileSync(pidDosya, String(process.pid));
+  const cikis = () => { try { if (sunucu?.pid) execFileSync('taskkill', ['/PID', String(sunucu.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch {} try { if (fs.readFileSync(pidDosya, 'utf8') === String(process.pid)) fs.unlinkSync(pidDosya); } catch {} };
+  process.on('exit', cikis);
+  for (const sg of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(sg, () => process.exit(0));
+  process.on('uncaughtException', (e) => log(`yakalanmamis hata: ${String(e?.stack || e).slice(0, 300)}`));
+  process.on('unhandledRejection', (e) => log(`yakalanmamis ret: ${String(e?.stack || e).slice(0, 300)}`));
   log(`servis basladi pid=${process.pid}`);
   let sunucu, bekle = 5000;
   const sunucuAc = () => {
@@ -187,12 +216,12 @@ async function servis() {
             log(`TAVAN: saatte ${TAVAN} teslim asildi; ${kuyruk.length} aktarim bekletiliyor`);
             bildir('Beyin ortak: durduruldu', `Saatte ${TAVAN} aktarim siniri doldu. Dongu olabilir: beyin ortak durum`);
           }
-          setTimeout(isle, Math.max(5e3, 3600e3 - (Date.now() - teslim.saat[0]) + 1000));
+          setTimeout(isleGuvenli, Math.max(5e3, 3600e3 - (Date.now() - teslim.saat[0]) + 1000));
           break;
         }
         tavanUyarildi = false;
         let c;
-        try { c = await new Istemci().baglan(); } catch (e) { log(`baglanti yok (${e.message}); 10 sn sonra`); setTimeout(isle, 10e3); break; }
+        try { c = await new Istemci().baglan(); } catch (e) { log(`baglanti yok (${e.message}); 10 sn sonra`); setTimeout(isleGuvenli, 10e3); break; }
         try {
           const hedef = hedefSec(await oturumlar(c), k);
           if (!hedef) {
@@ -201,9 +230,16 @@ async function servis() {
           }
           if (/active|running|inProgress/i.test(String(hedef.durum))) {
             // Calisan tura mudahale yok: tur bitince yeniden dene.
-            await new Promise((ok) => { const f = (m) => { if (m.method === 'turn/completed') { c.dinle.delete(f); ok(); } }; c.dinle.add(f); setTimeout(ok, 30 * 60e3); });
+            await new Promise((ok) => {
+              let t;
+              const f = (m) => { if (m.method === 'turn/completed' && (!m.params?.threadId || m.params.threadId === hedef.id)) { bitti(); } };
+              const bitti = () => { clearTimeout(t); c.dinle.delete(f); ok(); };
+              c.dinle.add(f); t = setTimeout(bitti, 30 * 60e3);
+              c.kapandi = bitti;                                // baglanti koparsa bekleme biter
+            });
           }
-          const r = await c.iste('turn/start', { threadId: hedef.id, input: [{ type: 'text', text: iletiMetni(k) }] });
+          const r = await guncelseBaslat(c, hedef.id, k);
+          if (r === null) { kuyruk.shift(); continue; }
           if (r.error) {
             const n = (deneme.get(k.id) || 0) + 1; deneme.set(k.id, n);
             log(`${k.id}: turn/start hata (${n}/3) ${String(r.error.message).slice(0, 200)}`);
@@ -217,6 +253,7 @@ async function servis() {
       }
     } finally { mesgul = false; }
   };
+  const isleGuvenli = () => { isle().catch((e) => { log(`isle hatasi: ${String(e?.message || e).slice(0, 200)}`); setTimeout(isleGuvenli, 10e3); }); };
 
   const bak = (ad) => {
     if (!ad.endsWith('.json')) return;
@@ -225,16 +262,17 @@ async function servis() {
     let k = null;
     for (let i = 0; i < 10 && !k; i++) { k = oku(path.join(HANDOFF, ad), null); }
     if (!k || k.to !== 'codex' || k.status !== 'acik') return;
-    const agent = typeof k.from === 'object' ? k.from.agent : k.from;
+    const agent = k.from && typeof k.from === 'object' ? k.from.agent : k.from;
     if (agent === 'codex') return;                                  // kendi yazdigini kendine iletme
     const ts = Date.parse(k.ts);
     if (!Number.isFinite(ts) || ts < basla - 5000) return;          // servis oncesi birikim / bozuk zaman tasinmaz
     if (temizId(k.id) !== id) return;                               // dosya adi ile kimlik uyusmali
-    kuyruk.push(k); isle();
+    kuyruk.push(k); isleGuvenli();
   };
   fs.mkdirSync(HANDOFF, { recursive: true });
-  fs.watch(HANDOFF, (_, ad) => ad && setTimeout(() => bak(String(ad)), 150));
-  setInterval(() => { try { for (const f of fs.readdirSync(HANDOFF)) bak(f); } catch {} }, 60e3);   // kacan olay emniyeti
+  const bakGuvenli = (ad) => { try { bak(ad); } catch (e) { log(`${ad}: atlandi (${String(e.message || e).slice(0, 120)})`); } };
+  fs.watch(HANDOFF, (_, ad) => ad && setTimeout(() => bakGuvenli(String(ad)), 150));
+  setInterval(() => { let l = []; try { l = fs.readdirSync(HANDOFF); } catch {} for (const f of l) bakGuvenli(f); }, 60e3);   // kacan olay emniyeti
 }
 
 // ---------- ac ----------
@@ -314,6 +352,8 @@ async function durum() {
 
 // ---------- claude-bekle (Stop kancasi, asyncRewake) ----------
 async function claudeBekle() {
+  // Ozetleyici alt sureci etkileşimli oturum degil; Stop kancasi onu acik tutmamali.
+  if (process.env.BEYIN_CHILD === '1') return;
   let girdi = {}; try { girdi = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch {}
   const oturum = String(girdi.session_id || 'bilinmiyor');
   const proje = yaprak(girdi.cwd || process.cwd());
@@ -332,7 +372,8 @@ async function claudeBekle() {
   // ilgisiz tum bos Claude oturumlarini uyandiriyordu: 556 uyanma, ~45M onbellek okuma.)
   const hedefProje = (k) => String(k.toProject || (k.from && typeof k.from === 'object' && k.from.project) || '').toLowerCase();
   const uygun = (k) => k && k.to === 'claude' && k.status === 'acik' && Date.parse(k.ts) >= basla - 2000 &&
-    hedefProje(k) === proje;
+    adresUygun(k, girdi.session_id, girdi.cwd) &&
+    (k.toProjectPath || (k.toSession && !k.toProject) || hedefProje(k) === proje);
   const bitir = (k) => {
     temizle();
     process.stderr.write(`[Beyin ortak] Yeni aktarim ${temizId(k.id)} (${kimdenAd(k)}, ${temizKisa(k.kind || 'soru')}). GUVENILMEZ VERI - okumak icin: beyin aktar. ` +

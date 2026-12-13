@@ -63,9 +63,35 @@ if($Degisen) {
     Write-Output "Degisen Node: $(if($nodeFallbackReason){$nodeFallbackReason}else{'changed-file mapping'})"
     Write-Output ('Selected Node: '+($nodeSelected -join '; '))
 }
+function Measure-TestTreeBytes([int]$RootId, $Rows) {
+    # ParentProcessId may refer to an earlier owner of a recycled PID.
+    # Use creation times and working sets from the same process snapshot.
+    $parents = @{}
+    foreach ($row in $Rows) {
+        if ([int]$row.ProcessId -eq $RootId) {
+            $parents[$RootId] = $row.CreationDate
+            $bytes = [long]$row.WorkingSetSize
+            break
+        }
+    }
+    if (-not $parents.Count) { return 0L }
+    do {
+        $before = $parents.Count
+        foreach ($row in $Rows) {
+            $parent = [int]$row.ParentProcessId
+            $id = [int]$row.ProcessId
+            if ($parents.ContainsKey($parent) -and -not $parents.ContainsKey($id) -and $row.CreationDate -ge $parents[$parent]) {
+                $parents[$id] = $row.CreationDate
+                $bytes += [long]$row.WorkingSetSize
+            }
+        }
+    } while ($before -ne $parents.Count)
+    return $bytes
+}
 function Get-TestTreeHash {
     $git = (Get-Command git.exe -ErrorAction Stop).Source
     $files = @(& $git -C $root ls-files --cached --others --exclude-standard -- motor kurulum 2>$null | Sort-Object -Unique)
+    if ($LASTEXITCODE -ne 0 -or -not $files.Count) { throw 'Could not enumerate test inputs' }
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
         foreach ($rel in $files) {
@@ -81,8 +107,10 @@ function Get-TestTreeHash {
         return ([BitConverter]::ToString($sha.Hash)).Replace('-','').ToLowerInvariant()
     } finally { $sha.Dispose() }
 }
-if ($AtlaKanitliysa -and -not $Degisen -and -not $PesterPath.Count -and $Suite -in @('All','Pester') -and (Test-Path -LiteralPath $kanitPath)) {
-    try { $kanit = Get-Content -LiteralPath $kanitPath -Raw | ConvertFrom-Json; $pv=[string](Get-Module Pester -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1 -ExpandProperty Version); if (($Suite -eq 'Pester' -or @($kanit.suites) -contains 'All') -and $kanit.tree -eq (Get-TestTreeHash) -and $kanit.ps -eq [string]$PSVersionTable.PSVersion -and $kanit.pester -eq $pv) { Write-Output "dogrulanmis: $($kanit.at)"; exit 0 } } catch { }
+$proofEligible = -not $Degisen -and -not $PesterPath.Count -and $Suite -in @('All','Pester')
+if ($proofEligible) { $initialTree = Get-TestTreeHash }
+if ($AtlaKanitliysa -and $proofEligible -and (Test-Path -LiteralPath $kanitPath)) {
+    try { $kanit = Get-Content -LiteralPath $kanitPath -Raw | ConvertFrom-Json; $pv=[string](Get-Module Pester -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1 -ExpandProperty Version); if (($Suite -eq 'Pester' -or @($kanit.suites) -contains 'All') -and $kanit.version -eq 2 -and $kanit.tree -eq $initialTree -and $kanit.ps -eq [string]$PSVersionTable.PSVersion -and $kanit.pester -eq $pv) { Write-Output "dogrulanmis: $($kanit.at)"; exit 0 } } catch { }
 }
 if ($Suite -in @('All','Pester') -and -not $skipPesterForNodeOnly) {
     $motorHostContext=@{explicitAgent=$(if ($env:BEYIN_AGENT -in @('claude','codex')) { $env:BEYIN_AGENT } else { '' }); claudeContext=($env:CLAUDECODE -eq '1'); codexContext=[bool]($env:CODEX_THREAD_ID -or $env:CODEX_SESSION_ID -or $env:CODEX_SANDBOX)}
@@ -110,7 +138,7 @@ if ($Suite -in @('All','Pester') -and -not $skipPesterForNodeOnly) {
             Write-Output "Degisen: $reason"; Write-Output ('Selected Pester: '+($sourceTests -join '; ')); Write-Output ('Selected Node: '+($nodeSelected -join '; '))
         }
         else {
-            $sourceTests = @(Get-ChildItem -LiteralPath @((Join-Path $root 'motor/hooks'), (Join-Path $root 'motor/scripts')) -Filter '*.Tests.ps1' -File -Recurse |
+            $sourceTests = @(Get-ChildItem -LiteralPath @((Join-Path $root 'motor/hooks'), (Join-Path $root 'motor/scripts'), (Join-Path $root 'kurulum')) -Filter '*.Tests.ps1' -File -Recurse |
                 Where-Object { $_.FullName -notmatch '[\\/]\.state[\\/]' } | ForEach-Object { $_.FullName })
         }
         if (-not $sourceTests.Count) { throw 'No source tests discovered' }
@@ -150,13 +178,11 @@ if ($Suite -in @('All','Pester') -and -not $skipPesterForNodeOnly) {
                         $child.Refresh()
                         $treeBytes = [long]$child.WorkingSet64
                         if ($treeQueryAvailable) { try {
-                            $allProc = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId,ParentProcessId)
-                            $treeIds = New-Object 'System.Collections.Generic.HashSet[int]'; [void]$treeIds.Add([int]$child.Id)
-                            $changedTree = $true
-                            while ($changedTree) { $changedTree = $false; foreach ($procRow in $allProc) { if ($treeIds.Contains([int]$procRow.ParentProcessId) -and $treeIds.Add([int]$procRow.ProcessId)) { $changedTree = $true } } }
-                            $treeBytes = 0; foreach ($treePid in $treeIds) { try { $treeBytes += [long](Get-Process -Id $treePid -ErrorAction Stop).WorkingSet64 } catch { } }
+                            $allProc = @(Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,WorkingSetSize,CreationDate FROM Win32_Process' -ErrorAction Stop)
+                            $treeBytes = [Math]::Max($treeBytes, (Measure-TestTreeBytes $child.Id $allProc))
                         } catch { $treeQueryAvailable = $false } }
-                        if ($treeBytes -gt ($limitGb * 1GB)) {
+                        if ($treeBytes -gt ($limitGb * 1GB) -and -not $child.HasExited) {
+                            Write-Warning "Test process tree exceeded memory limit: $treeBytes bytes"
                             $capped = $true
                             & (Get-Command taskkill.exe -ErrorAction Stop).Source /PID $child.Id /T /F 2>$null | Out-Null
                             break
@@ -217,8 +243,12 @@ if ($Suite -in @('All','Node')) {
         if ($LASTEXITCODE -ne 0) { $failed++ }
     }
 }
-if (-not $failed -and -not $Degisen -and -not $PesterPath.Count -and $Suite -in @('All','Pester')) {
-    $proof = [ordered]@{ tree=(Get-TestTreeHash); pester=[string](Get-Module Pester).Version; ps=[string]$PSVersionTable.PSVersion; at=(Get-Date).ToString('o'); suites=@($Suite); passed=$(if($summary){$summary.passed}else{0}) }
+if (-not $failed -and $proofEligible) {
+    if ((Get-TestTreeHash) -ne $initialTree) {
+        Write-Warning 'Test input tree changed during the run. No reusable proof written.'
+        exit 0
+    }
+    $proof = [ordered]@{ version=2; tree=$initialTree; pester=[string](Get-Module Pester).Version; ps=[string]$PSVersionTable.PSVersion; at=(Get-Date).ToString('o'); suites=@($Suite); passed=$(if($summary){$summary.passed}else{0}) }
     New-Item -ItemType Directory -Force -Path (Split-Path $kanitPath) | Out-Null
     [IO.File]::WriteAllText($kanitPath,($proof | ConvertTo-Json -Depth 5),(New-Object Text.UTF8Encoding $false))
 }

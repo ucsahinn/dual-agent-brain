@@ -207,7 +207,7 @@ export class ChannelHost {
   const isItem=['item/completed','item.completed'].includes(message.method),exitCode=p.item?.exitCode??p.item?.exit_code;
   const toolFailed=isItem&&(p.item?.status==='failed'||(exitCode!=null&&exitCode!==0));
   const diagnostic=/error|warn/i.test(message.method)||toolFailed?redact(JSON.stringify(p),this.secretValues).slice(-8192):'';
-  this.event(message.method,{turnId:p.turnId||p.turn?.id||'',...(diagnostic?{message:diagnostic}:{})});
+  if(message.method!=='turn/completed'||!this.active)this.event(message.method,{turnId:p.turnId||p.turn?.id||'',...(diagnostic?{message:diagnostic}:{})});
   if(diagnostic){this.warning(diagnostic);if(this.active&&/setup refresh had errors/i.test(diagnostic)){this.active.setupFailure=true;this.attemptSetupFailure=true;}this.save();}
   if(/error|warn/i.test(message.method)&&modelNotFound(p))this.attemptModelMissing=true;
   this.supervisor.reset();
@@ -227,35 +227,47 @@ export class ChannelHost {
    this.record.Budget=this.budget();this.record.BudgetBlocked=this.record.Budget.blocked;this.save();
   }
   if(message.method==='turn/completed'&&this.active){
-   if(this.active.id&&p.turn.id!==this.active.id)return;
+   if(this.active.id&&p.turn?.id!==this.active.id){if(late)this.active=null;return;}
    clearTimeout(this.active.timer);
-   const active=this.active;this.active=null;this.lateTurn=null;delete this.record.PendingTurn;this.record.ActiveTurn='';this.record.Answer=redact(active.answer||'',this.secretValues);
-   try{if(this.record.Answer.trim().startsWith('{'))this.record.Answer=toHandoff(JSON.parse(this.record.Answer));}catch{this.warning('Invalid handoff JSON; original answer preserved');}
-   this.record.HandoffValid=validHandoff(this.record.Answer);this.record.HandoffCheck='local-six-fields';
-   if(this.record.HandoffValid&&this.cfg.checker){
-    const handoffFile=path.join(this.directory,'handoff.md');fs.writeFileSync(handoffFile,this.record.Answer,{mode:0o600});
-    const check=spawnSync(process.execPath,[this.cfg.checker,'handoff-check','--handoff-file',handoffFile,'--json'],{encoding:'utf8',timeout:15000,maxBuffer:1048576,windowsHide:true,shell:false});
-    let ok=false;try{ok=check.status===0&&JSON.parse(check.stdout).ok===true;}catch{}this.record.HandoffValid=ok;this.record.HandoffCheck=ok?'AgentChef handoff-check':'AgentChef handoff-check failed';
+   const active=this.active;this.active=null;this.lateTurn=null;delete this.record.PendingTurn;this.record.ActiveTurn='';
+   try{
+    this.record.Answer=redact(active.answer||'',this.secretValues);
+    this.event(message.method,{turnId:turnId||''});
+    try{if(this.record.Answer.trim().startsWith('{'))this.record.Answer=toHandoff(JSON.parse(this.record.Answer));}catch{this.warning('Invalid handoff JSON; original answer preserved');}
+    this.record.HandoffValid=validHandoff(this.record.Answer);this.record.HandoffCheck='local-six-fields';
+    if(this.record.HandoffValid&&this.cfg.checker){
+     const handoffFile=path.join(this.directory,'handoff.md');fs.writeFileSync(handoffFile,this.record.Answer,{mode:0o600});
+     const check=spawnSync(process.execPath,[this.cfg.checker,'handoff-check','--handoff-file',handoffFile,'--json'],{encoding:'utf8',timeout:15000,maxBuffer:1048576,windowsHide:true,shell:false});
+     let ok=false;try{ok=check.status===0&&JSON.parse(check.stdout).ok===true;}catch{}this.record.HandoffValid=ok;this.record.HandoffCheck=ok?'AgentChef handoff-check':'AgentChef handoff-check failed';
+    }
+    this.record.Status=p.turn.status==='completed'?(this.record.HandoffValid?'completed':'invalid-handoff'):p.turn.status;
+    if(p.turn.error){if(modelNotFound(p.turn.error))this.attemptModelMissing=true;const message=redact(JSON.stringify(p.turn.error),this.secretValues).slice(-8192);this.record.Error=(this.record.Error+'\n'+message).trim().slice(-16384);if(/setup refresh had errors/i.test(message))active.setupFailure=true;this.event('turn-error',{message});}
+    if(this.record.Status!=='completed'){
+     const tail=redact(this.rpc.stderrTail||'',this.secretValues).slice(-8192);this.record.StderrTail=tail;
+     if(/setup refresh had errors/i.test(tail))active.setupFailure=true;
+     this.record.Error=(this.record.Error+'\n'+(this.record.Warnings||[]).join('\n')+'\n'+tail).trim().slice(-16384)||'Turn failed without an agent handoff';
+    }
+    if(this.record.Status==='completed'){if(this.record.Error)this.warning(this.record.Error);this.record.Error='';}
+    const limit=detectLimit(p.turn.error);if(limit){this.limitQueue.plan(this.record.SessionId,this.record.Turn,limit.dueAt);this.record.LimitQueue=this.limitQueue.value;this.record.Status='limit-waiting';}
+    this.record.Delivery={Status:active.answer?'islendi':'alindi-cevapsiz',PromptHash:this.record.PromptHash};
+    this.record.Summary=this.record.Answer.replace(/\s+/g,' ').slice(0,240);this.record.Finished=new Date().toISOString();this.idleSince=Date.now();
+    const eventKey='turn-'+this.record.Turn+'-attempt-'+this.record.Attempts+'-'+this.record.Status;
+    this.ledger.add(eventKey,this.record.Status,this.record.Turn);
+    this.checkpoint();this.save();
+    if(this.record.CardId&& !['queued','running'].includes(this.record.Status)){
+     if(typeof this.cfg.vault!=='string'||!this.cfg.vault.trim())this.warning('Worker card evidence skipped: missing vault');
+     else {
+      const result=appendCardEvidence({board:this.cfg.checker,state:path.join(this.cfg.vault,'motor/scripts/.state/board.json'),task:this.record.CardId,worker:this.record.Id,status:this.record.Status,answer:this.record.Answer});
+      if(!result.ok)this.warning(`Worker card evidence failed: ${result.error}`);
+     }
+    }
+   }catch{
+    this.record.Status='failed';
+    this.record.Error='Turn completion could not be recorded';
+    try{this.save();}catch{}
+   }finally{
+    active.resolve({...this.record,setupFailure:active.setupFailure,successfulItems:active.successfulItems});
    }
-   this.record.Status=p.turn.status==='completed'?(this.record.HandoffValid?'completed':'invalid-handoff'):p.turn.status;
-   if(p.turn.error){if(modelNotFound(p.turn.error))this.attemptModelMissing=true;const message=redact(JSON.stringify(p.turn.error),this.secretValues).slice(-8192);this.record.Error=(this.record.Error+'\n'+message).trim().slice(-16384);if(/setup refresh had errors/i.test(message))active.setupFailure=true;this.event('turn-error',{message});}
-   if(this.record.Status!=='completed'){
-    const tail=redact(this.rpc.stderrTail||'',this.secretValues).slice(-8192);this.record.StderrTail=tail;
-    if(/setup refresh had errors/i.test(tail))active.setupFailure=true;
-    this.record.Error=(this.record.Error+'\n'+(this.record.Warnings||[]).join('\n')+'\n'+tail).trim().slice(-16384)||'Turn failed without an agent handoff';
-   }
-   if(this.record.Status==='completed'){if(this.record.Error)this.warning(this.record.Error);this.record.Error='';}
-   const limit=detectLimit(p.turn.error);if(limit){this.limitQueue.plan(this.record.SessionId,this.record.Turn,limit.dueAt);this.record.LimitQueue=this.limitQueue.value;this.record.Status='limit-waiting';}
-   this.record.Delivery={Status:active.answer?'islendi':'alindi-cevapsiz',PromptHash:this.record.PromptHash};
-   this.record.Summary=this.record.Answer.replace(/\s+/g,' ').slice(0,240);this.record.Finished=new Date().toISOString();this.idleSince=Date.now();
-   const eventKey='turn-'+this.record.Turn+'-attempt-'+this.record.Attempts+'-'+this.record.Status;
-   this.ledger.add(eventKey,this.record.Status,this.record.Turn);
-   this.checkpoint();this.save();
-   if(this.record.CardId&& !['queued','running'].includes(this.record.Status)){
-    const result=appendCardEvidence({board:this.cfg.checker,state:path.join(this.cfg.vault,'motor/scripts/.state/board.json'),task:this.record.CardId,worker:this.record.Id,status:this.record.Status,answer:this.record.Answer});
-    if(!result.ok)this.warning(`Worker card evidence failed: ${result.error}`);
-   }
-   active.resolve({...this.record,setupFailure:active.setupFailure,successfulItems:active.successfulItems});
    if(late)this.notify(this.record.Status);
   }
   if(late&&this.active)this.active=null;
@@ -413,7 +425,11 @@ export class ChannelHost {
   this.autoResuming=true;try{const r=await this.runTurn(this.limitQueue.value.pendingPrompt||'The usage limit reset. Continue the same task within its original scope and return the six-field handoff.',this.limitQueue.value.taskKey||this.record.TaskKey);if(r.Status==='completed'){this.limitQueue.value.status='verified';delete this.limitQueue.value.pendingPrompt;}else if(r.Status!=='limit-waiting')this.limitQueue.failed(Date.now());}catch{this.limitQueue.failed(Date.now());}finally{this.autoResuming=false;this.record.LimitQueue=this.limitQueue.value;this.save();}
  }
  async run(){await this.start();while(!this.stopping){await this.pump();await this.supervise();if(!this.stopping)await this.resumeDue();await new Promise(resolve=>setTimeout(resolve,50));}}
- async close(status='closed',reason='owner'){if(this.stopping)return;this.stopping=true;this.record.Status=status;this.detachTurn(new Error('Channel closed'));this.leaveSetup('closed');if(this.shared)await this.shared.close();else await this.rpc?.close();this.record.ActiveTurn='';if(!['completed','invalid-handoff'].includes(this.record.Status))this.record.Status=status;this.record.CloseReason=reason;this.ledger.add('terminal-'+status,status,this.record.Turn);this.event(status,{outcome:this.record.Status});if(this.cfg.dietFile&&path.dirname(path.resolve(this.cfg.dietFile))===path.resolve(this.directory)){try{fs.unlinkSync(this.cfg.dietFile);}catch{}}}
+ close(status='closed',reason='owner'){
+  // Timeout and owner cleanup must wait for the same terminal write.
+  return this.closePromise ??= this.finishClose(status,reason);
+ }
+ async finishClose(status,reason){this.stopping=true;this.record.Status=status;this.detachTurn(new Error('Channel closed'));this.leaveSetup('closed');if(this.shared)await this.shared.close();else await this.rpc?.close();this.record.ActiveTurn='';if(!['completed','invalid-handoff'].includes(this.record.Status))this.record.Status=status;this.record.CloseReason=reason;this.ledger.add('terminal-'+status,status,this.record.Turn);this.event(status,{outcome:this.record.Status});if(this.cfg.dietFile&&path.dirname(path.resolve(this.cfg.dietFile))===path.resolve(this.directory)){try{fs.unlinkSync(this.cfg.dietFile);}catch{}}}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const config=JSON.parse(fs.readFileSync(process.argv[2],'utf8').replace(/^\uFEFF/,''));

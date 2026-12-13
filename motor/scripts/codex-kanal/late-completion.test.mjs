@@ -58,6 +58,23 @@ test('a real fake-child exit records its code and clears active identity',async(
  }finally{await host.close();fs.rmSync(root,{recursive:true,force:true});}
 });
 
+test('concurrent close waits for the first shutdown and preserves its reason',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'beyin-close-')),id='CK-'+'6'.repeat(32);
+ fs.writeFileSync(path.join(root,id+'.json'),JSON.stringify({Owner:'beyin-codex-kanal-v1',Id:id,OwnerSession:'fixture',Project:root,Turn:0}));
+ try{
+  const host=new ChannelHost({state:root,id,owner:'fixture'});
+  let release,calls=0,returned=false;
+  const barrier=new Promise(resolve=>{release=resolve;});
+  host.rpc={close(){calls++;return barrier;}};
+  const first=host.close('failed','timeout'),second=host.close().then(()=>{returned=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  const early=returned;release();await Promise.all([first,second]);
+  assert.equal(early,false);assert.equal(calls,1);
+  const record=JSON.parse(fs.readFileSync(path.join(root,id+'.json'),'utf8'));
+  assert.equal(record.Status,'failed');assert.equal(record.CloseReason,'timeout');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
 test('a timed out turn keeps its identity for later read-only rollout recovery',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'beyin-timeout-')),id='CK-'+'5'.repeat(32);
  fs.writeFileSync(path.join(root,id+'.json'),JSON.stringify({Owner:'beyin-codex-kanal-v1',Id:id,OwnerSession:'fixture',Project:root,Turn:0}));
@@ -81,6 +98,20 @@ for(const reason of ['timeout','stall','owner'])test(`completion during ${reason
   const r=JSON.parse(fs.readFileSync(path.join(root,id+'.json'),'utf8'));
   assert.equal(r.Status,'completed');assert.match(r.Answer,/Outcome: OK/);assert.equal(r.ActiveTurn,'');assert.equal(r.PendingTurn,undefined);
  }finally{await host.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+for(const fault of ['checkpoint','save','event','missing-vault'])test('completion settles exactly once: '+fault,()=>{
+ const host=Object.create(ChannelHost.prototype),results=[];
+ host.record={Turn:1,Attempts:1,ActiveTurn:'t',Error:'',CardId:'TASK-001'};
+ Object.assign(host,{cfg:{},rpc:{stderrTail:''},secretValues:[],supervisor:{reset(){}},ledger:{add(){}},checkpoint(){},save(){},event(){}});
+ host.active={id:'t',answer:'fixture',resolve:value=>results.push(value)};
+ if(fault!=='missing-vault')host[fault]=()=>{throw new Error('fixture failure');};
+ host.notification({method:'turn/completed',params:{turn:{id:'t',status:'failed'}}});
+ assert.equal(results.length,1);
+ assert.equal(host.active,null);
+ assert.equal(results[0].ActiveTurn,'');
+ if(fault==='missing-vault')assert.match(results[0].Warnings.join(' '),/vault/i);
+ else assert.match(results[0].Error,/completion/i);
 });
 
 test('terminal writes normalize legacy active identity without discarding recovery evidence',()=>{

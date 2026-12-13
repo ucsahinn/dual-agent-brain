@@ -84,6 +84,32 @@ Describe 'session-start: Claude Code 10k tavani' {
 }
 
 Describe 'prompt-counter: durum kalicilik, tekrar bastirma, sentetik tur' {
+    It 'does not claim a concept or write a success receipt if the output deadline expires' {
+        $tv = Join-Path $TestDrive 'deadline'
+        $hooks = Join-Path $tv 'motor\hooks'
+        $concepts = Join-Path $tv '86-compiled\concepts'
+        New-Item -Path $hooks,$concepts,(Join-Path $tv 'motor\scripts\.state\sessions') -ItemType Directory -Force | Out-Null
+        foreach ($f in @('lib.ps1','lib-hizli.ps1','gizli-desenler.json','prompt-counter.ps1')) { Copy-Item (Join-Path $here $f) $hooks }
+        Set-Content (Join-Path $tv '.beyin-version') '1.0.0'
+        Set-Content (Join-Path $concepts 'semantic-retrieval.md') "---`ntitle: Semantic Retrieval`nupdated: 2026-12-08`n---`n`nsemantic retrieval state parity concepts"
+        $pc = Join-Path $hooks 'prompt-counter.ps1'
+        $src = [IO.File]::ReadAllText($pc)
+        $forced = $src.Replace('if (Test-PromptCounterDeadline) { try', '$pcDeadlineMs = 0; if (Test-PromptCounterDeadline) { try')
+        ($forced -ne $src) | Should Be $true
+        [IO.File]::WriteAllText($pc,$forced,(New-Object Text.UTF8Encoding($true)))
+        $before = $env:BEYIN_KAVRAM_SOGUMA_SAAT
+        try {
+            $env:BEYIN_KAVRAM_SOGUMA_SAAT = '6'
+            $payload = @{session_id='deadline';cwd=$tv;prompt='Kavram indeksinde semantic retrieval oturum state parity ariyorum'}
+            (Invoke-KancaIn $tv 'prompt-counter.ps1' $payload) | Should BeNullOrEmpty
+            $paths = Get-BeyinPaths -Vault $tv
+            @(Read-BeyinMakbuz -Paths $paths -Gun 1 | Where-Object { $_.outcome -eq 'ENJEKSIYON' }).Count | Should Be 0
+            (Test-Path (Join-Path $tv 'motor\scripts\.state\kavram-soguma.tsv')) | Should Be $false
+            [IO.File]::WriteAllText($pc,$src,(New-Object Text.UTF8Encoding($true)))
+            (Invoke-KancaIn $tv 'prompt-counter.ps1' $payload) | Should Match 'Ilgili Kavram'
+            @(Read-BeyinMakbuz -Paths $paths -Gun 1 | Where-Object { $_.outcome -eq 'ENJEKSIYON' }).Count | Should Be 1
+        } finally { $env:BEYIN_KAVRAM_SOGUMA_SAAT = $before }
+    }
     $sid = "kanca-test-pc-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
     $soru = "Kapasite ve yuk testi harness'inde fail-closed onay kapisi nasil calisiyor; 500k satir 100 kullanici performans testinde onay olmadan kosmasin istiyorum"
     # HERMETIK (2026-12-10): 1.10.7 kavram sogumasi (kavram-soguma.tsv, 6 saat, oturumlar arasi) GERCEK
@@ -195,11 +221,12 @@ Describe 'lib: eszamanli ekleme, oturum durumu, ek soyucu, sir desenleri' {
         }
     }
     It 'Update-BeyinSessionState: firlatan Degistir degisikligi IKI kez uygulamaz' {
+        $testPaths = Get-BeyinPaths -Vault (Join-Path $TestDrive 'throwing-update')
         $sid = "kanca-test-upd-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
-        Update-BeyinSessionState -Paths $p -SessionId $sid -Degistir { param($s); $s.prompts = 5; return $s } | Out-Null
-        $r = Update-BeyinSessionState -Paths $p -SessionId $sid -Degistir { param($s); $s.prompts = $s.prompts + 1; throw 'kasitli' }
-        $st = Get-BeyinSessionState -Paths $p -SessionId $sid
-        Remove-Oturum $sid
+        Update-BeyinSessionState -Paths $testPaths -SessionId $sid -Degistir { param($s); $s.prompts = 5; return $s } | Out-Null
+        $r = Update-BeyinSessionState -Paths $testPaths -SessionId $sid -Degistir { param($s); $s.prompts = $s.prompts + 1; throw 'kasitli' }
+        $st = Get-BeyinSessionState -Paths $testPaths -SessionId $sid
+        (Get-Content -LiteralPath (Join-Path $testPaths.Vault 'motor\scripts\.state\engine.log') -Raw) | Should Match 'session-state: kasitli'
         ([int]$st.prompts -le 6) | Should Be $true
         ([int]$st.prompts -ne 7) | Should Be $true
     }
@@ -429,6 +456,27 @@ Describe 'Faz A BA7 (2026-10-06): aktarim v2, pano brifingi, oturum ici gosterim
         @($acik1 | Where-Object { $_.ref -like 'TASK-B@blocked@*' -and $_.to -eq 'codex' }).Count | Should Be 1
         $r4.Kapanan | Should Be 1
         @($acik2 | Where-Object { $_.ref -like 'TASK-R@*' }).Count | Should Be 0
+    }
+    It 'retries a single-use reply when the output stream fails' {
+        $tv = New-KancaVault
+        try {
+            $tp = Get-BeyinPaths -Vault $tv
+            $a = Add-BeyinHandoff -Paths $tp -Metin 'kanca testi: teslim yeniden deneme' -Proje 'kanca-test' -Kime 'claude' -FromAgent 'codex' -Kind 'yanit' -GorunumYok
+            $file = Join-Path $tv 'motor\hooks\prompt-counter.ps1'
+            $src = [IO.File]::ReadAllText($file)
+            $payload = @{session_id='kanca-test-stdout';cwd=$tv;prompt='zxqvwplork mnbvcqazx lkjhgpoiu'}
+            [IO.File]::WriteAllText($file,$src.Replace("Write-BeyinHookContext -EventName 'UserPromptSubmit' -Context " + '$pcContext',"throw 'stdout unavailable'"),[Text.Encoding]::UTF8)
+            $first = Invoke-KancaIn $tv 'prompt-counter.ps1' $payload
+            $before = @(Read-BeyinMakbuz -Paths $tp -Gun 1 | Where-Object { $_.outcome -eq 'GOSTERILDI' }).Count
+            [IO.File]::WriteAllText($file,$src,[Text.Encoding]::UTF8)
+            $retry = Invoke-KancaIn $tv 'prompt-counter.ps1' $payload
+            $after = @(Read-BeyinMakbuz -Paths $tp -Gun 1 | Where-Object { $_.outcome -eq 'GOSTERILDI' }).Count
+            $a.Ok | Should Be $true
+            $first.Contains($a.Id) | Should Be $false
+            $before | Should Be 0
+            $retry.Contains($a.Id) | Should Be $true
+            $after | Should Be 1
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'prompt-counter: oturum icinde gelen yeni aktarim bir kez gosterilir ve GOSTERILDI makbuzu yazilir' {
         $sid = "kanca-test-hd-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"

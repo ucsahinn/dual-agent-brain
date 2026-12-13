@@ -289,7 +289,7 @@ try {
             # bicim-taninmadi, makine-thread, buyuk-*) yine silinir.
             $rt = Test-BeyinShouldRetry -Paths $p -TranscriptPath $job.Transcript -CurrentSize (Get-Item -LiteralPath $job.Transcript).Length
             $qMark = Get-BeyinMark -Paths $p -TranscriptPath $job.Transcript
-            $qYenidenDene = @('istisna', 'redaksiyon-hatasi', 'bayt-gecis-hatasi')
+            $qYenidenDene = @('istisna', 'redaksiyon-hatasi', 'bayt-gecis-hatasi', 'model-hatasi', 'ozet-bicimi')
             $qKurtarma = ($qYenidenDene -contains $qMark.Reason) -and ($qMark.Skips -lt 3)
             if (-not $rt.Retry -and -not $qKurtarma) {
                 Remove-BeyinQueueItem -File $job.File
@@ -589,7 +589,7 @@ $capIdx    = if ($codexMod) { 0 }    else { 6 }
 # sirasi iki ajanda ayni; yalniz tavan ve blok boyutlari farkli.
 $capToplam = if ($codexMod) { 6500 } else { 9500 }
 if ($codexMod) { if ($env:BEYIN_CODEX_TAVAN -match '^\d{4,5}$' -and [int]$env:BEYIN_CODEX_TAVAN -ge 4000 -and [int]$env:BEYIN_CODEX_TAVAN -le 7000) { $capToplam = [int]$env:BEYIN_CODEX_TAVAN } }
-else { try { $capToplam = [int](Get-BeyinAyar 'BEYIN_CLAUDE_TAVAN' (Get-BeyinAyarVars 'BEYIN_CLAUDE_TAVAN')) } catch { $capToplam = 9500 } }
+else { try { $capToplam = [int](Get-BeyinAyar 'BEYIN_CLAUDE_TAVAN' (Get-BeyinAyarVars 'BEYIN_CLAUDE_TAVAN')) } catch { $capToplam = 9500 }; if ($capToplam -lt 4000 -or $capToplam -gt 9800) { $capToplam = 9500 } }
 $tavanAdi = if ($codexMod) { 'Codex baglam tavani' } else { 'Claude Code baglam tavani' }
 
 # --- 0) Motor surumu (TURETILMIS): kuratorlu metinde bayat surum yazsa bile
@@ -1162,6 +1162,7 @@ if ($capToplam -gt 0) {
         if ($kes -lt $enAzKirp) { return $null }
         $nl = $Blok.LastIndexOf("`n", $kes)
         if ($nl -ge $enAzKirp) { $kes = $nl }
+        if ($kes -gt 0 -and [char]::IsHighSurrogate($Blok[$kes - 1])) { $kes-- }
         return ($Blok.Substring(0, $kes) + $ek)
     }
     foreach ($etiket in $dusebilir) {
@@ -1240,7 +1241,10 @@ if ($capToplam -gt 0 -and $ssCtx.Length -gt $capToplam) {
     if ($codexMod) { $parts.Add((Limit-BeyinCodexHookContext -Context $ssCtx -Limit $capToplam)) }
     else {
         $notice = "`n`n[Hafiza] $tavanAdi ($capToplam karakter) nedeniyle ek baglam sert tavana gore kirpildi; gerekirse vault'tan oku."
-        $parts.Add($ssCtx.Substring(0, [Math]::Max(0, $capToplam - $notice.Length)) + $notice)
+        $kesN = [Math]::Max(0, $capToplam - $notice.Length)
+        # 1.15.0: vekil cift (emoji) ortadan bolunmez; yalniz yuksek vekil gecersiz JSON uretir.
+        if ($kesN -gt 0 -and [char]::IsHighSurrogate($ssCtx[$kesN - 1])) { $kesN-- }
+        $parts.Add($ssCtx.Substring(0, $kesN) + $notice)
     }
     $dusenler.Add('sert tavan kirpmasi')
 }

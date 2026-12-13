@@ -21,6 +21,14 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.15.0 - 2026-12-14 - sade merkez, sessiz kayip yok, deneme tavani
+
+- `beyin merkez` sadelesti: Genel sekmesi tek karar cumlesi, sende bekleyenler (en cok 4), su an calisanlar, tek satir sistem ve 5 olay; alt cubukta en cok 6 ipucu.
+- Flush kuyrugu: basarisiz is 3 denemeden sonra duser; zaman asimi ve bos cikti butceyi yakmaz; yarim kalan kayit ve calisirken eklenen satir kaybolmaz.
+- Aktarim teslimi: suresi dolan ya da eklenemeyen blok gosterildi sayilmaz, teslim hakki geri birakilir; makbuz yalniz gercek eklemede yazilir.
+- `codex-kanal`: gec tamamlanan isler dogru kapanir; yeniden kullanilan PID eski sahibine baglanmaz.
+- `beyin ortak`, oturum baslangic/bitis kancalari, doktor ve test-motor duzeltmeleri; yeni testler.
+
 ## 1.14.0 - 2026-12-13 - geri bildirim, derleme kurallari, guvenli yayin
 
 - **Yeni komut: `beyin geribildirim <not> yanlis|eskimis|dogru`.** Kavram notu isaretlenir; yanlis/eskimis notlar geri getirmede geri duser (`-Liste`).

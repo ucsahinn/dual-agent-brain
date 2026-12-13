@@ -37,8 +37,9 @@ if (-not $pcAtla -and $st.prompts -lt 2) {
 if (-not $pcAtla -and $hook.transcript_path -and (Test-BeyinClaimBusy -Paths $p -TranscriptPath $hook.transcript_path)) {
     # Bu transkript su an baska bir flush tarafindan isleniyor; ikinci surec
     # yalnizca claim'e carpip kuyruga yaziyor. Ucuz on kontrol.
-    Add-BeyinQueue -Paths $p -TranscriptPath $hook.transcript_path -Cwd $cwd -Reason 'pre-compact' -Agent (Get-BeyinAgent)
-    Write-BeyinLog -Vault $vault -Message "pre-compact: transkript zaten isleniyor, is kuyruga alindi (proje=$cwdLeaf)"
+    if (Add-BeyinQueue -Paths $p -TranscriptPath $hook.transcript_path -Cwd $cwd -Reason 'pre-compact' -Agent (Get-BeyinAgent)) {
+        Write-BeyinLog -Vault $vault -Message "pre-compact: transkript zaten isleniyor, is kuyruga alindi (proje=$cwdLeaf)"
+    }
     $pcAtla = $true
 }
 # OTURUM PAYI (2026-09-17, makbuzla olculdu).
@@ -55,8 +56,9 @@ if (-not $pcAtla -and $hook.transcript_path) {
     if ([string]$st.pcGun -eq $pcBugun) { $pcSayac = [int]$st.pcSayi }
     $pcPay = Get-BeyinOturumPayi
     if ($pcSayac -ge $pcPay) {
-        Add-BeyinQueue -Paths $p -TranscriptPath $hook.transcript_path -Cwd $cwd -Reason 'pre-compact' -Agent (Get-BeyinAgent)
-        Write-BeyinLog -Vault $vault -Message "pre-compact: oturum gunluk payini doldurdu ($pcSayac/$pcPay), is kuyruga alindi (proje=$cwdLeaf)"
+        if (Add-BeyinQueue -Paths $p -TranscriptPath $hook.transcript_path -Cwd $cwd -Reason 'pre-compact' -Agent (Get-BeyinAgent)) {
+            Write-BeyinLog -Vault $vault -Message "pre-compact: oturum gunluk payini doldurdu ($pcSayac/$pcPay), is kuyruga alindi (proje=$cwdLeaf)"
+        }
         $pcAtla = $true
     } else {
         # Sayaci SIMDI artir: flush ayri bir surecte basliyor, sonucu
@@ -83,8 +85,9 @@ if ($hook.transcript_path -and -not $pcAtla) {
     if ($ok) {
         Write-BeyinLog -Vault $vault -Message "pre-compact: flush baslatildi (trigger=$($hook.trigger), proje=$cwdLeaf, ajan=$(Get-BeyinAgent))"
     } else {
-        Add-BeyinQueue -Paths $p -TranscriptPath $hook.transcript_path -Cwd $cwd -Reason 'pre-compact' -Agent (Get-BeyinAgent)
-        Write-BeyinLog -Vault $vault -Message "pre-compact: flush baslatilamadi, is kuyruga alindi"
+        if (Add-BeyinQueue -Paths $p -TranscriptPath $hook.transcript_path -Cwd $cwd -Reason 'pre-compact' -Agent (Get-BeyinAgent)) {
+            Write-BeyinLog -Vault $vault -Message "pre-compact: flush baslatilamadi, is kuyruga alindi"
+        }
     }
 }
 

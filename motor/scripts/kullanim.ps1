@@ -35,13 +35,19 @@ if ($Gun -gt 90) { $Gun = 90 }
 
 # --- 1) Retrieval makbuzlari: oturum -> enjekte edilen kavramlar -------------
 $oturumlar = @{}
+$izSon = @{}
 foreach ($m in @(Read-BeyinMakbuz -Paths $p -Gun $Gun)) {
     if ([string]$m.script -ne 'retrieval') { continue }
     if ([string]$m.outcome -ne 'ENJEKSIYON') { continue }
     $k = [string]$m.key
     if (-not $k) { continue }
     if (-not $oturumlar.ContainsKey($k)) { $oturumlar[$k] = @{ Ajan = [string]$m.agent; Kavramlar = @{} } }
-    foreach ($c in @($m.concepts)) { if ($c) { $oturumlar[$k].Kavramlar[[string]$c] = $true } }
+    foreach ($c in @($m.concepts)) {
+        if (-not $c) { continue }
+        $oturumlar[$k].Kavramlar[[string]$c] = $true
+        $ts = [string]$m.ts
+        if (-not $izSon.ContainsKey([string]$c) -or [string]::CompareOrdinal($ts, $izSon[[string]$c]) -gt 0) { $izSon[[string]$c] = $ts }
+    }
 }
 
 # --- 2) Claude transkript dizini ----------------------------------------------
@@ -160,6 +166,35 @@ $rapor = [ordered]@{
     kavramlar = @($kavramToplam.Keys | Sort-Object { -$kavramToplam[$_].enj } | ForEach-Object {
         $t = $kavramToplam[$_]; [ordered]@{ kavram = $_; enj = $t.enj; acildi = $t.acildi; anildi = $t.anildi; transkriptYok = $t.yok } })
 }
+# --- 5) Kalici not izi (2026-12-13, Claude memory tool last_accessed fikri) ----
+# not-iz.json: dosya -> { son = en son enjeksiyon ts, enj = toplam, kul = acildi+anildi }.
+# Pencereden bagimsiz birikir; ayni makbuz iki kez sayilmasin diye 'sonKosu' ts'inden
+# eski enjeksiyonlar yalniz 'son' alanini gunceller, sayaca eklenmez. doktor 'hic getirilmemis'
+# kontrolu bu dosyayi okur.
+try {
+    $izYol = Join-Path $p.ScrState 'not-iz.json'
+    $iz = @{}; $sonKosu = ''
+    if (Test-Path -LiteralPath $izYol) {
+        $ij = Get-Content -LiteralPath $izYol -Raw -Encoding UTF8 | ConvertFrom-Json
+        $sonKosu = [string]$ij.sonKosu
+        foreach ($pr in @($ij.notlar.PSObject.Properties)) { $iz[$pr.Name] = @{ son = [string]$pr.Value.son; enj = [int]$pr.Value.enj; kul = [int]$pr.Value.kul } }
+    }
+    foreach ($c in $kavramToplam.Keys) {
+        if (-not $iz.ContainsKey($c)) { $iz[$c] = @{ son = ''; enj = 0; kul = 0 } }
+        $yeni = $izSon[$c]
+        if ($yeni -and [string]::CompareOrdinal($yeni, $iz[$c].son) -gt 0) {
+            if (-not $sonKosu -or [string]::CompareOrdinal($yeni, $sonKosu) -gt 0) {
+                $iz[$c].enj += $kavramToplam[$c].enj
+                $iz[$c].kul += ($kavramToplam[$c].acildi + $kavramToplam[$c].anildi)
+            }
+            $iz[$c].son = $yeni
+        }
+    }
+    $izObj = [ordered]@{ v = 1; sonKosu = (Get-Date).ToString('o'); notlar = [ordered]@{} }
+    foreach ($c in @($iz.Keys | Sort-Object)) { $izObj.notlar[$c] = [ordered]@{ son = $iz[$c].son; enj = $iz[$c].enj; kul = $iz[$c].kul } }
+    Write-BeyinText -Path $izYol -Text ($izObj | ConvertTo-Json -Depth 5)
+} catch { }
+
 try { Write-BeyinText -Path (Join-Path $p.ScrState 'kullanim-son.json') -Text ($rapor | ConvertTo-Json -Depth 5) } catch { }
 Write-BeyinMakbuz -Paths $p -Script 'kullanim' -Outcome 'KULLANIM_OK' -DurationMs $sw.ElapsedMilliseconds `
     -Note "gun=$Gun; oturum=$($oturumlar.Count); enj=$enjToplam; acildi=$acildiToplam; anildi=$anildiToplam; yuzde=$oran"

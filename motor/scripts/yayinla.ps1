@@ -732,6 +732,13 @@ $paketYol = $null; $paketOzet = $null
 if ($surumP -notmatch '^\d+\.\d+\.\d+$') {
     "  UYARI: surum okunamadi ('$surumP') - paket ve etiket atlandi"
 } else {
+    # SURUM KAPISI (2026-12-13, avenoxbeyin release.yml): CHANGELOG'da '## <surum>' basligi
+    # olmadan paket ve etiket uretilmez - kullanici neyin degistigini okuyamazsa yayin eksiktir.
+    $clYol = Join-Path $Vault 'CHANGELOG.md'
+    if (-not (Test-Path -LiteralPath $clYol) -or -not ([IO.File]::ReadAllText($clYol) -match ('(?m)^##\s+' + [regex]::Escape($surumP) + '(?![.\d])'))) {
+        "  DUR: CHANGELOG.md'de '## $surumP' girdisi yok. Once surum notunu yaz."
+        exit 3
+    }
     $etiket = "v$surumP"
     $head = (& git -C $Hedef rev-parse HEAD).Trim()
     $etiketCommit = (& git -C $Hedef rev-parse -q --verify "refs/tags/$etiket^{commit}")
@@ -745,6 +752,36 @@ if ($surumP -notmatch '^\d+\.\d+\.\d+$') {
     $gecici = "$paketYol.tmp-$PID"
     & git -C $Hedef archive --format=zip --prefix="beyin-motor-$surumP/" -o $gecici HEAD
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $gecici)) { '  DUR: git archive basarisiz'; exit 3 }
+    # TEMIZ KLASOR DUMANI: paket bos bir klasore acilir; surum dosyasi, CHANGELOG girdisi,
+    # dagitici ve motor kutuphanesi var mi ve .ps1'ler ayristirilabiliyor mu? Bozuk paket yayinlanmaz.
+    $duman = Join-Path ([IO.Path]::GetTempPath()) ("beyin-paket-duman-" + [guid]::NewGuid().ToString('N'))
+    try {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($gecici, $duman)
+        $dk = Join-Path $duman "beyin-motor-$surumP"
+        $dHata = New-Object System.Collections.Generic.List[string]
+        foreach ($g in @('.beyin-version', 'CHANGELOG.md', 'kurulum\beyin.ps1', 'kurulum\kur.ps1', 'motor\hooks\lib.ps1', 'motor\hooks\session-start.ps1')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $dk $g))) { $dHata.Add("eksik: $g") }
+        }
+        if (Test-Path -LiteralPath (Join-Path $dk '.beyin-version')) {
+            $ps = ([IO.File]::ReadAllText((Join-Path $dk '.beyin-version'))).Trim()
+            if ($ps -ne $surumP) { $dHata.Add("paket surumu $ps != $surumP") }
+            $pcl = Join-Path $dk 'CHANGELOG.md'
+            if ((Test-Path -LiteralPath $pcl) -and -not ([IO.File]::ReadAllText($pcl) -match ('(?m)^##\s+' + [regex]::Escape($surumP) + '(?![.\d])'))) { $dHata.Add("paketteki CHANGELOG'da '## $surumP' yok (commit edilmemis olabilir)") }
+        }
+        foreach ($f in @(Get-ChildItem -LiteralPath $dk -Recurse -Filter '*.ps1' -File)) {
+            $tok = $null; $err = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tok, [ref]$err)
+            if ($err -and $err.Count -gt 0) { $dHata.Add("ayristirma: $($f.FullName.Substring($dk.Length + 1))") }
+        }
+        if ($dHata.Count -gt 0) {
+            Remove-Item -LiteralPath $gecici -Force -ErrorAction SilentlyContinue
+            "  DUR: temiz klasor dumani basarisiz: $((@($dHata | Select-Object -First 5)) -join '; ')"
+            exit 3
+        }
+        "  temiz klasor dumani: gecti"
+    } catch { Remove-Item -LiteralPath $gecici -Force -ErrorAction SilentlyContinue; "  DUR: temiz klasor dumani calismadi: $($_.Exception.Message)"; exit 3
+    } finally { Remove-Item -LiteralPath $duman -Recurse -Force -ErrorAction SilentlyContinue }
     $paketOzet = (Get-FileHash -LiteralPath $gecici -Algorithm SHA256).Hash.ToLowerInvariant()
     if (Test-Path -LiteralPath $paketYol) {
         $eskiOzet = (Get-FileHash -LiteralPath $paketYol -Algorithm SHA256).Hash.ToLowerInvariant()

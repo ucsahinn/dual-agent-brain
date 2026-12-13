@@ -465,6 +465,101 @@ try {
     Add-Row 'auto-memory' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI'
 }
 
+# NOT IZI (2026-12-13): 'beyin kullanim' not-iz.json'a her notun son getirilme zamanini ve
+# sayisini biriktirir. 30 gunden eski olup HIC getirilmemis kavram notu, ya retrieval'in
+# ulasamadigi (indeks/baslik sorunu) ya da artik gereksiz bir nottur. Yalniz okur.
+try {
+    $izYolD = Join-Path $p.ScrState 'not-iz.json'
+    if (-not (Test-Path -LiteralPath $izYolD)) {
+        Add-Row 'not izi' $true 'not-iz.json yok (beyin kullanim 14 calisinca olusur)' '' -Durum 'OLCULEMEDI'
+    } else {
+        $izD = Get-Content -LiteralPath $izYolD -Raw -Encoding UTF8 | ConvertFrom-Json
+        $izAd = @{}; foreach ($pr in @($izD.notlar.PSObject.Properties)) { $izAd[$pr.Name.ToLowerInvariant()] = $true }
+        $esik30 = (Get-Date).AddDays(-30)
+        $hicT = 0; $yasli = 0; $ornekHic = New-Object System.Collections.Generic.List[string]
+        foreach ($kn in @(Get-ChildItem -LiteralPath (Join-Path $p.Compiled 'concepts') -Filter '*.md' -File -ErrorAction SilentlyContinue)) {
+            $knTar = $kn.LastWriteTime
+            try {
+                $knBas = [IO.File]::ReadAllText($kn.FullName); if ($knBas.Length -gt 1500) { $knBas = $knBas.Substring(0, 1500) }
+                $knM = [regex]::Match($knBas, '(?m)^created:\s*"?(\d{4}-\d{2}-\d{2})')
+                if ($knM.Success) { $knTar = [datetime]::ParseExact($knM.Groups[1].Value, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) }
+            } catch { }
+            if ($knTar -gt $esik30) { continue }
+            $yasli++
+            if (-not $izAd.ContainsKey($kn.Name.ToLowerInvariant())) { $hicT++; if ($ornekHic.Count -lt 3) { $ornekHic.Add($kn.Name) } }
+        }
+        $hicOran = if ($yasli -gt 0) { [math]::Round(100.0 * $hicT / $yasli) } else { 0 }
+        Add-Row 'not izi' ($hicOran -lt 80) `
+            "30+ gunluk $yasli kavram notunun $hicT'i (%$hicOran) hic getirilmedi$(if ($ornekHic.Count) { " (or: $($ornekHic -join ', '))" })" `
+            'beyin kullanim 30 ile izi tazele; surekli getirilmeyen notlar icin beyin bahcivan / konsolide oner'
+    }
+} catch {
+    Add-Row 'not izi' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI'
+}
+
+# ZEHIRLENME TARAMASI (2026-12-13, MINJA): makine bolgesi (son 14 gun daylog + kavram notlari)
+# sonraki oturumlara enjekte edilir. Icinde talimat-benzeri metin (Test-BeyinInjection skoru
+# >= 3) varsa o metin bir web/MCP ciktisindan sizmis olabilir. Yalniz sayar, dokunmaz.
+if (-not $Ozet) {
+    try {
+        $zhBul = New-Object System.Collections.Generic.List[string]
+        $zhDos = @()
+        $zhDos += @(Get-ChildItem -LiteralPath $p.Daylogs -Filter '*.md' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-14) })
+        $zhDos += @(Get-ChildItem -LiteralPath (Join-Path $p.Compiled 'concepts') -Filter '*.md' -File -ErrorAction SilentlyContinue)
+        foreach ($zf in $zhDos) {
+            if (-not (Butce-Var)) { break }
+            $zt = ''; try { $zt = [IO.File]::ReadAllText($zf.FullName) } catch { continue }
+            # Ozetleyicinin zaten isaretledigi satirlar (supheli talimat metni iceriyor) islenmistir.
+            $zt = [regex]::Replace($zt, '(?m)^.*\(supheli talimat metni iceriyor\).*$', '')
+            $zr = Test-BeyinInjection -Text $zt -Threshold 3 -Vault $Vault
+            if ($zr.Banner) { $zhBul.Add("$($zf.Directory.Name)/$($zf.Name) (skor $($zr.Score))") }
+        }
+        Add-Row 'zehirlenme taramasi' ($zhBul.Count -eq 0) `
+            $(if ($zhBul.Count -eq 0) { "$($zhDos.Count) makine notunda talimat-benzeri metin yok" } else { "$($zhBul.Count) notta talimat-benzeri metin: $((@($zhBul | Select-Object -First 3)) -join ', ')" }) `
+            'notu ac ve kaynagini kontrol et; dis kaynakli talimat ise beyin geribildirim <not> yanlis ile retrieval disina it'
+    } catch {
+        Add-Row 'zehirlenme taramasi' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI'
+    }
+} else { $script:DoktorOzetDisi.Add('zehirlenme taramasi') }
+
+# AUTO-MEMORY CAKISMASI (2026-12-13, kullanici karari: auto-memory acik kalir + uyari).
+# Claude Code proje hafizasindaki bir not ile vault kurallari/kavramlari ayni seyi
+# soyluyorsa iki kaynak zamanla ayrisir; celiskide vault kazanir (CLAUDE.md). Doktor
+# yalniz ayni-ad / ortak-baslik eslesmesini sayar, hicbir dosyaya dokunmaz.
+try {
+    $amKok2 = $(if ($env:BEYIN_CLAUDE_PROJECTS) { $env:BEYIN_CLAUDE_PROJECTS } else { Join-Path $env:USERPROFILE '.claude\projects' })
+    if (Test-Path -LiteralPath $amKok2 -PathType Container) {
+        $vaultAd = @{}
+        foreach ($vf in @(Get-ChildItem -LiteralPath (Join-Path $p.Compiled 'concepts') -Filter '*.md' -File -ErrorAction SilentlyContinue)) { $vaultAd[$vf.BaseName.ToLowerInvariant()] = $true }
+        $kuralMetin = ''
+        $kf = Join-Path $Vault '80-memory\rules.md'
+        if (Test-Path -LiteralPath $kf) { $kuralMetin = (Get-Content -LiteralPath $kf -Raw -Encoding UTF8).ToLowerInvariant() }
+        $cak = New-Object System.Collections.Generic.List[string]
+        foreach ($amD2 in @(Get-ChildItem -LiteralPath $amKok2 -Directory -ErrorAction SilentlyContinue)) {
+            $amMd2 = Join-Path $amD2.FullName 'memory'
+            if (-not (Test-Path -LiteralPath $amMd2 -PathType Container)) { continue }
+            foreach ($an in @(Get-ChildItem -LiteralPath $amMd2 -Filter '*.md' -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'MEMORY.md' })) {
+                $ad = $an.BaseName.ToLowerInvariant()
+                $ayni = $vaultAd.ContainsKey($ad)
+                if (-not $ayni -and $kuralMetin) {
+                    $ham2 = ''; try { $ham2 = [IO.File]::ReadAllText($an.FullName) } catch { }
+                    $dm = [regex]::Match($ham2, '(?m)^description:\s*(.+)$')
+                    if ($dm.Success) {
+                        $d = $dm.Groups[1].Value.Trim().Trim('"').ToLowerInvariant()
+                        if ($d.Length -ge 20 -and $kuralMetin.Contains($d)) { $ayni = $true }
+                    }
+                }
+                if ($ayni) { $cak.Add("$($amD2.Name)/$($an.Name)") }
+            }
+        }
+        Add-Row 'auto-memory cakismasi' ($cak.Count -eq 0) `
+            $(if ($cak.Count -eq 0) { 'auto-memory notlari vault kural/kavramlariyla cakismiyor' } else { "$($cak.Count) auto-memory notu vault'ta da var: $((@($cak | Select-Object -First 3)) -join ', ')" }) `
+            'celiskide vault kazanir: auto-memory notunu sil ya da vault notuna isaret eden tek satira indir (Claude''un kendi alani, elle)'
+    }
+} catch {
+    Add-Row 'auto-memory cakismasi' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI'
+}
+
 # YAZMA SONDASI (2026-10-06, AgentSpace agentMemory 'gercek yazma sondasi'):
 # izin/ACL beyani degil, gercek yazim. Motorun her yazimi .state'e ve makine
 # bolgesine gider; .state yazilamiyorsa makbuz, kuyruk ve kilitler sessizce duser.

@@ -249,6 +249,9 @@ try {
     $sgBayt = $(if ($baytIslenen -gt $baytBaslangic) { $baytIslenen - $baytBaslangic } else { [long]$tr.FileBytes })
     $script:mkSinyal = "kul=$(([string]$userOnly).Length) yaz=$sgYaz tur=$($turns.Count) bayt=$sgBayt"
 } catch { }
+# Duzeltme yakalayici: kullanici turlarindaki 'hayir oyle degil / bundan sonra' cumleleri
+# kural adayi olur (rules.md'ye yazilmaz; acilista onizleme onerisi olarak gelir).
+try { $null = Add-BeyinKuralAdaylari -Paths $p -UserText ([string]$userOnly) -Oturum ([IO.Path]::GetFileNameWithoutExtension($TranscriptPath)) -Proje ([string]$projLeaf) -Agent $Agent -Vault $Vault } catch { }
 
 if ($turns.Count -lt 4) {
     if ($buyuk -and $tr.Partial -and $baytIslenen -gt $baytBaslangic -and $turns.Count -eq 0) {
@@ -549,6 +552,10 @@ FLUSH_BOS
     $notes = New-Object System.Collections.Generic.List[string]
     $meta = "ajan: **$Agent**"
     if ($projLeaf) { $meta += " · proje: **$projLeaf**" }
+    try {
+        $gv = Get-BeyinOturumGuveni -TranscriptPath $TranscriptPath
+        if ($gv.Guven -eq 'dusuk') { $meta += " · guven: **dusuk** (dis kaynak: $((@($gv.Araclar | Select-Object -First 4)) -join ', '))" }
+    } catch { }
     $notes.Add($meta)
     if ($buyuk -and $tr.SkippedBytes -gt 0) {
         $notes.Add("buyuk transkript ($boyutMB MB): yalniz son pencere ozetlendi, $([math]::Round($tr.SkippedBytes / 1MB)) MB onceki icerik atlandi")

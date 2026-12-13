@@ -21,6 +21,17 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.14.0 - 2026-12-13 - geri bildirim, derleme kurallari, guvenli yayin
+
+- **Yeni komut: `beyin geribildirim <not> yanlis|eskimis|dogru`.** Kavram notu isaretlenir; yanlis/eskimis notlar geri getirmede geri duser (`-Liste`).
+- Derleyici: zaten yazili bilgiyi tekrar yazmaz, kaynak guvenini isaretler, her nota `## Olgular` bolumu (3-8 atomik olgu) ekler; index'te kaybolan notlari arsive geri baglar.
+- `beyin ruya` onerileri tipli: `Islem: ekle|guncelle|emekli|noop`, `Hedef`, zaman damgali dayanak.
+- `beyin ortak`: hedefsiz aktarim yalniz gonderenin projesindeki oturumu uyandirir; `ortak ac` sistem/kullanici kok klasorunde acmayi reddeder; Codex `gpt-6-luna` + orta efor ile acilir (`BEYIN_ORTAK_MODEL`, `BEYIN_ORTAK_EFOR`).
+- Yayin: CHANGELOG basligi zorunlu; paket temiz klasorde acilip surum, zorunlu dosyalar ve tum .ps1 ayristirmasi ile duman testinden gecer.
+- Yeni `gorsel-tasarim` skill'i.
+- Acilista kural adaylari: kullanici duzeltmeleri yakalanir, `80-memory/rules.md` icin aday olarak onerilir (yazma yine onayla).
+- doktor, kullanim, geri-getirme-olc ve flush duzeltmeleri.
+
 ## 1.13.0 - 2026-12-12 - Claude-Codex ortak kanal
 
 - **Yeni komut: `beyin ortak`.** Claude ve Codex birbirine insan postaci olmadan is verir. `ortak servis` yerel, jetonla korunan bir Codex app-server ve aktarim dagiticisi calistirir (oturum acilisinda "Beyin Ortak" gorevi); `ortak ac` o klasorde servise bagli Codex terminali acar. `-Kime codex -Proje <klasor>` aktarimi o klasordeki ortak Codex'te kendiliginden tur acar, Codex `-Yanit` ile doner; Claude tarafinda `ortak.mjs claude-bekle` Stop kancasi (asyncRewake) bosta oturumu yeni aktarimla uyandirir. Bosta jeton yok. Koruma: tek teslim, saatte 12 tavan + Windows bildirimi, Codex kendi yazdigini almaz, onay kapilari (commit/push/yayin/silme/kurulum) aktarimla acilmaz. Codex masaustu uygulamasi disaridan uyandirilamaz: ortak is icin terminal kullanilir.

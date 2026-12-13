@@ -452,7 +452,7 @@ function Get-BeyinConceptIndex {
     # 'v2-' (2026-10-05): terimler artik ek soyucudan geciyor ve 'guncel' alani
     # eklendi; eski onbellek ayni parmak iziyle bayat kalirdi.
     # Tarih damgasi: invalid_at gun donunce onbellek gecersizlesir (review #4)
-    $parmak = "v4-gecerlilik-$((Get-Date).ToString('yyyy-MM-dd'))-$($dosyalar.Count)-$enYeni"
+    $parmak = "v5-gecerlilik-$((Get-Date).ToString('yyyy-MM-dd'))-$($dosyalar.Count)-$enYeni"
     # UZANTI '.dat', '.json' DEGIL (2026-09-11).
     #
     # brain-cli vault'taki .json dosyalarini sema denetiminden geciriyor ve
@@ -509,6 +509,11 @@ function Get-BeyinConceptIndex {
             if ($metin -match '(?m)^status:\s*"?(superseded|invalid)') { continue }
             $mia = [regex]::Match($metin, '(?m)^invalid_at:\s*"?(\d{4}-\d{2}-\d{2})')
             if ($mia.Success -and $mia.Groups[1].Value -le (Get-Date).ToString('yyyy-MM-dd')) { continue }
+            # 2026-12-13 (Graphiti/Mem0 gecerlilik): 'expires' gecmis ya da 'superseded_by' dolu not
+            # diskte kalir, geri getirmeye girmez.
+            $mex = [regex]::Match($metin, '(?m)^expires:\s*"?(\d{4}-\d{2}-\d{2})')
+            if ($mex.Success -and $mex.Groups[1].Value -le (Get-Date).ToString('yyyy-MM-dd')) { continue }
+            if ($metin -match '(?m)^superseded_by:\s*"?[^"\s]') { continue }
             $guncel = ''
             $mu = [regex]::Match($metin, '(?m)^updated:\s*"?(\d{4}-\d{2}-\d{2})')
             if ($mu.Success) { $guncel = $mu.Groups[1].Value }
@@ -767,16 +772,33 @@ function Get-BeyinKullanimSonme {
         try { $ayar = [string](Get-BeyinAyar 'BEYIN_SONME' (Get-BeyinAyarVars 'BEYIN_SONME')) } catch { }
         if ($ayar -eq 'kapali') { return $bos }
         $f = Join-Path $Paths.ScrState 'kullanim-sonme.dat'
-        if (-not (Test-Path -LiteralPath $f)) { return $bos }
-        $d = (Get-Item -LiteralPath $f).LastWriteTimeUtc.Ticks
+        # GERI BILDIRIM (2026-12-13): beyin geribildirim yanlis/eskimis carpani ayni haritaya
+        # girer (kucuk olan kazanir). Satir yalniz not hala ayni mtime'daysa etkindir.
+        $gf = Join-Path $Paths.ScrState 'not-geribildirim.dat'
+        $fVar = Test-Path -LiteralPath $f; $gVar = Test-Path -LiteralPath $gf
+        if (-not $fVar -and -not $gVar) { return $bos }
+        $d = '' + $(if ($fVar) { (Get-Item -LiteralPath $f).LastWriteTimeUtc.Ticks }) + '|' + $(if ($gVar) { (Get-Item -LiteralPath $gf).LastWriteTimeUtc.Ticks })
         if ($script:BeyinSonmeOnbellek -and $script:BeyinSonmeDamga -eq $d) { return $script:BeyinSonmeOnbellek }
         $h = @{}
-        foreach ($s in [IO.File]::ReadAllLines($f)) {
+        if ($gVar) {
+            foreach ($s in [IO.File]::ReadAllLines($gf)) {
+                $par = $s.Split([char]9)
+                if ($par.Count -lt 3 -or $s.StartsWith('#')) { continue }
+                $c = 0.0
+                if (-not [double]::TryParse($par[1], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$c) -or $c -le 0 -or $c -ge 1) { continue }
+                $nf = Join-Path (Join-Path $Paths.Compiled 'concepts') $par[0]
+                if (-not (Test-Path -LiteralPath $nf)) { continue }
+                if ((Get-Item -LiteralPath $nf).LastWriteTimeUtc.Ticks.ToString() -ne $par[2].Trim()) { continue }
+                $h[$par[0].Trim([char]0xFEFF).ToLowerInvariant()] = $c
+            }
+        }
+        foreach ($s in $(if ($fVar) { [IO.File]::ReadAllLines($f) } else { @() })) {
             $par = $s.Split([char]9)
             if ($par.Count -lt 2) { continue }
             $c = 0.0
             if ([double]::TryParse($par[1], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$c) -and $c -gt 0 -and $c -lt 1) {
-                $h[$par[0].Trim([char]0xFEFF).ToLowerInvariant()] = $c
+                $k = $par[0].Trim([char]0xFEFF).ToLowerInvariant()
+                if (-not $h.ContainsKey($k) -or $c -lt $h[$k]) { $h[$k] = $c }
             }
         }
         $script:BeyinSonmeOnbellek = $h; $script:BeyinSonmeDamga = $d

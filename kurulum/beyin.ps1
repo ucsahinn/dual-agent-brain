@@ -108,6 +108,7 @@ TANI
   rapor kaydet     Proje icindeki -Kaynak <md> raporunu tek koke kaydet; -Is <anahtar>, -Proje <tam yol>
   ipucu-denetle    Belge/ipucu komut ve bayraklarini statik kontrol et; -AgentChef <kok>, -Json (yazmaz)
   merkez [-Sekme]  Tum sistemin canli izleme ekrani: liderler, takim kosulari, isciler, pano, aktarim, kaynak (yazmaz; -Sekme yeni WT sekmesinde acar)
+  geribildirim <not> yanlis|eskimis|dogru   Kavram notunu isaretle; retrieval'da geri duser (-Liste)
   kullanim [gun]   Enjekte edilen kavram notu sonradan ACILDI mi? (retrieval makbuzu x Claude transkripti; -Json)
   gemini <alt>     Gemini (agy) ile video/ses/gorsel/PDF okut: kontrol|izle|dinle|sor|md|kare; gizlilik kapisi + makbuz
   ortak ac|durum|servis  Claude-Codex ortak kanal: Codex terminali ac, servis durumu; aktarimla otomatik is verme
@@ -679,6 +680,13 @@ switch ($KomutN) {
         $s = Sayi-Konum '-Gun' $a.Konum
         Konum-Reddet $Komut $s.Konum 'Kullanim: beyin kullanim [gun] [-Json]'
         Cagir 'kullanim.ps1' (@($s.Gecen) + @($a.Gecen))
+    }
+    { $_ -in @('geribildirim', 'feedback') } {
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-not', '-tur') -Bayrak @('-liste') -Slot 2
+        $g = @($a.Gecen); $k = @($a.Konum)
+        if ($k.Count -ge 1) { $g = @('-Not', [string]$k[0]) + $g }
+        if ($k.Count -ge 2) { $g = @('-Tur', [string]$k[1]) + $g }
+        Cagir 'geribildirim.ps1' $g
     }
     { $_ -in @('ruya', 'dream') } {
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-proje', '-kapat', '-temizle', '-gun', '-enfazlakarakter') -Bayrak @('-json')

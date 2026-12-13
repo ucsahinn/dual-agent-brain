@@ -22,6 +22,7 @@ Describe 'yayinla paket ve etiket korumasi' {
         It 'ilk yayin paket, sha256 ve etiket uretir' {
             $r = Invoke-Yayin $hedef
             $r.Kod | Should Be 0
+            $r.Metin | Should Match 'temiz klasor dumani: gecti'
             (Test-Path -LiteralPath $zip) | Should Be $true
             $satir = (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim()
             $beklenen = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()

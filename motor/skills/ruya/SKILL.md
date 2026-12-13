@@ -58,6 +58,11 @@ Ayri bolum, **acik is suzgeci:** `80-memory/active-threads.md` ve proje notlarin
 `- [ ]`, "siradaki", "bekliyor" satirlari. Ozette yapildigina dair iz var mi? Yoksa ve
 active-threads'te gorunmuyorsa "unutulmus" say: ekle / tarihli hatirlatma / kapat / sor.
 
+**Islem turleri (2026-12-13, Mem0 ADD/UPDATE/DELETE/NOOP):** her oneri TAM OLARAK bir islem
+tasir. `ekle` = hedefte olmayan yeni satir; `guncelle` = hedefteki satirin yeni hali (eski satiri
+aynen alintila); `emekli` = silme DEGIL, eski satiri 'Gecersiz (tarih)' ile isaretleme; `noop` =
+incelendi, vault zaten dogru (yalniz 'Emin degilim' altinda, sayiya girmez). Dayanaksiz
+(alinti + oturum kimligi + zaman damgasi olmayan) oneri yazma.
 Her oneriye guven: yuksek (birden cok kaynak, acik soz) | orta | dusuk. Dusukler "Emin
 degilim" bolumune. En fazla 20 oneri.
 
@@ -68,8 +73,10 @@ degilim" bolumune. En fazla 20 oneri.
 Kapsam: <baslangic> sonrasi, N oturum.
 ## Oneriler
 ### 1. [kural adayi | eskiyen bilgi | birlestir | ogrenim | baglanti] [yuksek | orta] <tek satir baslik>
-- Dayanak: "<kisa alinti>" (<ajan> oturum <kimlik>, <tarih>)
-- Oneri: <hedef dosya> -> <eklenecek / degisecek satir>
+- Islem: ekle | guncelle | emekli | noop
+- Hedef: <vault-goreli dosya>[#bolum]
+- Dayanak: "<kisa alinti>" (<ajan> oturum <kimlik>, <YYYY-AA-GG SS:DD>)
+- Oneri: <eklenecek / degisecek satir>   (emekli: "Gecersiz (YYYY-AA-GG): <eski satir>"; noop: neden gerekmedigi)
 ## Acik isler
 ## Emin degilim
 ```

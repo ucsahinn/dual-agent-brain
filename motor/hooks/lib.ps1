@@ -5974,3 +5974,88 @@ function Sync-BeyinRunReports {
         Write-BeyinText -Path $receipt -Text $target
     }
 }
+
+# DUZELTME YAKALAYICI (2026-12-13, avenoxbeyin RUNTIME correction cues + Claude memory
+# 'feedback' tipi): kullanicinin ajani duzelttigi cumleler oturum sonunda yakalanir ve
+# .state\kural-adaylari.jsonl'e yazilir. rules.md'ye ASLA otomatik yazilmaz: acilis yalniz
+# adayi gosterir, ajan onizleme hazirlar, kullanici onaylarsa yazar (CLAUDE.md protokolu).
+$script:BeyinDuzeltmeRx = [regex]::new(
+    '(?:\bhay[ıi]r[, ]+(?:\S+\s+){0,2}(?:de[ğg]il|yanl[ıi][şs])|\bbundan sonra\b|\bbir daha\b|\bbunu (?:b[öo]yle )?yapma\b|\b(?:b[öo]yle|[şs][öo]yle) yapma\b|\b(?:[şs][öo]yle|b[öo]yle) istiyorum\b|\bhep (?:[şs][öo]yle|b[öo]yle) yap\b|\basla\b.{0,60}\b(?:yapma|kullanma|ekleme|silme|yazma)\b|\bher zaman\b.{0,60}\b(?:yap|kullan|ekle|sor)\b|\bne dedim\b|\byanl[ıi][şs] anlad[ıi]n\b|\bdon.?t ever\b|\bfrom now on\b|\bstop doing\b)',
+    [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant')
+
+function Find-BeyinDuzeltme {
+    param([string]$Text, [int]$EnFazla = 5)
+    $L = New-Object System.Collections.Generic.List[string]
+    if (-not $Text) { return ,$L }
+    foreach ($cumle in [regex]::Split($Text, '(?<=[.!?])\s+|\r?\n+')) {
+        $c = ($cumle -replace '\s+', ' ').Trim()
+        if ($c.Length -lt 12 -or $c.Length -gt 400) { continue }
+        if (-not $script:BeyinDuzeltmeRx.IsMatch($c)) { continue }
+        if ($L -notcontains $c) { $L.Add($c) }
+        if ($L.Count -ge $EnFazla) { break }
+    }
+    return ,$L
+}
+
+function Add-BeyinKuralAdaylari {
+    param([hashtable]$Paths, [string]$UserText, [string]$Oturum = '', [string]$Proje = '', [string]$Agent = '', [string]$Vault = '')
+    try {
+        $bul = Find-BeyinDuzeltme -Text $UserText
+        if ($bul.Count -eq 0) { return 0 }
+        $f = Join-Path $Paths.ScrState 'kural-adaylari.jsonl'
+        $sat = New-Object System.Collections.Generic.List[string]
+        foreach ($c in $bul) {
+            $m = Protect-BeyinSecrets -Text $c -Vault $Vault
+            if ($m.Failed) { continue }
+            $o = [ordered]@{ v = 1; ts = (Get-Date).ToString('o'); oturum = $Oturum; proje = $Proje; ajan = $Agent; alinti = [string]$m.Text }
+            $sat.Add(($o | ConvertTo-Json -Compress))
+        }
+        if ($sat.Count -gt 0) { [IO.File]::AppendAllText($f, (($sat -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false)) }
+        return $sat.Count
+    } catch { return 0 }
+}
+
+function Get-BeyinKuralAdaylari {
+    param([hashtable]$Paths, [int]$Gun = 3, [int]$EnFazla = 3)
+    $L = New-Object System.Collections.Generic.List[object]
+    try {
+        $f = Join-Path $Paths.ScrState 'kural-adaylari.jsonl'
+        if (-not (Test-Path -LiteralPath $f)) { return ,$L }
+        $sinir = (Get-Date).AddDays(-$Gun)
+        $hepsi = @([IO.File]::ReadAllLines($f) | Where-Object { $_ } | ForEach-Object { try { $_ | ConvertFrom-Json } catch { } })
+        foreach ($o in @($hepsi | Sort-Object { [string]$_.ts } -Descending)) {
+            $t = [datetime]::MinValue
+            if (-not [datetime]::TryParse([string]$o.ts, [ref]$t) -or $t -lt $sinir) { continue }
+            $L.Add($o); if ($L.Count -ge $EnFazla) { break }
+        }
+    } catch { }
+    return ,$L
+}
+
+# KAYNAK GUVENI (2026-12-13, MINJA bellek zehirlenmesi + Codex memories 'web/MCP oturumlari
+# atlanir'): oturumda web ya da MCP araci kullanildiysa ozet dis kaynakli metin tasiyabilir.
+# Blok silinmez; gunluk log meta satirina 'guven: dusuk' yazilir, derleyici/okuyucu bunu gorur.
+function Get-BeyinOturumGuveni {
+    param([string]$TranscriptPath, [long]$MaxBayt = 67108864)
+    $r = @{ Guven = 'normal'; Araclar = @() }
+    try {
+        if (-not $TranscriptPath -or -not (Test-Path -LiteralPath $TranscriptPath)) { return $r }
+        if ((Get-Item -LiteralPath $TranscriptPath).Length -gt $MaxBayt) { $r.Guven = 'bilinmiyor'; return $r }
+        $bul = @{}
+        $rx = [regex]::new('"type"\s*:\s*"(?:tool_use|function_call|custom_tool_call)"[^{}]{0,200}?"name"\s*:\s*"(WebFetch|WebSearch|web_search|web_fetch|mcp__[A-Za-z0-9_-]+)"', 'CultureInvariant')
+        $ok = New-Object IO.StreamReader($TranscriptPath, [Text.Encoding]::UTF8)
+        try {
+            while (-not $ok.EndOfStream) {
+                $ln = $ok.ReadLine()
+                if (-not $ln -or ($ln.IndexOf('Web', [StringComparison]::OrdinalIgnoreCase) -lt 0 -and $ln.IndexOf('mcp__', [StringComparison]::Ordinal) -lt 0)) { continue }
+                foreach ($m in $rx.Matches($ln)) {
+                    $ad = $m.Groups[1].Value
+                    if ($ad.StartsWith('mcp__')) { $ad = ($ad -split '__')[0..1] -join '__' }
+                    $bul[$ad] = $true
+                }
+            }
+        } finally { $ok.Dispose() }
+        if ($bul.Count -gt 0) { $r.Guven = 'dusuk'; $r.Araclar = @($bul.Keys | Sort-Object) }
+    } catch { $r.Guven = 'bilinmiyor' }
+    return $r
+}

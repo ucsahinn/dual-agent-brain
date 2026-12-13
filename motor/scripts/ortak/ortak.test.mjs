@@ -6,7 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hedefSec, iletiMetni, temizId, temizKisa } from './ortak.mjs';
+import { hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi } from './ortak.mjs';
+
+test('ac: sistem ve kok klasorler reddedilir, proje klasoru kabul edilir', () => {
+  const kok = process.env.SystemRoot || 'C:\\Windows';
+  assert.equal(projeDegilMi(path.join(kok, 'System32')), 'sistem klasoru');
+  assert.equal(projeDegilMi(kok + '\\'), 'sistem klasoru');
+  assert.equal(projeDegilMi(os.homedir()), 'kok klasor');
+  assert.equal(projeDegilMi(path.parse(os.homedir()).root), 'kok klasor');
+  assert.equal(projeDegilMi(path.join(os.homedir(), 'Desktop', 'ornek-proje')), '');
+});
 
 const BETIK = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ortak.mjs');
 
@@ -64,6 +73,21 @@ test('claude-bekle: kendi projesine yeni aktarimda exit 2, baska proje ve codex 
   assert.equal(kod, 2);
   assert.match(err, /Yeni aktarim a3 \(codex\/x/);
   assert.doesNotMatch(err, /a1|a2/);
+});
+
+test('claude-bekle: hedefsiz aktarim yalniz gonderenin projesini uyandirir', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-'));
+  fs.mkdirSync(path.join(dir, 'h'));
+  const baska = bekleyici(dir, { session_id: 's3', cwd: 'C:\\is\\genel' }, { BEYIN_ORTAK_BEKLE_SN: '5' });
+  const ayni = bekleyici(dir, { session_id: 's4', cwd: 'C:\\is\\Oyun' });
+  await new Promise((r) => setTimeout(r, 800));
+  kayit(dir, 'b1', { to: 'claude', from: 'codex' });                                  // proje bilgisi yok: kimseyi uyandirmaz
+  kayit(dir, 'b2', { to: 'claude', from: { agent: 'codex', project: 'oyun' } });      // hedefsiz: yalniz oyun
+  const a = await ayni;
+  assert.equal(a.kod, 2);
+  assert.match(a.err, /Yeni aktarim b2 \(codex\/oyun/);
+  assert.doesNotMatch(a.err, /b1/);
+  assert.equal((await baska).kod, 0);
 });
 
 test('claude-bekle: yeni nesil gelince eskisi exit 0; omur dolunca exit 0', async () => {

@@ -16,6 +16,11 @@
 #   beyin geri-getirme-olc -Vaka 40     ornek buyuklugu (fixture yokken)
 #   beyin geri-getirme-olc -Esik 0.8    vektor rank-1 bu oranin altindaysa cikis 5
 #   beyin geri-getirme-olc -Json
+#
+# CEKIMSERLIK + ESKIME (2026-12-13, LongMemEval'den): dogru cevabin YOK oldugu konu disi
+# sorgular (cekimser vakalar) bos donmeli; donen hicbir not superseded/invalid/suresi
+# dolmus olmamali. Kapi: vektor rank-1 >= Esik VE cekimser yanlis-isabet <= CekimserEsik
+# VE eskimis isabet = 0 VE fixture butunluk sha'si tutar.
 
 param(
     [string]$Vault = $(if ($env:BEYIN_VAULT) { $env:BEYIN_VAULT } else { Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }),
@@ -27,7 +32,8 @@ param(
     # gider ve makbuz OLC_DENEY yazar - haftalik regresyon kapisini (OLC_OK/DUSTU) kirletmez.
     [string]$Fusion = '',
     [int]$TopK = 6,
-    [switch]$SonmeYok
+    [switch]$SonmeYok,
+    [double]$CekimserEsik = 0.25
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -107,11 +113,72 @@ if ($vakalar.Count -eq 0) { Write-Output 'OLC_HATA_VAKA sorgu uretilebilen not y
 $bozuk = 0
 foreach ($v in $vakalar) { if ((Sha256 $v.sorgu) -ne $v.sha) { $bozuk++ } }
 
+# Cekimser vakalar: vault'ta cevabi olmamasi gereken konu disi sorgular. Fixture'da yoksa
+# yerlesik liste kullanilir (deterministik); -Dondur ikisini birlikte dondurur.
+$yerlesikCekimser = @(
+    'Bu aksam yemekte ne pisirsem, firinda patatesli tavuk mu yoksa mercimek corbasi mi daha iyi olur?',
+    'Ankara ile Izmir arasinda trenle seyahat kac saat surer ve bilet fiyatlari ne kadar?',
+    'Kediler neden kutulara girmeyi sever, bunun bilimsel bir aciklamasi var mi?',
+    'What is the best way to grow tomatoes on a small balcony in a cold climate?',
+    'Fenerbahce ile Galatasaray derbisinde son bes macin skorlari neydi?',
+    'Ronesans doneminde Floransa sanatcilarinin kullandigi pigmentler nelerdi?',
+    'Bir bebegin uyku duzeni ilk alti ayda nasil degisir?',
+    'Kis lastigi ne zaman takilmali ve dis derinligi kac milimetre olmali?'
+)
+$cekimser = New-Object System.Collections.Generic.List[object]
+try {
+    if ((Test-Path -LiteralPath $fixture) -and -not $Dondur) {
+        $fx2 = Get-Content -LiteralPath $fixture -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($c in @($fx2.cekimser)) { if ($c -and $c.sorgu) { $cekimser.Add([pscustomobject]@{ sorgu = [string]$c.sorgu; sha = [string]$c.sha }) } }
+        if ($fx2.butunluk) {
+            $topla = (@($vakalar | ForEach-Object { $_.sha }) + @($cekimser | ForEach-Object { $_.sha })) -join ''
+            if ((Sha256 $topla) -ne [string]$fx2.butunluk) { $bozuk++ }
+        }
+    }
+} catch { }
+if ($cekimser.Count -eq 0) { foreach ($q in $yerlesikCekimser) { $cekimser.Add([pscustomobject]@{ sorgu = $q; sha = (Sha256 $q) }) } }
+foreach ($c in $cekimser) { if ((Sha256 $c.sorgu) -ne $c.sha) { $bozuk++ } }
+if ($Dondur -and (Test-Path -LiteralPath $fixture)) {
+    try {
+        $fx3 = Get-Content -LiteralPath $fixture -Raw -Encoding UTF8 | ConvertFrom-Json
+        $topla = (@($vakalar | ForEach-Object { $_.sha }) + @($cekimser | ForEach-Object { $_.sha })) -join ''
+        $fxObj = [ordered]@{ v = 2; dondurma = [string]$fx3.dondurma; not = $fx3.not
+            vakalar = @($vakalar | ForEach-Object { [ordered]@{ dosya = $_.dosya; sorgu = $_.sorgu; sha = $_.sha } })
+            cekimser = @($cekimser | ForEach-Object { [ordered]@{ sorgu = $_.sorgu; sha = $_.sha } })
+            butunluk = (Sha256 $topla) }
+        Write-BeyinText -Path $fixture -Text ($fxObj | ConvertTo-Json -Depth 5)
+    } catch { }
+}
+
+# Eskimis not: status superseded/invalid ya da invalid_at/expires gecmis. Indeks bunlari zaten
+# atliyor; bu kontrol o korumanin regresyonunu yakalar.
+$eskiOnbellek = @{}
+function Test-Eskimis([string]$Dosya) {
+    if ($eskiOnbellek.ContainsKey($Dosya)) { return $eskiOnbellek[$Dosya] }
+    $sonuc = $false
+    try {
+        $ham = [IO.File]::ReadAllText((Join-Path $conceptDir $Dosya))
+        $m = [regex]::Match($ham, '(?s)\A\uFEFF?---\r?\n(.*?)\r?\n---')
+        if ($m.Success) {
+            $fm = $m.Groups[1].Value
+            if ($fm -match '(?m)^status:\s*"?(superseded|invalid)') { $sonuc = $true }
+            foreach ($k in @('invalid_at', 'expires')) {
+                $km = [regex]::Match($fm, "(?m)^${k}:\s*""?([0-9][^""\r\n]*)")
+                $t = [datetime]::MinValue
+                if ($km.Success -and [datetime]::TryParse($km.Groups[1].Value.Trim(), [ref]$t) -and $t -lt (Get-Date)) { $sonuc = $true }
+            }
+        }
+    } catch { }
+    $eskiOnbellek[$Dosya] = $sonuc
+    return $sonuc
+}
+
 # --- 2) Olcum ------------------------------------------------------------------
 $vekHazir = Test-BeyinVectorReady -Paths $p
 $vekR1 = 0; $vekR2 = 0; $vekBos = 0; $vekMs = New-Object System.Collections.Generic.List[long]
 $kelR1 = 0; $kelR2 = 0; $kelBos = 0
 $eksik = 0
+$eskiHit = 0
 $hatalar = New-Object System.Collections.Generic.List[string]
 foreach ($v in $vakalar) {
     if (-not (Test-Path -LiteralPath (Join-Path $conceptDir $v.dosya))) { $eksik++; continue }
@@ -121,6 +188,7 @@ foreach ($v in $vakalar) {
         $vekMs.Add($sw.ElapsedMilliseconds - $t0)
         $liste = @()
         if ($vr.Ok) { $liste = @($vr.Sonuc | ForEach-Object { [string]$_.Item.dosya }) }
+        foreach ($d in $liste) { if (Test-Eskimis $d) { $eskiHit++; if ($hatalar.Count -lt 10) { $hatalar.Add("eskimis: $d") } } }
         if ($liste.Count -eq 0) { $vekBos++ }
         elseif ($liste[0] -eq $v.dosya) { $vekR1++; $vekR2++ }
         elseif ($liste.Count -gt 1 -and $liste[1] -eq $v.dosya) { $vekR2++ }
@@ -131,6 +199,17 @@ foreach ($v in $vakalar) {
     elseif ($kl[0] -eq $v.dosya) { $kelR1++; $kelR2++ }
     elseif ($kl.Count -gt 1 -and $kl[1] -eq $v.dosya) { $kelR2++ }
 }
+$cekVek = 0; $cekKel = 0
+foreach ($c in $cekimser) {
+    if ($vekHazir) {
+        $vr = Find-BeyinRelevantConceptsVec -Paths $p -Query $c.sorgu -EnFazla 5 -TimeoutMs 3000 -Fusion $Fusion -TopK $TopK -SonmeYok:$SonmeYok
+        if ($vr.Ok -and @($vr.Sonuc).Count -gt 0) { $cekVek++; if ($hatalar.Count -lt 10) { $hatalar.Add("cekimser(vektor): '$($c.sorgu.Substring(0, [math]::Min(40, $c.sorgu.Length)))' -> $([string]@($vr.Sonuc)[0].Item.dosya)") } }
+    }
+    $kl = @(Find-BeyinRelevantConcepts -Paths $p -Query $c.sorgu -EnFazla 5 -SonmeYok:$SonmeYok)
+    if ($kl.Count -gt 0) { $cekKel++ }
+}
+$cn = [math]::Max(1, $cekimser.Count)
+$cekOran = [math]::Round([math]::Max($cekVek, $cekKel) / $cn, 3)
 $n = $vakalar.Count - $eksik
 function Oran($a) { if ($n -gt 0) { return [math]::Round($a / $n, 3) } else { return 0 } }
 $p50 = 0
@@ -142,7 +221,9 @@ $rapor = [ordered]@{
     vektorHazir = $vekHazir
     vektor = [ordered]@{ rank1 = (Oran $vekR1); rank2 = (Oran $vekR2); bos = (Oran $vekBos); p50ms = $p50 }
     kelime = [ordered]@{ rank1 = (Oran $kelR1); rank2 = (Oran $kelR2); bos = (Oran $kelBos) }
-    esik = $Esik; gecti = ($vekOk -and $bozuk -eq 0)
+    cekimser = [ordered]@{ vaka = $cekimser.Count; vektorYanlis = $cekVek; kelimeYanlis = $cekKel; oran = $cekOran; esik = $CekimserEsik }
+    eskiHit = $eskiHit
+    esik = $Esik; gecti = ($vekOk -and $bozuk -eq 0 -and $cekOran -le $CekimserEsik -and $eskiHit -eq 0)
     fusion = $Fusion; topK = $TopK; sonme = (-not $SonmeYok); deney = $deney
     ornekHata = @($hatalar)
     sureMs = $sw.ElapsedMilliseconds
@@ -150,12 +231,14 @@ $rapor = [ordered]@{
 try { Write-BeyinText -Path (Join-Path $p.ScrState $(if ($deney) { 'geri-getirme-deney.json' } else { 'geri-getirme-olc.json' })) -Text ($rapor | ConvertTo-Json -Depth 5) } catch { }
 $kod = if ($deney) { 'OLC_DENEY' } elseif ($rapor.gecti) { 'OLC_OK' } else { 'OLC_DUSTU' }
 Write-BeyinMakbuz -Paths $p -Script 'geri-getirme-olc' -Outcome $kod -DurationMs $sw.ElapsedMilliseconds `
-    -Note "fusion=$Fusion topK=$TopK sonme=$(-not $SonmeYok); vaka=$n; vektor r1=$(Oran $vekR1) r2=$(Oran $vekR2) bos=$(Oran $vekBos); kelime r1=$(Oran $kelR1); esik=$Esik; bozukSha=$bozuk"
+    -Note "fusion=$Fusion topK=$TopK sonme=$(-not $SonmeYok); vaka=$n; vektor r1=$(Oran $vekR1) r2=$(Oran $vekR2) bos=$(Oran $vekBos); kelime r1=$(Oran $kelR1); esik=$Esik; bozukSha=$bozuk; cekimser=$cekOran; eski=$eskiHit"
 
 if ($Json) { $rapor | ConvertTo-Json -Depth 5 } else {
     "GERI GETIRME OLCUMU  ($kaynak; $n vaka, $($sw.ElapsedMilliseconds) ms)$(if ($deney) { "  [DENEY: fusion=$Fusion topK=$TopK sonme=$(-not $SonmeYok)]" })"
     if ($vekHazir) { "  Vektor (bge-m3): rank-1 $(Oran $vekR1)  ilk-2 $(Oran $vekR2)  bos $(Oran $vekBos)  p50 $p50 ms" } else { '  Vektor: indeks hazir degil (beyin gom) - yalniz kelime olculdu' }
     "  Kelime         : rank-1 $(Oran $kelR1)  ilk-2 $(Oran $kelR2)  bos $(Oran $kelBos)"
+    "  Cekimser       : $($cekimser.Count) konu disi sorgu, yanlis isabet vektor $cekVek / kelime $cekKel (oran $cekOran, esik $CekimserEsik)"
+    "  Eskimis isabet : $eskiHit"
     "  Esik (vektor rank-1 >= $Esik): $(if ($rapor.gecti) { 'GECTI' } else { 'DUSTU' })$(if ($bozuk) { "  - fixture sha uyusmazligi: $bozuk" })$(if ($eksik) { "  - silinmis not: $eksik" })"
     foreach ($h in $hatalar) { "    ornek hata: $h" }
     "  Rapor: motor\scripts\.state\geri-getirme-olc.json"

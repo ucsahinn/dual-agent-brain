@@ -42,7 +42,7 @@ export function getConcepts(vault) {
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.md')).map(f => path.join(dir, f));
   if (!files.length) return [];
   let newest = 0n; for (const f of files) { try { const ticks = mtimeTicks(f); if (ticks > newest) newest = ticks; } catch {} }
-  const stamp = `v4-gecerlilik-${localDate(new Date())}-${files.length}-${newest}`;
+  const stamp = `v5-gecerlilik-${localDate(new Date())}-${files.length}-${newest}`;
   try { const c = JSON.parse(fs.readFileSync(cache, 'utf8')); if (c.parmak === stamp && c.items) return c.items; } catch {}
   const items = [];
   for (const f of files) try {
@@ -54,6 +54,9 @@ export function getConcepts(vault) {
     if (/^status:\s*"?(superseded|invalid)/m.test(first)) continue;
     const ia = first.match(/^invalid_at:\s*"?(\d{4}-\d\d-\d\d)/m)?.[1];
     if (ia && ia <= localDate(new Date())) continue;
+    const ex = first.match(/^expires:\s*"?(\d{4}-\d\d-\d\d)/m)?.[1];
+    if (ex && ex <= localDate(new Date())) continue;
+    if (/^superseded_by:\s*"?[^"\s]/m.test(first)) continue;
     const updated = first.match(/^updated:\s*"?(\d{4}-\d\d-\d\d)/m)?.[1] || '';
     const txt = all.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/, '').replace(/^##\s*[Iiİı]lgili notlar\s*\r?\n[\s\S]*?(?=^#{1,6}\s+\S|$)/m, '').replace(/^\s*Gecersiz \(\d{4}-\d\d-\d\d\):.*$/gm, '');
     items.push({ dosya: path.basename(f), baslik: title, guncel: updated, ozet: body.slice(0, 240), bterim: terms(title + ' ' + path.basename(f, '.md')), gterim: terms(body), parcalar: txt.split(/^#{1,6}\s+.*$/m).map(terms).map(terim => ({terim})).filter(x => x.terim.length) });
@@ -123,9 +126,21 @@ function normalizeFloat32(vector) {
 function decayMap(vault) {
   const enabled = resolveSetting('BEYIN_SONME', 'acik', settings(vault));
   const out = new Map(); if (enabled === 'kapali') return out;
-  try { for (const line of fs.readFileSync(path.join(vault, 'motor', 'scripts', '.state', 'kullanim-sonme.dat'), 'utf8').split(/\r?\n/)) {
+  const st = path.join(vault, 'motor', 'scripts', '.state');
+  // Geri bildirim (beyin geribildirim): not hala ayni mtime'daysa etkin; kucuk carpan kazanir.
+  try { for (const line of fs.readFileSync(path.join(st, 'not-geribildirim.dat'), 'utf8').split(/\r?\n/)) {
+    if (!line || line.startsWith('#')) continue;
+    const [name, value, ticks] = line.replace(/^\uFEFF/, '').split('\t'), n = Number(value);
+    if (!name || !(n > 0 && n < 1) || !ticks) continue;
+    try {
+      const ns = fs.statSync(path.join(vault, '86-compiled', 'concepts', name), { bigint: true }).mtimeNs;
+      if (String(ns / 100n + 621355968000000000n) !== ticks.trim()) continue;
+    } catch { continue; }
+    out.set(name.toLowerCase(), n);
+  } } catch {}
+  try { for (const line of fs.readFileSync(path.join(st, 'kullanim-sonme.dat'), 'utf8').split(/\r?\n/)) {
     const [name, value] = line.replace(/^\uFEFF/, '').split('\t'), n = Number(value);
-    if (name && n > 0 && n < 1) out.set(name.toLowerCase(), n);
+    if (name && n > 0 && n < 1) { const k = name.toLowerCase(); if (!out.has(k) || n < out.get(k)) out.set(k, n); }
   } } catch {}
   return out;
 }

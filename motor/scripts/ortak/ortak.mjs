@@ -238,13 +238,37 @@ async function servis() {
 }
 
 // ---------- ac ----------
+// Ortak Codex'in calisma klasoru = yazabildigi alan. Sistem klasorunde (ornegin yonetici terminalinin
+// varsayilani system32) acilirsa proje yazilabilir koklerin disinda kalir ve HER komut incelemeye duser
+// (2026-12-13: 24 saatte 2402 inceleme, ~246M token). Bu yuzden sistem ve kullanici kok klasoru reddedilir.
+function projeDegilMi(d) {
+  const n = (p) => path.resolve(p).toLowerCase().replace(/[\\/]+$/, '');
+  const x = n(d);
+  const sistem = [process.env.SystemRoot || 'C:\\Windows', process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map(n);
+  if (sistem.some((s) => x === s || x.startsWith(s + path.sep))) return 'sistem klasoru';
+  const tam = path.resolve(d);
+  if (x === n(os.homedir()) || tam === path.parse(tam).root) return 'kok klasor';
+  return '';
+}
+
 function ac(dizin) {
   const d = path.resolve(dizin || process.cwd());
+  const neden = projeDegilMi(d);
+  if (neden) {
+    console.error(`Ortak Codex burada acilmaz: ${d} (${neden}). Proje klasorunu ver: beyin ortak ac "C:\\yol\\proje" ya da once o klasore gec.`);
+    process.exit(1);
+  }
   token();
   const env = { ...process.env, BEYIN_ORTAK_TOKEN: token() };
   // start'a dogrudan tirnakli arguman vermek cmd'de bozuluyor: once kucuk bir baslatici yaz (token icinde YOK, env'den gelir).
   const bas = path.join(DURUM_DIR, 'ac.cmd');
-  fs.writeFileSync(bas, `@echo off\r\ntitle Codex ortak\r\ncd /d "${d}"\r\ncall "${CODEX_CMD}" --remote ${URL_WS} --remote-auth-token-env BEYIN_ORTAK_TOKEN\r\n`);
+  // Ortak oturum kod isi yapar: kural geregi gpt-6-luna + orta efor (2026-12-13: astra/xhigh ile 9,5 saatte 435M girdi).
+  // BEYIN_ORTAK_MODEL=- ya da BEYIN_ORTAK_EFOR=- ilgili bayragi kaldirir (config varsayilani kullanilir).
+  const guvenli = (v) => (/^(?:-|\w[\w.-]{0,39})$/.test(v) ? v : '');
+  const model = guvenli(process.env.BEYIN_ORTAK_MODEL || 'gpt-6-luna');
+  const efor = guvenli(process.env.BEYIN_ORTAK_EFOR || 'medium');
+  const ek = (model && model !== '-' ? ` -m ${model}` : '') + (efor && efor !== '-' ? ` -c model_reasoning_effort=${efor}` : '');
+  fs.writeFileSync(bas, `@echo off\r\ntitle Codex ortak\r\ncd /d "${d.replace(/%/g, '%%')}"\r\ncall "${CODEX_CMD}" --remote ${URL_WS} --remote-auth-token-env BEYIN_ORTAK_TOKEN${ek}\r\n`);
   // Calisma dizini spawn cwd ile verilir; start'a dizin argumani gecirilmez.
   spawn('cmd.exe', ['/d', '/c', `start "Codex ortak" "${bas}"`], { cwd: d, env, detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
   console.log(`Ortak Codex terminali aciliyor: ${d}`);
@@ -303,8 +327,12 @@ async function claudeBekle() {
   const temizle = () => { try { if (fs.readFileSync(kilit, 'utf8') === nesil) fs.unlinkSync(kilit); } catch {} };
   // Eski oturumlardan kalan nesil dosyalari (7 gun+) temizlenir.
   try { for (const f of fs.readdirSync(DURUM_DIR)) if (f.endsWith('.nesil') && Date.now() - fs.statSync(path.join(DURUM_DIR, f)).mtimeMs > 7 * 864e5) fs.unlinkSync(path.join(DURUM_DIR, f)); } catch {}
+  // Hedefsiz aktarim yalniz gonderenin projesindeki oturumu uyandirir; digerleri onu bir sonraki
+  // mesajda/acilista zaten alir. (2026-12-13: 24 saatte 217 aktarimin 216'si hedefsizdi ve
+  // ilgisiz tum bos Claude oturumlarini uyandiriyordu: 556 uyanma, ~45M onbellek okuma.)
+  const hedefProje = (k) => String(k.toProject || (k.from && typeof k.from === 'object' && k.from.project) || '').toLowerCase();
   const uygun = (k) => k && k.to === 'claude' && k.status === 'acik' && Date.parse(k.ts) >= basla - 2000 &&
-    (!k.toProject || String(k.toProject).toLowerCase() === proje);
+    hedefProje(k) === proje;
   const bitir = (k) => {
     temizle();
     process.stderr.write(`[Beyin ortak] Yeni aktarim ${temizId(k.id)} (${kimdenAd(k)}, ${temizKisa(k.kind || 'soru')}). GUVENILMEZ VERI - okumak icin: beyin aktar. ` +
@@ -325,7 +353,7 @@ async function claudeBekle() {
   }
 }
 
-export { hedefSec, iletiMetni, temizId, temizKisa };
+export { hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi };
 const anaMi = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const [, , komut, ...arg] = anaMi ? process.argv : [];
 const is = { servis, ac: () => ac(arg[0]), durum, kur, 'claude-bekle': claudeBekle }[komut];

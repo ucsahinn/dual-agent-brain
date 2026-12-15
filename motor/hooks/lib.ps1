@@ -2146,6 +2146,43 @@ function Get-BeyinTranscriptRoots {
     )
 }
 
+function Get-BeyinBayatBashCagrilari {
+    # B5 (ECC loop-status): transkriptin son 256 KB'inda tool_result'i hic gelmemis Bash/PowerShell tool_use'lari.
+    # EsikDk'dan eskiyse BAYAT sayilir (yeni cagri calisiyor olabilir). Donus: @{ Olculdu; Bayat } (okunamazsa Olculdu=$false).
+    param([string]$Yol, [datetime]$Simdi = ([datetime]::UtcNow), [int]$EsikDk = 10, [int]$KuyrukBayt = 262144)
+    $fs = $null
+    try {
+        $fs = [IO.File]::Open($Yol, 'Open', 'Read', 'ReadWrite')
+        $baslangic = [math]::Max(0, $fs.Length - $KuyrukBayt)
+        [void]$fs.Seek($baslangic, 'Begin')
+        $buf = New-Object byte[] ($fs.Length - $baslangic)
+        $okunan = $fs.Read($buf, 0, $buf.Length)
+        $metin = [Text.Encoding]::UTF8.GetString($buf, 0, $okunan)
+    } catch { return @{ Olculdu = $false; Bayat = @() } } finally { if ($fs) { $fs.Dispose() } }
+    $satirlar = $metin -split '\r?\n'
+    if ($baslangic -gt 0 -and $satirlar.Count -gt 0) { $satirlar = $satirlar[1..($satirlar.Count - 1)] }   # yarim ilk satir
+    $acik = [ordered]@{}
+    foreach ($s in $satirlar) {
+        if (-not $s -or ($s.IndexOf('tool_use') -lt 0 -and $s.IndexOf('tool_result') -lt 0)) { continue }
+        try { $o = $s | ConvertFrom-Json } catch { continue }
+        $icerik = $o.message.content
+        if ($icerik -isnot [array]) { continue }
+        foreach ($b in $icerik) {
+            if ($b.type -eq 'tool_use' -and [string]$b.name -in @('Bash', 'PowerShell') -and $b.id) { $acik[[string]$b.id] = @{ Ad = [string]$b.name; Ts = [string]$o.timestamp } }
+            elseif ($b.type -eq 'tool_result' -and $b.tool_use_id) { $acik.Remove([string]$b.tool_use_id) }
+        }
+    }
+    $bayat = New-Object System.Collections.Generic.List[object]
+    foreach ($k in $acik.Keys) {
+        try {
+            $t = [datetime]::Parse($acik[$k].Ts, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)
+            $dk = [int][math]::Floor(($Simdi.ToUniversalTime() - $t).TotalMinutes)
+            if ($dk -ge $EsikDk) { $bayat.Add([pscustomobject]@{ Id = $k; Ad = $acik[$k].Ad; Ts = $acik[$k].Ts; DkOnce = $dk }) }
+        } catch { }
+    }
+    return @{ Olculdu = $true; Bayat = $bayat.ToArray() }
+}
+
 function Enter-BeyinSlot {
     # Bos bir slot kilidi alir. Alamazsa $null doner (cagiran isi kuyruga atar).
     #

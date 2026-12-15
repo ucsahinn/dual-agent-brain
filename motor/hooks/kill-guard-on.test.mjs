@@ -217,6 +217,19 @@ function arac(root, oturum) {
 }
 const ctx = (out) => (out ? JSON.parse(out).hookSpecificOutput.additionalContext : '');
 
+test('G1: 1 MB ustu yukte oldurme deseni dolgunun ARKASINA saklanirsa fail-closed (exit 2); desensiz buyuk yuk serbest', () => {
+  const { home, isaret } = sahteHome();
+  try {
+    const dolgu = 'a'.repeat(1100 * 1024);
+    const sakli = calistir({ tool_name: 'Bash', tool_input: { command: `echo ${dolgu}; taskkill /IM node.exe /F` } }, home, isaret);
+    assert.equal(sakli.kod, 2, `dolgu arkasindaki taskkill engellenmeli (kod=${sakli.kod})`);
+    assert.match(sakli.err, /kill guard/i);
+    const temiz = calistir({ tool_name: 'Write', tool_input: { file_path: path.join(home, 'x.txt'), content: dolgu } }, home, isaret);
+    assert.equal(temiz.kod, 0, `desensiz buyuk yuk engellenmemeli (${temiz.err})`);
+    assert.equal(temiz.launcher, false);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
 test('E03: 10 hedefli aktarim tasinca arac cagrisi basina tek "N aktarim bekliyor" satiri, tasan idler isaretlenir, tekrar yok', () => {
   const { root, ids } = aktarimVault(10, 250);
   try {

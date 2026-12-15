@@ -17,7 +17,8 @@
 //    Alt ajan cagrilari (agent_id alani) atlanir: mesaj ana oturuma kalir.
 //    Ayni kayitli komut: global ayar ve Codex hash'i DEGISMEZ.
 //
-// FAIL-OPEN: her hata, zaman asimi ya da bos girdi -> exit 0, ciktisiz. stderr'e yalniz
+// FAIL-OPEN: her hata ya da bos girdi -> exit 0, ciktisiz. Istisna (G1): 1 MB ustu ya da zaman asimina ugrayan
+// yuk oldurme/ayar deseni tasiyorsa exit 2. stderr'e yalniz
 // engel gerekcesi yazilir. Kapatmak: BEYIN_KILL_GUARD=kapali (koruma), BEYIN_AKTAR_ANLIK=kapali (teslim).
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -73,6 +74,15 @@ const GUARD_ZAMAN_ASIMI_MS = Math.max(300, Number(process.env.BEYIN_KILL_GUARD_Z
 const ajan = process.argv.includes("--codex") ? "codex" : "claude";
 const parcalar = [];
 let bitti = false;
+// G1 (2026-12-15): yuk akarken her parca DESEN_KILL ile taranir (parca siniri icin onceki parcanin
+// son 256 karakteri eklenir). Yuk 1 MB'i asar ya da stdin zaman asimina ugrarsa tam yuk denetlenemez:
+// desen GORULDUYSE fail-closed (exit 2), gorulmediyse eskisi gibi fail-open. Eskiden 1 MB dolgunun
+// arkasina saklanan oldurme komutu denetimsiz geciyordu.
+const AZAMI_YUK = 1048576;
+let toplamBayt = 0;
+let olduruDeseniGoruldu = false;
+let kuyruk = "";
+let tasti = false;
 
 function cik(kod, stdout) {
   if (bitti) return;
@@ -80,7 +90,12 @@ function cik(kod, stdout) {
   if (stdout) process.stdout.write(stdout);
   process.exit(kod);
 }
-setTimeout(() => cik(0), 3000).unref();
+function denetlenemedi(neden) {
+  if (!olduruDeseniGoruldu) return cik(0);
+  process.stderr.write(`[Beyin kill guard] ENGELLENDI: yuk ${neden} icin tam denetlenemedi ve oldurme/ayar deseni tasiyor; guvenli tarafta engellendi.`);
+  return cik(2);
+}
+setTimeout(() => denetlenemedi("zaman asimi"), 3000).unref();
 
 function vaultYolu() {
   if (process.env.BEYIN_VAULT) return process.env.BEYIN_VAULT;
@@ -264,8 +279,17 @@ function anlikAktarim(yuk) {
 }
 
 process.stdin.on("error", () => cik(0));
-process.stdin.on("data", (d) => { parcalar.push(d); if (parcalar.reduce((n, b) => n + b.length, 0) > 1048576) cik(0); });
+process.stdin.on("data", (d) => {
+  const s = d.toString("utf8");
+  if (!olduruDeseniGoruldu && eslesir(DESEN_KILL, kuyruk + s)) olduruDeseniGoruldu = true;
+  kuyruk = s.slice(-256);
+  toplamBayt += d.length;
+  if (tasti) return;                                     // sinir asildi: kalan yuk yalniz taranir, biriktirilmez
+  if (toplamBayt > AZAMI_YUK) { tasti = true; parcalar.length = 0; return; }
+  parcalar.push(d);
+});
 process.stdin.on("end", () => {
+  if (tasti) return denetlenemedi("1 MB sinirini astigi");
   try {
     if (process.env.BEYIN_CHILD === "1") return cik(0);
     const ham = Buffer.concat(parcalar).toString("utf8");

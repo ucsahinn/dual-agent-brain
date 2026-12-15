@@ -116,7 +116,10 @@ try {
     $hamP = Get-KgNorm (Get-KgJsonCoz $ham)
     $KgOnKill = '(?i)taskkill|tskill|pkill|killall|stop-process|spps|wmic|\bkill(?![\w-])|\.kill\s*\(|getprocessesbyname|terminate|(?<!&)&\s*(?:\(|\$|["'']\$|\$\{)|invoke-cimmethod|win32_process|remove-ciminstance|remove-wmiobject|approvals|korunan-pid|ayar\.json|agentchef-kok|kill-guard|vault\.txt|beyin-launcher|BEYIN_KILL_GUARD'
     $KgOnAlt = '(?i)start-process[^;|&]*claude|\b(?:@anthropic-ai/)?claude(?:-code)?(?:\.exe|\.cmd|\.ps1)?\b[^\r\n;|&]{0,200}?(?<![\w-])(?:-p|--print|-[a-zA-Z]*p[a-zA-Z]*)(?![\w-])|\bcodex(?:\.exe|\.cmd)?\b[^\r\n;|&]{0,200}?\b(?:exec|e)\b|(?<![\w-])-e(?:nc\w*)?\s+["'']?[A-Za-z0-9+/=]{12,}'
-    if (-not ((M $ham $KgOnKill) -or (M $hamP $KgOnKill) -or (M $ham $KgOnAlt) -or (M $hamP $KgOnAlt))) { exit 0 }
+    # G4: gizli yol ipuclari (~/.ssh, ~/.aws, ~/.azure, .env, id_*, *.pem) PowerShell'i acar; karar tehlike-siniflandirici.ps1'de.
+    $KgOnSir = '(?i)\.ssh|\.aws|\.azure|\.env\b|id_(?:rsa|dsa|ecdsa|ed25519)|\.pem\b|\.[a-z]{0,3}[*?]|id_[a-z0-9]*[*?]|[*?]\.?pem'
+    $kgSozluk = ((M $ham $KgOnKill) -or (M $hamP $KgOnKill) -or (M $ham $KgOnAlt) -or (M $hamP $KgOnAlt))
+    if (-not ($kgSozluk -or (M $ham $KgOnSir) -or (M $hamP $KgOnSir))) { exit 0 }
 
     $cmd = ''; $dosya = ''; $ti = $null
     try {
@@ -158,7 +161,7 @@ try {
     $ad = '(?:node|claude|codex|powershell|pwsh|cmd|conhost|windowsterminal|wt|bash|code)(?:\.exe)?'
     $adW = '(?:' + $ad + '|[\w.-]*[*?][\w.*?-]*)'      # F5: joker karakterli adlar (nod*, *, n?de)
     $adWmic = '(?:' + $ad + '|[\w.%*?-]*[%*?][\w.%*?-]*)'    # wmic: SQL jokeri (nod%)
-    $red = ''
+    $red = ''; $redId = ''
     # Cagri konumu: satir basi, ; | &, cmd /c, start, Start-Process, -Command ve F1 sarmalayicilar (sh -c, bash -lc, powershell -c, iex "..",
     # env / command / nohup / xargs / npx / sudo ...). Metin icinde gecmesi engellenmez.
     $onEk = '(?:^|[;|&]\s*|\bcmd(?:\.exe)?\s+/[ck]\s+["'']?|\bstart\s+(?:/\w+\s+)*|\bstart-process\s+(?:-filepath\s+)?|-command\s+["'']?|\b(?:sh|bash|zsh|dash|ksh)\s+(?:-[\w-]+\s+)*-\w*c\s+["'']?|\b(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*-c(?:ommand)?\s+["'']?|\b(?:iex|invoke-expression)\s*\(?\s*["'']?|\b(?:env(?:\s+\w+=\S*)*|command|nohup|xargs(?:\s+-\S+)*|npx(?:\s+(?:-y|--yes))?|sudo|time|exec|call|nice)\s+)(?:&\s*)?["'']?(?:[\w:.\\/-]*[\\/])?'
@@ -176,10 +179,13 @@ try {
         # 2026-10-14 guvenlik denetimi: ajanin actigi alt ajan oturumu (claude -p / codex exec) Beyin kancalarini
         # tetikler ve kendi "kullanici" satiriyla onay (baslat/birlestir/onayla) uretebilirdi. Takim iscileri motorun
         # kendisiyle acilir (beyin takim start), ajanin kabugundan degil.
+        $redId = 'ALT-AJAN-001'
         $red = 'ajan kabugundan alt ajan oturumu (claude -p / codex exec) acilamaz: bu yol insan onayini taklit edebilir. Takim isi icin beyin takim kullan; elle gerekiyorsa kullanici kendisi calistirsin.'
     } elseif ((M $cmdKorunan '(?i)BEYIN_KILL_GUARD|[\\/]\.beyin[\\/]+(?:ayar\.json|agentchef-kok\.txt|kill-guard-on\.mjs)')) {
+        $redId = 'KORUNAN-AYAR-001'
         $red = 'kill guard ve Beyin kesif/ayar dosyalari ajan komutuyla degistirilemez. Kapatmak ya da ayar degistirmek kullanicinin kararidir (kendi terminalinde: beyin ayar ...).'
     } elseif ((M $cmdKorunan '(?i)\.state[\\/]+approvals|korunan-pid\.json')) {
+        $redId = 'KORUNAN-ONAY-001'
         $red = 'insan onayi kayitlari (.state\approvals) ve korunan PID listesi ajan komutuyla okunamaz/degistirilemez. Onay yalniz kullanicinin kendi mesajindan (onayla TASK-x) gelir.'
     } elseif ((MM $cmdK ('\btaskkill(?:\.exe)?\b[^|;&]*?/(?:im|fi)\s+["'']?(?:imagename\s+eq\s+)?["'']?' + $adW + '(?=["''\s;|&),]|$)')) -or
               (MM $cmdK ('\b(?:stop-process|spps|kill)\b[^|;&]*?-(?:name|processname)\s+\(?\s*["'']?' + $adW + '(?=["''\s;|&),]|$)')) -or
@@ -196,7 +202,24 @@ try {
               ((MM $cmdK '(?<!&)&\s*(?:\(|\$|["'']\$|\$\{)') -and (MM $cmdK '\b(?:node|claude|codex|powershell|pwsh)(?:\.exe)?\b')) -or
               ((MM $cmdK '\bwin32_process\b') -and (MM $cmdK '\b(?:terminate|remove-ciminstance|remove-wmiobject)\b') -and (MM $cmdK ('(?:name|commandline)\s*(?:=|-eq|-like|-match|like)\s*["''%]*' + $adW))) -or
               (MM $cmdK ('\bwmic\b[^|;&]*\bprocess\b[^|;&]*(?:name|commandline|caption)\s*(?:=|like)\s*["''\\%]*' + $adWmic + '[^|;&]*\b(?:delete|call\s+terminate)\b'))) {
+        $redId = 'KILL-AD-001'
         $red = 'ajan surecleri (node/claude/codex/powershell/terminal) AD ile toptan olduruluyor: bu komut paralel calisan diger ajanlari ve bu oturumu da oldurur. Belirli bir PID hedefle (once Get-Process ile hangi surec oldugunu dogrula).'
+    }
+
+    # G4 + G15: ortak siniflandirici (sabit kural kimlikleri). Dosya yoksa yalniz bu iki kural atlanir (eski davranis).
+    if (-not $red -and -not $komutsuz) {
+        try {
+            $sinifYol = Join-Path $PSScriptRoot 'tehlike-siniflandirici.ps1'
+            if (Test-Path -LiteralPath $sinifYol) {
+                . $sinifYol
+                $sozluk = [bool]((M $cmdK $KgOnKill) -or (M $cmdK $KgOnAlt))
+                $idler = @(Get-BeyinTehlikeSinif $cmdK $sozluk)
+                if ($idler.Count -gt 0) {
+                    $redId = [string]$idler[0]
+                    $red = (Get-TehlikeKurallari)[$redId] + '. Gerekiyorsa kullanici kendisi calistirsin.'
+                }
+            }
+        } catch { }
     }
 
     $vault = $(if ($env:BEYIN_VAULT) { $env:BEYIN_VAULT } else { Split-Path (Split-Path $PSScriptRoot -Parent) -Parent })
@@ -224,6 +247,7 @@ try {
                             if ($kr.Owner -ne 'beyin-codex-kanal-v1' -or $kr.Id -cnotmatch '^CK-[a-f0-9]{32}$') { continue }
                             $kp = Get-Process -Id $h -ErrorAction SilentlyContinue
                             if ($kp -and $kr.RootPid -eq $h -and $kr.RootStart -and [math]::Abs(($kp.StartTime.ToUniversalTime()-[datetime]::Parse($kr.RootStart).ToUniversalTime()).TotalSeconds) -lt 1) {
+                                $redId = 'KORUNAN-PID-001'
                                 $red = "kayitli isci PID $h korunuyor; yalniz sahip oturum beyin codex kapat $($kr.Id) kullanabilir."
                                 break
                             }
@@ -231,7 +255,7 @@ try {
                     }
                 }
                 if ($red) { break }
-                if ($korunan.ContainsKey($h)) { $red = "korunan surec PID $h ($($korunan[$h])) hedefleniyor: bu bir ajan oturumu ya da onun ata surecidir. Oldurmek gerekiyorsa kullanici kendisi yapmali."; break }
+                if ($korunan.ContainsKey($h)) { $redId = 'KORUNAN-PID-001'; $red = "korunan surec PID $h ($($korunan[$h])) hedefleniyor: bu bir ajan oturumu ya da onun ata surecidir. Oldurmek gerekiyorsa kullanici kendisi yapmali."; break }
             }
         }
     }
@@ -239,8 +263,8 @@ try {
     $not = $cmd; if ($not.Length -gt 160) { $not = $not.Substring(0, 160) }
     try { $pr = Protect-BeyinSecrets -Text $not -Vault $vault; $not = $(if ([int]$pr.Failed -gt 0) { '(maske uygulanamadi)' } else { [string]$pr.Text }) } catch { $not = '(maske hatasi)' }
     if ($red) {
-        Write-BeyinMakbuz -Paths $p -Script 'kill-guard' -Outcome 'RED' -Agent (Get-BeyinAgent) -Note $not
-        [Console]::Error.WriteLine("[Beyin kill guard] ENGELLENDI: $red")
+        Write-BeyinMakbuz -Paths $p -Script 'kill-guard' -Outcome 'RED' -Agent (Get-BeyinAgent) -Note ("[$redId] " + $not)
+        [Console]::Error.WriteLine("[Beyin kill guard] ENGELLENDI [kural: $redId]: $red")
         exit 2
     }
     if ($oldurFiili -or (M $cmd '(?i)\bpkill\b|\bkillall\b')) {

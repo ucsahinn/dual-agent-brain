@@ -1,0 +1,104 @@
+# tehlike-siniflandirici.ps1 - Ortak tehlikeli komut siniflandirici (ECC G4 + G15).
+#
+# TEK kaynak: kill guard (pre-tool-use.ps1) reddi ve denetim kaydi (makbuz notu) AYNI sabit kural
+# kimligini kullanir. Kimlikler kararlidir; yeniden adlandirma testleri bozar.
+#   SIR-OKUMA-001    kabukta gizli yol okuma (~/.ssh, ~/.aws, ~/.azure, .env*, id_rsa, *.pem)
+#   DIN-YURUTME-001  dinamik calistirma (iex / Invoke-Expression / pwsh -c $x) tehlikeli sozlukle birlikte
+#   KILL-AD-001      ajan surecleri AD ile toptan olduruluyor
+#   ALT-AJAN-001     kabuktan alt ajan oturumu (claude -p / codex exec)
+#   KORUNAN-AYAR-001 kill guard / Beyin ayar ve kesif dosyalari
+#   KORUNAN-ONAY-001 insan onayi kayitlari / korunan PID listesi
+#   KORUNAN-PID-001  korunan PID hedefleniyor
+# FAIL-CLOSED: cozulemeyen ama hassas gorunen yol hassas sayilir.
+
+$script:TehlikeKurallari = [ordered]@{
+    'SIR-OKUMA-001'    = 'gizli yol (~/.ssh, ~/.aws, ~/.azure, .env, id_rsa, *.pem) kabuk komutuyla okunamaz/kopyalanamaz'
+    'DIN-YURUTME-001'  = 'dinamik calistirma (iex, Invoke-Expression, pwsh -c $degisken) hedefi dogrulanamaz; tehlikeli sozlukle birlikte reddedilir'
+    'KILL-AD-001'      = 'ajan surecleri ad ile toptan olduruluyor'
+    'ALT-AJAN-001'     = 'ajan kabugundan alt ajan oturumu acilamaz'
+    'KORUNAN-AYAR-001' = 'kill guard ve Beyin ayar/kesif dosyalari degistirilemez'
+    'KORUNAN-ONAY-001' = 'insan onayi kayitlari ve korunan PID listesi'
+    'KORUNAN-PID-001'  = 'korunan surec PID hedefleniyor'
+}
+
+$script:TehOpt = [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
+$script:TehZaman = [TimeSpan]::FromSeconds(2)
+function script:Teh-Esles([string]$M, [string]$D) {
+    try { return [regex]::IsMatch($M, $D, $script:TehOpt, $script:TehZaman) } catch { return $true }   # zaman asimi: fail-closed
+}
+
+# Hassas ornek yollar (glob eslestirme icin; ev dizinine goreli).
+$script:TehOrnekler = @('.ssh/id_rsa', '.ssh/id_ed25519', '.ssh/config', '.aws/credentials', '.aws/config', '.azure/accessTokens.json', '.env', '.env.local', '.env.production', 'anahtar.pem', 'id_rsa', 'id_ed25519')
+$script:TehHassasDesen = '(?:^|/)\.(?:ssh|aws|azure)(?:/|$)|(?:^|/)\.env(?:\.(?!example$|sample$|template$)[^/]*)?$|(?:^|/)id_(?:rsa|dsa|ecdsa|ed25519)$|\.pem$'
+# Cozulemeyen (degisken/joker) jetonlarda gevsek ipucu: oncelikle .env.example/sample/template haric tutulur.
+$script:TehGevsekIpucu = '\.ssh|\.aws|\.azure|(?<![\w])\.env(?!\.(?:example|sample|template)(?:$|[^\w]))|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)|\.pem'
+$script:TehOkuFiili = '(?<![\w.-])(?:cat|type|gc|get-content|copy|cp|copy-item|cpi|xcopy|robocopy|more|less|head|tail|grep|egrep|fgrep|rg|findstr|select-string|sls|strings|base64|certutil|scp|rsync|tar|zip|compress-archive|od|xxd|bat|nl|tac|source|import-clixml|curl|wget|invoke-restmethod|irm|invoke-webrequest|iwr)(?:\.exe)?(?![\w.-])|\[(?:system\.)?io\.file\]::|readall|\bget-item\s+[^|;&]*\|\s*get-content'
+
+function Get-TehlikeKurallari { return $script:TehlikeKurallari }
+
+# Bir jetonu cozer. Donus: @{ Yol; Cozulmedi }
+function Resolve-TehlikeJeton([string]$Jeton) {
+    $x = $Jeton.Trim().Trim([char]34, [char]39)
+    $x = $x.TrimStart('<', '>', '@').Trim([char]34, [char]39)
+    $home1 = $(if ($env:USERPROFILE) { $env:USERPROFILE } else { [Environment]::GetFolderPath('UserProfile') })
+    $x = [regex]::Replace($x, '^~(?=[\\/]|$)', $home1.Replace('$', '$$'))
+    $x = [regex]::Replace($x, '(?i)\$\{?env:(?:USERPROFILE|HOME)\}?|%USERPROFILE%|%HOME%|\$\{HOME\}|\$HOME', $home1.Replace('$', '$$'))
+    $x = $x -replace '\\', '/'
+    $cozulmedi = [bool]($x -match '[\$%`*?\[]')
+    if (-not $cozulmedi) {
+        try { $x = ([IO.Path]::GetFullPath($x)) -replace '\\', '/' } catch { $cozulmedi = $true }
+    }
+    return @{ Yol = $x; Cozulmedi = $cozulmedi; Ev = ($home1 -replace '\\', '/') }
+}
+
+function Test-TehlikeHassasYol([string]$Jeton) {
+    if (-not $Jeton) { return $false }
+    $r = Resolve-TehlikeJeton $Jeton
+    $y = $r.Yol
+    if (-not $r.Cozulmedi) { return (Script:Teh-Esles $y $script:TehHassasDesen) }
+    # Cozulemeyen: joker varsa hassas orneklere karsi dene (en az 3 sabit karakter), yoksa gevsek ipucu.
+    if ($y -match '[*?]') {
+        $sabit = ($y -replace '[*?\[\]\$%`/]', '')
+        if ($sabit.Length -ge 3) {
+            $rx = '(?:^|/)' + (([regex]::Escape($y) -replace '\\\*', '[^/]*') -replace '\\\?', '[^/]') + '$'
+            foreach ($o in $script:TehOrnekler) {
+                foreach ($tam in @("$($r.Ev)/$o", $o)) { if (Script:Teh-Esles $tam $rx) { return $true } }
+            }
+        }
+    }
+    return (Script:Teh-Esles ($y -replace '(?i)\.env\.(?:example|sample|template)', '.ENV_OK') $script:TehGevsekIpucu)
+}
+
+# Komutu ; | & ve satir sonlarindan boler; okuma fiili + hassas yol ayni parcada ise SIR-OKUMA-001.
+function Get-TehlikeSirOkuma([string]$Komut) {
+    $bulgu = New-Object System.Collections.Generic.List[string]
+    if (-not $Komut) { return $bulgu }
+    foreach ($parca in [regex]::Split($Komut, '[;|&\r\n]+')) {
+        $okuma = (Script:Teh-Esles $parca $script:TehOkuFiili) -or ($parca -match '<\s*\S')
+        if (-not $okuma) { continue }
+        foreach ($m in [regex]::Matches($parca, '[^\s;|&()]+')) {
+            $j = $m.Value
+            $adaylar = @($j)
+            if ($j -match '=') { $adaylar += ($j -split '=', 2)[1] }
+            foreach ($a in $adaylar) {
+                if (Test-TehlikeHassasYol $a) { $bulgu.Add($j); break }
+            }
+        }
+    }
+    return $bulgu
+}
+
+function Test-TehlikeDinamikYurutme([string]$Komut) {
+    if (-not $Komut) { return $false }
+    return ((Script:Teh-Esles $Komut '(?<![\w-])(?:iex|invoke-expression)(?![\w-])') -or
+            (Script:Teh-Esles $Komut '\b(?:pwsh|powershell)(?:\.exe)?\b[^;|&\r\n]*?\s-c(?:ommand)?\s+["'']?[\$(]'))
+}
+
+# Ana giris: kural kimliklerini dizi olarak dondurur. -TehlikeSozlugu: komutta baska tehlike sozlugu (kill/alt ajan/ayar) var mi.
+function Get-BeyinTehlikeSinif([string]$Komut, [bool]$TehlikeSozlugu = $false) {
+    $idler = New-Object System.Collections.Generic.List[string]
+    $sir = @(Get-TehlikeSirOkuma $Komut)
+    if ($sir.Count -gt 0) { $idler.Add('SIR-OKUMA-001') }
+    if ((Test-TehlikeDinamikYurutme $Komut) -and ($TehlikeSozlugu -or $idler.Count -gt 0 -or (Script:Teh-Esles $Komut $script:TehGevsekIpucu))) { $idler.Add('DIN-YURUTME-001') }
+    return $idler.ToArray()
+}

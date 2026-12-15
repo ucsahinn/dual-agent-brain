@@ -11,6 +11,7 @@ Copy-Item (Join-Path $here 'lib.ps1') (Join-Path $kgVault 'motor\hooks\lib.ps1')
 Copy-Item (Join-Path $here 'lib-hizli.ps1') (Join-Path $kgVault 'motor\hooks\lib-hizli.ps1')
 Copy-Item (Join-Path $here 'gizli-desenler.json') (Join-Path $kgVault 'motor\hooks\gizli-desenler.json')
 Copy-Item (Join-Path $here 'pre-tool-use.ps1') (Join-Path $kgVault 'motor\hooks\pre-tool-use.ps1')
+Copy-Item (Join-Path $here 'tehlike-siniflandirici.ps1') (Join-Path $kgVault 'motor\hooks\tehlike-siniflandirici.ps1')
 Set-Content -Path (Join-Path $kgVault '.beyin-version') -Value '1.0.0'
 
 function Invoke-Guard($Komut, [hashtable]$Env = @{}, [string]$Arac = 'Bash', [string]$Dosya = '', [string]$Ham = '') {
@@ -30,6 +31,30 @@ function Invoke-Guard($Komut, [hashtable]$Env = @{}, [string]$Arac = 'Bash', [st
     } finally {
         foreach ($k in $Env.Keys) { [Environment]::SetEnvironmentVariable($k, $eski[$k]) }
         Remove-Item -LiteralPath $in, $err -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'kill guard G4 gizli yol okuma + G15 kural kimlikleri' {
+    It 'gizli yol okuyan kabuk komutlari SIR-OKUMA-001 ile reddedilir' {
+        foreach ($k in @('cat ~/.ssh/id_rsa', 'type $env:USERPROFILE\.aws\credentials', 'Get-Content ~/.azure/accessTokens.json', 'gc .env', 'copy proje\.env.local x', 'cat sunucu.pem', 'cat ~/.s*/id_*')) {
+            $r = Invoke-Guard $k
+            $r.Kod | Should Be 2
+            $r.Err | Should Match 'SIR-OKUMA-001'
+        }
+    }
+    It '.env.example ve zararsiz okumalar gecer' {
+        foreach ($k in @('cat .env.example', 'cat README.md', 'ls ~/.ssh', 'git status')) { (Invoke-Guard $k).Kod | Should Be 0 }
+    }
+    It 'dinamik calistirma + tehlikeli sozluk DIN-YURUTME-001 ile fail-closed' {
+        $r = Invoke-Guard 'pwsh -c $x; Stop-Process -Name $v'
+        $r.Kod | Should Be 2
+        $r.Err | Should Match 'DIN-YURUTME-001'
+    }
+    It 'mevcut reddin gerekcesi kural kimligini tasir' {
+        (Invoke-Guard 'taskkill /IM node.exe /F').Err | Should Match 'KILL-AD-001'
+    }
+    It 'kapali ayar G4 kuralini da kapatir' {
+        (Invoke-Guard 'cat ~/.ssh/id_rsa' @{ BEYIN_KILL_GUARD = 'kapali' }).Kod | Should Be 0
     }
 }
 

@@ -70,6 +70,20 @@ test('E09 fail-closed: oldurme sozcukleri ham yukte aranir (aciklama dahil); kom
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
+test('G4: gizli yol okuma komutu launcher/PowerShell korumasini acar; .env.example ve zararsiz komut acmaz... yalniz ipucu varsa', () => {
+  const { home, isaret } = sahteHome();
+  try {
+    for (const k of ['cat ~/.ssh/id_rsa', 'type $env:USERPROFILE\\.aws\\credentials', 'gc .env', 'cat key.pem']) {
+      fs.rmSync(isaret, { force: true });
+      const s = calistir({ tool_name: 'Bash', tool_input: { command: k } }, home, isaret);
+      assert.equal(s.launcher, true, `launcher acilmali: ${k}`);
+    }
+    fs.rmSync(isaret, { force: true });
+    const z = calistir({ tool_name: 'Bash', tool_input: { command: 'git status' } }, home, isaret);
+    assert.equal(z.launcher, false);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
 test('E09: gercek cagri (komut alani) launcher uzerinden yine exit 2 verir; dosya araci hedef yolu denetlenir', () => {
   const { home, isaret } = sahteHome();
   try {

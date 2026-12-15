@@ -39,7 +39,9 @@ if (!NATIVE) { try { const { pathToFileURL } = await import("node:url"); NATIVE 
 // alanlari (pattern, query, glob) haric ham dize alanlari taranir; dosya aracinda yazilan icerik alanlari da haric (calistirilmaz).
 const DESEN_KILL = /taskkill|tskill|pkill|killall|stop-process|spps|wmic|\bkill(?![\w-])|\.kill\s*\(|getprocessesbyname|terminate|(?<!&)&\s*(?:\(|\$|["']\$|\$\{)|invoke-cimmethod|win32_process|remove-ciminstance|remove-wmiobject|approvals|korunan-pid|ayar\.json|agentchef-kok|kill-guard|vault\.txt|beyin-launcher|BEYIN_KILL_GUARD/i;
 const DESEN_ALT = /start-process[^;|&]*claude|\b(?:@anthropic-ai\/)?claude(?:-code)?(?:\.exe|\.cmd|\.ps1)?\b[^\r\n;|&]{0,200}?(?<![\w-])(?:-p|--print|-[a-zA-Z]*p[a-zA-Z]*)(?![\w-])|\bcodex(?:\.exe|\.cmd)?\b[^\r\n;|&]{0,200}?\b(?:exec|e)\b|(?<![\w-])-e(?:nc\w*)?\s+["']?[A-Za-z0-9+/=]{12,}/i;
-const DESEN = new RegExp(DESEN_KILL.source + "|" + DESEN_ALT.source, "i");
+// G4 (ECC): gizli yol ipuclari; karari tehlike-siniflandirici.ps1 verir (burada yalniz PowerShell acilsin mi).
+const DESEN_SIR = /\.ssh|\.aws|\.azure|\.env\b|id_(?:rsa|dsa|ecdsa|ed25519)|\.pem\b|\.[a-z]{0,3}[*?]|id_[a-z0-9]*[*?]|[*?]\.?pem/i;
+const DESEN = new RegExp(DESEN_KILL.source + "|" + DESEN_ALT.source + "|" + DESEN_SIR.source, "i");
 const ARAMA_ALANLARI = new Set(["pattern", "query", "glob"]);
 const ICERIK_ALANLARI = new Set(["content", "old_string", "new_string", "new_source", "edits", "old_str", "new_str", "file_text", "insert_text"]);
 function dizeler(v, haric, derinlik = 0) {

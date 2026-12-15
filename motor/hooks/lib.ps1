@@ -3,6 +3,15 @@ if (-not (Test-Path -LiteralPath $beyinFastLibrary -PathType Leaf)) {
     throw "Beyin motoru eksik: '$beyinFastLibrary' bulunamadi. lib.ps1 ile lib-hizli.ps1 ayni motor/hooks klasorunde bulunmalidir."
 }
 . $beyinFastLibrary
+# B8: hash zincirli gunluk (istege bagli yardimci; yoksa zincir sessizce atlanir, motor etkilenmez).
+$beyinZincirLib = Join-Path $PSScriptRoot 'zincir-gunluk.ps1'
+if (Test-Path -LiteralPath $beyinZincirLib -PathType Leaf) { . $beyinZincirLib }
+# B9/G12: guvenilmeyen oturum hafiza karantinasi (istege bagli).
+$beyinKarantinaLib = Join-Path $PSScriptRoot 'hafiza-karantina.ps1'
+if (Test-Path -LiteralPath $beyinKarantinaLib -PathType Leaf) { . $beyinKarantinaLib }
+# G19: kimlik bilgisi tasiyan CLI'lar icin mutlak yol + dar env (yoksa eski davranis).
+$beyinGuvenliLib = Join-Path $PSScriptRoot 'guvenli-calistir.ps1'
+if (Test-Path -LiteralPath $beyinGuvenliLib -PathType Leaf) { . $beyinGuvenliLib }
 # lib.ps1 - Ikinci beyin motoru: ortak yardimcilar.
 #
 # TEK MOTOR, IKI AJAN. Claude Code ve Codex ayni kancalari, ayni betikleri

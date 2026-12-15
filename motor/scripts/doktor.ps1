@@ -263,6 +263,31 @@ try {
     Add-Row 'kill guard' $true $kgD
 } catch { Add-Row 'kill guard' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI' }
 
+# B8: hash zincirleri (aktar/pano/takim) butunluk kontrolu.
+try {
+    if (Get-Command Test-BeyinZincir -ErrorAction SilentlyContinue) {
+        $zBozuk = @(); $zSay = 0
+        foreach ($zt in 'aktar', 'pano', 'takim') { $zr = Test-BeyinZincir -Vault $Vault -Tur $zt; $zSay += $zr.Sayi; if ($zr.Durum -eq 'BOZUK') { $zBozuk += "$zt (kayit $($zr.IlkBozuk))" } elseif ($zr.Durum -eq 'OLCULEMEDI') { $zBozuk += "$zt (okunamadi)" } }
+        if ($zBozuk.Count -gt 0) { Add-Row 'hash zinciri' $false ('bozuk: ' + ($zBozuk -join ', ')) 'Zincir dosyasi (motor\scripts\.state\zincir) elle degistirilmis ya da kismen yazilmis olabilir; ilk bozuk kayittan sonrasi guvenilmez.' }
+        else { Add-Row 'hash zinciri' $true "$zSay kayit, zincir tam" }
+    }
+} catch { Add-Row 'hash zinciri' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI' }
+
+# B5: bayat Bash/PowerShell cagrilari (tool_result'i gelmemis). Son 12 saatte yazilan en yeni 3 Claude transkripti taranir.
+try {
+    $byDosya = @()
+    foreach ($kok in (Get-BeyinTranscriptRoots | Where-Object { $_.Agent -eq 'claude' })) {
+        if (Test-Path -LiteralPath $kok.Path) {
+            $byDosya += @(Get-ChildItem -LiteralPath $kok.Path -Directory -ErrorAction SilentlyContinue | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter '*.jsonl' -File -ErrorAction SilentlyContinue } |
+                Where-Object { $_.LastWriteTime -gt (Get-Date).AddHours(-12) } | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+        }
+    }
+    $byBayat = 0; $byOlculemeyen = 0
+    foreach ($bf in $byDosya) { $br = Get-BeyinBayatBashCagrilari -Yol $bf.FullName; if (-not $br.Olculdu) { $byOlculemeyen++ } else { $byBayat += @($br.Bayat).Count } }
+    if ($byOlculemeyen -gt 0 -and $byBayat -eq 0) { Add-Row 'bayat arac cagrilari' $true "$byOlculemeyen transkript okunamadi" '' -Durum 'OLCULEMEDI' }
+    else { Add-Row 'bayat arac cagrilari' ($byBayat -eq 0) "$($byDosya.Count) transkriptte $byBayat bayat Bash/PowerShell cagrisi (tool_result yok, 10+ dk)" 'Takilan oturumu kontrol et (beyin bekci); cagri sonuc donmeden askida.' }
+} catch { Add-Row 'bayat arac cagrilari' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI' }
+
 Add-Row 'PowerShell' $true "surum $($PSVersionTable.PSVersion)"
 
 # ============================================================================

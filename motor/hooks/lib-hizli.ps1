@@ -1365,6 +1365,8 @@ function Set-BeyinHandoff {
 }
 
 function Set-BeyinHandoffState {
+        # B8: aktarim olayi hash zincirine (best-effort; zincir yazilamazsa aktarim etkilenmez). Metin zincire GIRMEZ, yalniz kimlik/durum.
+        try { if ($Paths.Vault -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) { [void](Add-BeyinZincirKaydi -Vault $Paths.Vault -Tur 'aktar' -Olay ('kayit-' + [string]$Kayit.status) -Se 'SE2' -Veri @{ id = [string]$Kayit.id; durum = [string]$Kayit.status; kime = [string]$Kayit.to }) } } catch { }
     param([hashtable]$Paths, [string]$Id,
           [ValidateSet('submitted','working','input-required','completed','failed','canceled')][string]$State,
           [string]$Agent = '', [string]$DoneBy = '')

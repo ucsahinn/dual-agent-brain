@@ -3713,6 +3713,24 @@ function Read-BeyinDaylogForProject {
     return $r
 }
 
+function Get-BeyinDevamAdayi {
+    # B4 (ECC resume-session): devam adayi suzgeci. Bos, yer tutucu ('-', yok, n/a, TBD, todo, ...) ya da tek kelimelik/cok kisa
+    # ('test', 'devam') "yarim kalan" metni aday DEGILDIR. 7 gunden eski aday gecerli kalir ama Uyari tasir.
+    param([string]$YarimKalan, [string]$Anahtar, [datetime]$Simdi = (Get-Date))
+    $t = ([string]$YarimKalan).Trim()
+    $yerTutucu = '^(?i)[\s\-_.()\[\]]*(?:yok|bos|n/?a|none|nil|null|tbd|todo|fixme|tamam|bitti|devam(?:\s+et)?|test|x+|\.{2,}|-+)?[\s\-_.()\[\]]*$'
+    $gecerli = $true
+    if ($t.Length -lt 8 -or $t -match $yerTutucu) { $gecerli = $false }
+    $uyari = ''
+    if ($gecerli -and $Anahtar -match '^(\d{4}-\d{2}-\d{2})') {
+        try {
+            $gun = [int][math]::Floor(($Simdi - [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)).TotalDays)
+            if ($gun -gt 7) { $uyari = "$gun gun once - eski olabilir, dogrula" }
+        } catch { }
+    }
+    return @{ Gecerli = $gecerli; Uyari = $uyari }
+}
+
 function Update-BeyinSonDurum {
     # 86-compiled/son-durum.md - MAKINE SAHIPLI, TAMAMEN TURETILMIS.
     #
@@ -3798,7 +3816,10 @@ function Update-BeyinSonDurum {
             $yk = ($yk -replace '^[-*\d.\s]+', '')
             if ($yk.Length -gt 150) { $yk = $yk.Substring(0, 150) + '...' }
         }
-        if (-not $yk -or $yk -match '^(?i)yok\.?$') { $yk = '-' }
+        # B4: bos/yer tutucu/tek gorevli aday tabloya girmez; 7 gunden eskiye uyari eklenir.
+        $dv = Get-BeyinDevamAdayi -YarimKalan $yk -Anahtar $son.Anahtar
+        if (-not $dv.Gecerli) { continue }
+        if ($dv.Uyari) { $yk = $yk + ' (UYARI: ' + $dv.Uyari + ')' }
         # Tablo hucresinde boru isareti hucreyi boler
         $yk = $yk -replace '\|', '/'
         [void]$sb.AppendLine('| ' + $ad + ' | ' + $son.Anahtar + ' [' + $son.Ajan + '] | ' + $yk + ' |')

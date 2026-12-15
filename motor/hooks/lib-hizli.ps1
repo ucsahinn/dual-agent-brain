@@ -1005,7 +1005,9 @@ function Get-BeyinSessionState {
             # istem yollari (Node/PS) ve kill-guard aktarim suzgecinde AYNI adi kullanir.
             $proje = ''
             if ($o.PSObject.Properties['proje'] -and $o.proje) { $proje = [string]$o.proje }
-            return @{
+            $projeKimlik = ''
+            if ($o.PSObject.Properties['projeKimlik'] -and $o.projeKimlik) { $projeKimlik = [string]$o.projeKimlik }
+            $sonuc = @{
                 proje       = $proje
                 start       = [int64]$o.start
                 prompts     = [int]$o.prompts
@@ -1022,6 +1024,9 @@ function Get-BeyinSessionState {
                 takimKart   = $takimKart
                 key         = $key
             }
+            # B2: yalniz doluysa eklenir (bos durumlarda eski JSON/parite birebir ayni kalir).
+            if ($projeKimlik) { $sonuc['projeKimlik'] = $projeKimlik }
+            return $sonuc
         } catch { }
     }
     return @{ proje = ''; start = 0; prompts = 0; cwd = ''; kavram = @(); agent = ''; pcSayi = 0; pcGun = ''; herdrPane = ''; seenHandoff = @(); handoffDamga = ''; pid = 0; takimRun = ''; takimKart = ''; key = $key }
@@ -1424,8 +1429,9 @@ function Set-BeyinSessionState {
     if ($State.ContainsKey('takimKart') -and $State['takimKart']) { $takimKart = [string]$State['takimKart'] }
     $proje = ''
     if ($State.ContainsKey('proje') -and $State['proje']) { $proje = [string]$State['proje'] }
-    $json = @{ proje = $proje; start = $State.start; prompts = $State.prompts; cwd = $State.cwd; kavram = $kavram; agent = $agent; pcSayi = $pcSayi; pcGun = $pcGun; herdrPane = $herdrPane; seenHandoff = $seenHandoff; handoffDamga = $handoffDamga; pid = $oturumPid; takimRun = $takimRun; takimKart = $takimKart } |
-            ConvertTo-Json -Compress
+    $json = @{ proje = $proje; start = $State.start; prompts = $State.prompts; cwd = $State.cwd; kavram = $kavram; agent = $agent; pcSayi = $pcSayi; pcGun = $pcGun; herdrPane = $herdrPane; seenHandoff = $seenHandoff; handoffDamga = $handoffDamga; pid = $oturumPid; takimRun = $takimRun; takimKart = $takimKart }
+    if ($State.ContainsKey('projeKimlik') -and $State['projeKimlik']) { $json['projeKimlik'] = [string]$State['projeKimlik'] }
+    $json = $json | ConvertTo-Json -Compress
     if ([IO.File]::Exists($f)) {
         try {
             if ([string]::Equals([IO.File]::ReadAllText($f, [Text.Encoding]::UTF8), $json, [StringComparison]::Ordinal)) { return }
@@ -1833,4 +1839,53 @@ function Write-BeyinText {
     } finally {
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     }
+}
+
+function Get-BeyinProjeKimlik {
+    # B2 (ECC continuous-learning-v2 Project Detection): proje kimligi git remote'undan. Klasor adi yalniz GOSTERIM ve
+    # yedektir (remote yoksa Kimlik bos). git SURECI ACILMAZ: .git\config dogrudan okunur (worktree: gitdir + commondir).
+    # Oturum basinda BIR KEZ hesaplanir (session-start oturum durumuna 'projeKimlik' yazar). Kimlik bilgisi (kullanici:token@)
+    # normalizasyonda atilir; hash'e ve ciktiya girmez.
+    param([string]$Path, [hashtable]$Paths)
+    $ad = ''
+    try { $ad = [string](Get-BeyinProjectLeaf -Path $Path -Paths $Paths) } catch { }
+    $bos = @{ Kimlik = ''; Ad = $ad }
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $bos }
+    try {
+        $dizin = $Path
+        $gitYol = ''
+        for ($i = 0; $i -lt 40 -and $dizin; $i++) {
+            $aday = Join-Path $dizin '.git'
+            if (Test-Path -LiteralPath $aday) { $gitYol = $aday; break }
+            $ust = Split-Path -Parent $dizin
+            if (-not $ust -or $ust -eq $dizin) { break }
+            $dizin = $ust
+        }
+        if (-not $gitYol) { return $bos }
+        $gitDizin = $gitYol
+        if (Test-Path -LiteralPath $gitYol -PathType Leaf) {
+            $ic = [IO.File]::ReadAllText($gitYol)
+            $m = [regex]::Match($ic, '(?m)^gitdir:\s*(.+?)\s*$')
+            if (-not $m.Success) { return $bos }
+            $gitDizin = $m.Groups[1].Value
+            if (-not [IO.Path]::IsPathRooted($gitDizin)) { $gitDizin = Join-Path $dizin $gitDizin }
+            $cd = Join-Path $gitDizin 'commondir'
+            if (Test-Path -LiteralPath $cd) { $gitDizin = [IO.Path]::GetFullPath((Join-Path $gitDizin ([IO.File]::ReadAllText($cd).Trim()))) }
+        }
+        $cfg = Join-Path $gitDizin 'config'
+        if (-not (Test-Path -LiteralPath $cfg)) { return $bos }
+        $ham = [IO.File]::ReadAllText($cfg)
+        $m = [regex]::Match($ham, '(?ms)^\[remote\s+"origin"\][^\[]*?^\s*url\s*=\s*(\S+)')
+        if (-not $m.Success) { return $bos }
+        $url = $m.Groups[1].Value.Trim()
+        # normalize: kimlik bilgisi at, sema at, scp bicimi (git@host:yol) -> host/yol, .git son eki at, kucuk harf
+        $url = $url -replace '^[A-Za-z][A-Za-z0-9+.-]*://', ''
+        $url = $url -replace '^[^@/]*@', ''
+        $url = $url -replace '^([^/:]+):(?!//)', '$1/'
+        $url = ($url -replace '\.git/?$', '').TrimEnd('/').ToLowerInvariant()
+        if (-not $url) { return $bos }
+        $h = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($url))
+        $hex = -join ($h[0..5] | ForEach-Object { $_.ToString('x2') })
+        return @{ Kimlik = "g-$hex"; Ad = $ad }
+    } catch { return $bos }
 }

@@ -120,6 +120,7 @@ async function main() {
       seenHandoff: Array.isArray(old.seenHandoff) ? old.seenHandoff : [],
       handoffDamga: String(old.handoffDamga || ''), pid: Number(old.pid) || 0,
       takimRun: String(old.takimRun || ''), takimKart: String(old.takimKart || ''),
+      ...(old.projeKimlik ? { projeKimlik: String(old.projeKimlik) } : {}),   // B2: oturum basinda yazilan kimlik korunur
     };
     if (handoffFiles.length > 0) {
       let latest = 0n;

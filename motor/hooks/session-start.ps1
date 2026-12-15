@@ -46,6 +46,9 @@ $ssPane  = [string]$env:HERDR_PANE_ID
 # ve kill-guard aktarim suzgeci ham klasor adi yerine bunu okur.
 $ssProje = ''
 try { $ssProje = [string](Get-BeyinProjectLeaf -Path $cwd -Paths $p) } catch { }
+# B2: proje kimligi (git remote hash) oturum basinda BIR KEZ; klasor adi gosterim/yedek olarak $ssProje'de kalir.
+$ssKimlik = ''
+try { $ssKimlik = [string](Get-BeyinProjeKimlik -Path $cwd -Paths $p).Kimlik } catch { }
 # TAKIM ISCISI (2026-10-12, takim modu): motor (AgentChef team-run.mjs) her Codex iscisini
 # AGENTCHEF_TEAM_RUN/_TASK ortamiyla acar. Isci modunda vault baglami yuklenmez (asagida),
 # toparlama atlanir (maliyet dongusu: 4 isci x 3 flush spawn'i), kart kimligi oturum
@@ -69,6 +72,7 @@ $stY = Update-BeyinSessionState -Paths $p -SessionId $hook.session_id -Degistir 
     if (-not $ssDevam) { $s.prompts = 0 }
     $s.cwd   = $ssCwd
     $s.proje = $ssProje
+    if ($ssKimlik) { $s.projeKimlik = $ssKimlik }
     $s.agent = $ssAgent
     # Herdr pane kimligi (plan #8): bekci bosta oturumu 'herdr pane close' ile gosterebilsin.
     if ($ssPane) { $s.herdrPane = $ssPane }

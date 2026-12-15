@@ -308,3 +308,82 @@ Describe 'beyin aktar dinle (2026-10-19): canli uyandirma - yeni aktarim 5 sn ic
         $dag | Should Match "Cagir 'aktar-dinle.ps1'"
     }
 }
+
+Describe 'B11 aktar govdesi argv disinda (-Dosya ve stdin)' {
+    function Invoke-AktarStdin([string]$Tv, [string]$Girdi, [string[]]$Arg) {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $powershell
+        $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
+        $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File ' + (& $q (Join-Path $Tv 'motor\scripts\aktar.ps1')) + ' -Vault ' + (& $q $Tv) + ' ' + (($Arg | ForEach-Object { & $q $_ }) -join ' ')
+        $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true; $psi.CreateNoWindow = $true
+        $psi.EnvironmentVariables['BEYIN_AGENT'] = 'codex'; $psi.EnvironmentVariables['BEYIN_VAULT'] = $Tv
+        $pr = [System.Diagnostics.Process]::Start($psi)
+        $b = (New-Object Text.UTF8Encoding $false).GetBytes($Girdi)
+        $pr.StandardInput.BaseStream.Write($b, 0, $b.Length); $pr.StandardInput.Close()
+        $o = $pr.StandardOutput.ReadToEnd(); $null = $pr.StandardError.ReadToEnd(); $pr.WaitForExit()
+        return @{ Kod = $pr.ExitCode; Metin = $o; Komut = $psi.Arguments }
+    }
+    It '-Dosya govdeyi dosyadan okur; govde komut satirinda yoktur' {
+        $tv = New-AktarVault
+        $f = Join-Path $tv 'govde.txt'
+        [IO.File]::WriteAllText($f, 'DOSYADAN-GELEN-GOVDE-123 devir notu')
+        $r = Invoke-Aktar $tv codex @('-Kime', 'claude', '-Dosya', $f)
+        $r.Kod | Should Be 0
+        $id = Id-Bul $r.Metin
+        $id | Should Not BeNullOrEmpty
+        $h = [IO.File]::ReadAllText((Join-Path $tv "motor\scripts\.state\handoff\$id.json"))
+        $h | Should Match 'DOSYADAN-GELEN-GOVDE-123'
+    }
+    It "-Stdin stdin'den okur; govde argv'de gorunmez" {
+        $tv = New-AktarVault
+        $r = Invoke-AktarStdin $tv 'STDIN-GOVDE-456 uzun devir' @('-Kime', 'claude', '-Stdin')
+        $r.Kod | Should Be 0
+        $r.Komut.Contains('STDIN-GOVDE-456') | Should Be $false
+        $id = Id-Bul $r.Metin
+        ([IO.File]::ReadAllText((Join-Path $tv "motor\scripts\.state\handoff\$id.json"))) | Should Match 'STDIN-GOVDE-456'
+    }
+    It "tek '-' degeri (yonlendirici & ile cagirir) stdin'den okur" {
+        $tv = New-AktarVault
+        $env:BEYIN_AGENT = 'codex'; $env:BEYIN_VAULT = $tv
+        try { $c = 'TIRE-GOVDE-789 devir' | & powershell -NoProfile -ExecutionPolicy Bypass -Command "& '$(Join-Path $tv 'motor\scripts\aktar.ps1')' -Vault '$tv' -Kime claude -" | Out-String }
+        finally { Remove-Item Env:BEYIN_AGENT, Env:BEYIN_VAULT -ErrorAction SilentlyContinue }
+        $id = Id-Bul $c
+        $id | Should Not BeNullOrEmpty
+        ([IO.File]::ReadAllText((Join-Path $tv "motor\scripts\.state\handoff\$id.json"))) | Should Match 'TIRE-GOVDE-789'
+    }
+    It 'hassas yol, olmayan dosya ve bos govde reddedilir (kayit olusmaz)' {
+        $tv = New-AktarVault
+        (Invoke-Aktar $tv codex @('-Kime', 'claude', '-Dosya', (Join-Path $env:USERPROFILE '.ssh\id_rsa'))).Kod | Should Be 2
+        (Invoke-Aktar $tv codex @('-Kime', 'claude', '-Dosya', (Join-Path $tv 'yok.txt'))).Kod | Should Be 2
+        $bos = Join-Path $tv 'bos.txt'; [IO.File]::WriteAllText($bos, '  ')
+        (Invoke-Aktar $tv codex @('-Kime', 'claude', '-Dosya', $bos)).Kod | Should Be 2
+        (Test-Path (Join-Path $tv 'motor\scripts\.state\handoff')) | Should Be $false
+    }
+}
+
+Describe 'R22 teslim token tam yuke baglanir' {
+    It 'ayni token + ayni yuk: cift kayit yok, ayni kimlik; yuk degisince token yeniden kullanilamaz' {
+        $tk = 'tok-' + 'ABCDEF123'   # gitleaks:allow (sahte teslim token)
+        $tv = New-AktarVault
+        $a = Invoke-Aktar $tv codex @('ilk yuk metni', '-Kime', 'claude', '-TeslimToken', $tk)
+        $a.Kod | Should Be 0
+        $id = Id-Bul $a.Metin
+        $id | Should Not BeNullOrEmpty
+        $b = Invoke-Aktar $tv codex @('ilk yuk metni', '-Kime', 'claude', '-TeslimToken', $tk)
+        $b.Kod | Should Be 0
+        $b.Metin | Should Match 'zaten kaydedilmis'
+        (Id-Bul $b.Metin) | Should Be $id
+        @(Get-ChildItem (Join-Path $tv 'motor\scripts\.state\handoff') -Filter '*.json').Count | Should Be 1
+        $c = Invoke-Aktar $tv codex @('DEGISEN yuk metni', '-Kime', 'claude', '-TeslimToken', $tk)
+        $c.Kod | Should Be 4
+        $c.Metin | Should Match 'baska bir yukle'
+        @(Get-ChildItem (Join-Path $tv 'motor\scripts\.state\handoff') -Filter '*.json').Count | Should Be 1
+    }
+    It 'gecersiz token reddedilir; tokensiz kullanim eskisi gibi her seferinde yeni kayit' {
+        $tv = New-AktarVault
+        (Invoke-Aktar $tv codex @('x yuk', '-Kime', 'claude', '-TeslimToken', 'kisa')).Kod | Should Be 4
+        (Invoke-Aktar $tv codex @('ayni yuk', '-Kime', 'claude')).Kod | Should Be 0
+        (Invoke-Aktar $tv codex @('ayni yuk', '-Kime', 'claude')).Kod | Should Be 0
+        @(Get-ChildItem (Join-Path $tv 'motor\scripts\.state\handoff') -Filter '*.json').Count | Should Be 2
+    }
+}

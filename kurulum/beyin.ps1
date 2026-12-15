@@ -146,6 +146,7 @@ BAKIM
   aktar [metin]    Ajanlar arasi aktarim: -Kime claude|codex ile soru/handoff kaydet (hedef ajanin yeni
                    oturumunda ve oturum icinde bir kez [Hafiza: Aktarim] blogu); -Tur soru|devir; argumansiz liste;
                    -Tamam <id> kapatir; -Hepsi kapalilar; -Isci TASK-x yalniz o takim iscisine (sema v3)
+                   -Dosya <yol> | -Stdin govdeyi dosyadan/stdin'den alir (argv'de gorunmez); -TeslimToken <token> ayni yuk icin idempotent yeniden deneme
                    -Bayat <gun> eski/acik adaylari kuru listeler; -Uygula ile kapatir
                    -Topla teslim edilmis/sahipsiz/bayat olanlari kurallarla toplar (kuru); -Uygula kapatir
                    -Olay <anahtar> ayni olay tekrarlarini birlestirir; -Gor <id> OKUNDU makbuzu yazar

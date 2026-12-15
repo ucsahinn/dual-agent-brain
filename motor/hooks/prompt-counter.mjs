@@ -136,8 +136,8 @@ async function main() {
     const synthetic = SYNTHETIC.some((s) => prompt.trimStart().slice(0, 300).toLowerCase().includes(s.toLowerCase()));
     const parts = [];
     if (state.prompts % 15 === 0) parts.push(REMINDER(state.prompts));
-    let retrievalOutcome = '';
     { const ch = contextHint(hook, sessionsDir, sid); if (ch) parts.push(ch); }   // B1
+    let retrievalOutcome = '';
     let retrievalReason = '';
     let retrievalPath = '';
     let candidateCount = 0;

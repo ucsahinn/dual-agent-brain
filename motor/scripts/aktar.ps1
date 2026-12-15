@@ -57,7 +57,13 @@ param(
     [string]$Gor = '',
     [string]$Durum = '',
     [string]$Kayit = '',
-    [string]$Olay = ''
+    [string]$Olay = '',
+    # B11 (HERMES-SETUP dersi): govde argv'de (surec listesi, kabuk gecmisi) gorunmesin. -Dosya <yol> dosyadan, Metin olarak '-' stdin'den okur.
+    [string]$Dosya = '',
+    # R22: teslim token'i tam yuke baglanir (ayni token+yuk = idempotent yeniden deneme; ayni token+degisen yuk = reddedilir).
+    [string]$TeslimToken = '',
+    # powershell -File ile yalniz '-' degeri verilemez (surec exit 2 ile biter); ayni islev icin -Stdin.
+    [switch]$Stdin
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -96,6 +102,25 @@ $gonderenIsci = ([string]$env:AGENTCHEF_TEAM_TASK).Trim().ToUpperInvariant()
 if ($gonderenIsci -cnotmatch '^TASK-\d+$') { $gonderenIsci = '' }
 $Isci = ([string]$Isci).Trim().ToUpperInvariant()
 if ($Isci -and $Isci -cnotmatch '^TASK-\d+$') { Hata "-Isci TASK-<sayi> olmali (verilen: '$Isci')" }
+
+# B11: govdeyi dosyadan ya da stdin'den al (komut satirinda gorunmez). Hassas yol (.ssh/.aws/.azure/.env/id_rsa/*.pem) REDDEDILIR.
+if ($Dosya -or $Stdin -or ([string]$Metin) -ceq '-') {
+    if ($Dosya -and ([string]$Metin) -and ([string]$Metin) -cne '-') { Hata '-Dosya ile metin birlikte verilemez.' }
+    $govde = ''
+    if ($Dosya) {
+        $dy = ''
+        try { $dy = [IO.Path]::GetFullPath($Dosya) } catch { Hata "-Dosya yolu cozulemedi: '$Dosya'" }
+        if ($dy -match '(?i)[\\/]\.(?:ssh|aws|azure)([\\/]|$)|(?:^|[\\/])\.env(?!\.(?:example|sample|template)$)[^\\/]*$|id_(?:rsa|dsa|ecdsa|ed25519)$|\.pem$') { Hata '-Dosya hassas bir yol; aktarima alinmaz.' }
+        if (-not (Test-Path -LiteralPath $dy -PathType Leaf)) { Hata "-Dosya bulunamadi: '$Dosya'" }
+        if ((Get-Item -LiteralPath $dy).Length -gt 1048576) { Hata '-Dosya 1 MB uzerinde.' }
+        $govde = [IO.File]::ReadAllText($dy, [Text.Encoding]::UTF8)
+    } else {
+        try { $girdi = New-Object IO.StreamReader([Console]::OpenStandardInput(), (New-Object Text.UTF8Encoding $false)); $govde = $girdi.ReadToEnd() } catch { Hata 'stdin okunamadi.' }
+    }
+    $govde = $govde.TrimStart([char]0xFEFF).Trim()
+    if (-not $govde) { Hata 'aktarim govdesi bos (dosya/stdin).' }
+    $Metin = $govde
+}
 
 # YARDIM (2026-11-30): 'beyin aktar --help' metin sanilip aktarim olarak kaydediliyordu (4 bos kayit olculdu).
 if (([string]$Metin).Trim() -match '^(-{1,2}|/)(help|h|\?|yardim)$') {
@@ -294,7 +319,9 @@ if ($tur -eq 'devir' -and $kime -ne $ajan) {
 }
 $sonuc = Add-BeyinHandoff -Paths $p -Metin $Metin -Kime $kime -Kanit $Kanit -Kapsam $Kapsam -Risk $Risk -Sonraki $Sonraki `
     -Proje $proje -Kind $tur -FromAgent $ajan -FromSession $gonderenOturum -HedefProje $Hedef `
-    -ToWorker $Isci -ToSession ([string]$Oturum) -FromWorker $gonderenIsci -Ref $Olay
+    -ToWorker $Isci -ToSession ([string]$Oturum) -FromWorker $gonderenIsci -Ref $Olay -TeslimToken $TeslimToken
+if ($sonuc.Kod -eq 'TEKRAR') { Yaz "Aktarim zaten kaydedilmis (ayni token + ayni yuk): $($sonuc.Id) - cift kayit olusturulmadi." 'Yellow'; exit 0 }
+if ($sonuc.Kod -in @('TOKEN_CAKISMA', 'TOKEN_GECERSIZ')) { Hata $sonuc.Hata 4 }
 if ($sonuc.Kod -eq 'BOS') { Hata 'bos soru/handoff metni' }
 if ($sonuc.Kod -eq 'REDAKSIYON_DUSTU') {
     Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'AKTAR_REDAKSIYON_DUSTU' -Note $sonuc.Hata

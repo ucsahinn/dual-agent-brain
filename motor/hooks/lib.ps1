@@ -4262,7 +4262,7 @@ function Add-BeyinHandoff {
     param([hashtable]$Paths, [string]$Metin, [string]$Kime, [string]$Kanit = '', [string]$Kapsam = '', [string]$Risk = '',
           [string]$Sonraki = '', [string]$Proje = '', [string]$Kind = 'soru', [string]$Ref = '', [string]$Coordinator = '',
           [string]$FromAgent = '', [string]$FromSession = '', [switch]$GorunumYok, [string]$HedefProje = '',
-          [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '',
+          [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$TeslimToken = '',
           [ValidateSet('submitted','working','input-required','completed','failed','canceled')][string]$A2aStatus = 'submitted')
     $handoffArgs = @{}; foreach ($key in $PSBoundParameters.Keys) { $handoffArgs[$key] = $PSBoundParameters[$key] }
     New-Item -ItemType Directory -Force -Path $Paths.Handoff | Out-Null
@@ -4277,7 +4277,7 @@ function Add-BeyinHandoffCore {
     param([hashtable]$Paths, [string]$Metin, [string]$Kime, [string]$Kanit = '', [string]$Kapsam = '', [string]$Risk = '',
           [string]$Sonraki = '', [string]$Proje = '', [string]$Kind = 'soru', [string]$Ref = '', [string]$Coordinator = '',
           [string]$FromAgent = '', [string]$FromSession = '', [switch]$GorunumYok, [string]$HedefProje = '',
-          [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$A2aStatus = 'submitted')
+          [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$A2aStatus = 'submitted', [string]$TeslimToken = '')
     $r = @{ Ok = $false; Id = ''; Hata = ''; Kod = ''; Maske = 0 }
     $kisalt = { param([string]$T, [int]$Max) $t = ([string]$T -replace '\s+', ' ').Trim(); if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max - 3) + '...' }; $t }
     # HEDEF DOGRULAMASI (2026-10-07): claude|codex disinda bir hedefe yazilan aktarimi hic
@@ -4319,6 +4319,19 @@ function Add-BeyinHandoffCore {
         $alanlar[$ad] = (& $kisalt $deger $sinir[$ad])
     }
     if (-not $alanlar.question) { $r.Kod = 'BOS'; $r.Hata = 'bos soru/handoff metni'; return $r }
+    # R22: teslim token'i TAM YUKE baglanir. Ayni token + ayni yuk = kaybolan yanitin yeniden denemesi (cift kayit yok,
+    # mevcut kimlik doner); ayni token + degisen yuk = yeniden KULLANILAMAZ (TOKEN_CAKISMA).
+    $yukHash = ''
+    if ($TeslimToken) {
+        if ($TeslimToken -cnotmatch '^[A-Za-z0-9._-]{8,80}$') { $r.Kod = 'TOKEN_GECERSIZ'; $r.Hata = 'teslim token 8-80 karakter [A-Za-z0-9._-] olmali'; return $r }
+        $yukDizesi = (@($Kime, $Kind, $Ref, $HedefProje, $ToWorker, $ToSession, $alanlar.question, $alanlar.evidence, $alanlar.scope, $alanlar.risk, $alanlar.next) -join [char]0x1f)
+        $yukHash = (-join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($yukDizesi)) | ForEach-Object { $_.ToString('x2') }))
+        $onceki = @(Get-BeyinHandoffListe -Paths $Paths -Hepsi | Where-Object { [string]$_.teslimToken -ceq $TeslimToken } | Select-Object -First 1)
+        if ($onceki.Count) {
+            if ([string]$onceki[0].yukHash -ceq $yukHash) { $r.Ok = $true; $r.Id = [string]$onceki[0].id; $r.Kod = 'TEKRAR'; return $r }
+            $r.Kod = 'TOKEN_CAKISMA'; $r.Hata = "teslim token baska bir yukle zaten kullanildi ($($onceki[0].id)); yuk degistiyse yeni token kullan"; return $r
+        }
+    }
     # Ref is the producer's event identity. Distinct states and recipients never merge.
     if ($Ref) {
         $existing = @(Get-BeyinHandoffListe -Paths $Paths -Hepsi | Where-Object {
@@ -4346,6 +4359,7 @@ function Add-BeyinHandoffCore {
         question = $alanlar.question; evidence = $alanlar.evidence; scope = $alanlar.scope; risk = $alanlar.risk; next = $alanlar.next
         status = 'acik'; a2aStatus = $A2aStatus; occurrences = 1; doneBy = ''; doneTs = ''
     }
+    if ($TeslimToken) { $kayit['teslimToken'] = $TeslimToken; $kayit['yukHash'] = $yukHash }
     $yaz = Set-BeyinHandoff -Paths $Paths -Kayit $kayit
     if (-not $yaz.Ok) { $r.Kod = 'YAZILAMADI'; $r.Hata = $yaz.Hata; return $r }
     $geri = Get-BeyinHandoff -Paths $Paths -Id $id

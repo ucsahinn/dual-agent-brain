@@ -5,13 +5,16 @@
 #    alt surec kabuk acamaz ya da ag erisemez.
 #  - Bitis kaydi: islem bitince Set-BeyinGozlemBitti <dosya>.bitti dosyasini (sha256 + sonuc) yazar; Move-BeyinGozlemArsiv bitis
 #    kaydi, eslesen hash ve basarili sonuc yoksa arsivlemez (yari islenmis gozlem kaybolmasin).
-# NOT: --setting-sources "" bos degeri CLI'nin kabulune baglidir (claude --help: virgullu liste); canli dogrulama icin
-#      `beyin doktor` claude sondasi kullanilmali. Bu islev yalniz arguman dizesini uretir, claude calistirmaz.
+# DOGRULAMA (claude 2.1.347, salt-okunur: oturum acilmadi): `claude --setting-sources "" --version` hata VERMEZ (gecersiz deger,
+#      orn. 'bogus', "Invalid setting source" ile reddedilir) -> bos deger sozdizimi olarak KABUL EDILIR; ancak bos listenin "hicbir kaynak"
+#      anlamina geldigi oturum acmadan KANITLANAMAZ. Bu yuzden `--restricted` da eklenir (belgeli: Bash/PowerShell/WebFetch kalkar, kullanici/proje/
+#      yerel ayar dosyalari yok sayilir, dosya araclari calisma dizinine kilitlenir). Eski CLI `--restricted` bilmiyorsa komut HATA verir (kapali basarisizlik).
+# Bu islev yalniz arguman dizesini uretir, claude calistirmaz.
 
 function Get-BeyinGozlemClaudeArgs {
     param([string]$Model = 'haiku')
     if ($Model -notmatch '^[A-Za-z0-9._:-]{1,64}$') { throw "gecersiz model adi: $Model" }
-    return ('-p --model ' + $Model + ' --strict-mcp-config --tools "Read,Write" --setting-sources "" --disable-slash-commands --no-session-persistence')
+    return ('-p --model ' + $Model + ' --restricted --strict-mcp-config --tools "Read,Write" --setting-sources "" --disable-slash-commands --no-session-persistence')
 }
 
 function Get-GozlemHash([string]$Yol) {

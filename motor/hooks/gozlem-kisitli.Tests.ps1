@@ -4,6 +4,7 @@ Describe 'Get-BeyinGozlemClaudeArgs (B10)' {
     $a = Get-BeyinGozlemClaudeArgs -Model 'haiku'
     It 'yalniz Read ve Write araclari; MCP sikidir; ayar kaynaklari bos; oturum kaydi yok' {
         $a | Should Match '--tools "Read,Write"'
+        $a | Should Match '--restricted'
         $a | Should Match '--strict-mcp-config'
         $a | Should Match '--setting-sources ""'
         $a | Should Match '--no-session-persistence'

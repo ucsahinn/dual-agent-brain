@@ -1365,13 +1365,13 @@ function Set-BeyinHandoff {
         if (-not (Test-Path -LiteralPath $f) -and (Test-Path -LiteralPath $archived)) { $f = $archived }
         Write-BeyinText -Path $f -Text (ConvertTo-Json -InputObject $Kayit -Depth 4 -Compress)
         if (-not (Test-Path -LiteralPath $f)) { return @{ Ok = $false; Hata = 'dosya olusmadi' } }
+        # B8: aktarim olayi hash zincirine (best-effort; zincir yazilamazsa aktarim etkilenmez). Metin zincire GIRMEZ, yalniz kimlik/durum.
+        try { if ($Paths.Vault -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) { [void](Add-BeyinZincirKaydi -Vault $Paths.Vault -Tur 'aktar' -Olay ('kayit-' + [string]$Kayit.status) -Se 'SE2' -Veri @{ id = [string]$Kayit.id; durum = [string]$Kayit.status; kime = [string]$Kayit.to }) } } catch { }
         return @{ Ok = $true; Hata = '' }
     } catch { return @{ Ok = $false; Hata = $_.Exception.Message } }
 }
 
 function Set-BeyinHandoffState {
-        # B8: aktarim olayi hash zincirine (best-effort; zincir yazilamazsa aktarim etkilenmez). Metin zincire GIRMEZ, yalniz kimlik/durum.
-        try { if ($Paths.Vault -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) { [void](Add-BeyinZincirKaydi -Vault $Paths.Vault -Tur 'aktar' -Olay ('kayit-' + [string]$Kayit.status) -Se 'SE2' -Veri @{ id = [string]$Kayit.id; durum = [string]$Kayit.status; kime = [string]$Kayit.to }) } } catch { }
     param([hashtable]$Paths, [string]$Id,
           [ValidateSet('submitted','working','input-required','completed','failed','canceled')][string]$State,
           [string]$Agent = '', [string]$DoneBy = '')

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { REMINDER, SYNTHETIC, appendReceipt, getConcepts, handoffContext, projectLeaf, rankConcepts, rankVectorConcepts, redact, releaseClaims, removeStaleLock, terms, withFileLock } from './prompt-counter-native.mjs';
+import { REMINDER, SYNTHETIC, appendReceipt, contextHint, getConcepts, handoffContext, projectLeaf, rankConcepts, rankVectorConcepts, redact, releaseClaims, removeStaleLock, terms, withFileLock } from './prompt-counter-native.mjs';
 
 // Native fast path for ordinary prompts. Complex paths remain on the established
 // PowerShell implementation until their shared library contracts are ported.
@@ -136,6 +136,7 @@ async function main() {
     const parts = [];
     if (state.prompts % 15 === 0) parts.push(REMINDER(state.prompts));
     let retrievalOutcome = '';
+    { const ch = contextHint(hook, sessionsDir, sid); if (ch) parts.push(ch); }   // B1
     let retrievalReason = '';
     let retrievalPath = '';
     let candidateCount = 0;

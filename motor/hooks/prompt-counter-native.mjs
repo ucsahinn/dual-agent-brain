@@ -319,3 +319,45 @@ export function handoffContext(vault, hook, state, isTeam) {
   const ctx=[genelSatir,shown.length?block:''].filter(Boolean).join('\n\n');
   return {context:ctx,blockShown:shown.length>0,seen:shown.length?[...new Set([...(state.seenHandoff||[]),...rows.map(x=>x.id)])]:null,stamp,claimed:shown,genel,delivered};
 }
+
+// B1 (ECC suggest-compact / transcript-context): baglam doluluk ipucu. Transkriptin YALNIZ son ~64 KB'i okunur
+// (zaten calisan Node surecinde; PowerShell yok). %75-90: kararlari kaydet; %90+: beyin aktar ile devir.
+export const TAIL_BYTES = 65536;
+export function lastUsageTokens(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const start = Math.max(0, size - TAIL_BYTES);
+    const buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    let satirlar = buf.toString('utf8').split(/\r?\n/);
+    if (start > 0) satirlar = satirlar.slice(1);            // kesilen ilk satir yarimdir
+    for (let i = satirlar.length - 1; i >= 0; i--) {
+      const l = satirlar[i]; if (!l || l.indexOf('"usage"') < 0) continue;
+      let o; try { o = JSON.parse(l); } catch { continue; }
+      const u = (o && o.message && o.message.usage) || (o && o.usage);
+      if (!u) continue;
+      const n = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0);
+      if (n > 0) return n;
+    }
+    return null;
+  } catch { return null; } finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch {} } }
+}
+export function contextHint(hook, sessionsDir, sid, pencere = Number(process.env.BEYIN_CONTEXT_PENCERE) || 200000) {
+  try {
+    const t = hook && hook.transcript_path; if (!t) return '';
+    const n = lastUsageTokens(String(t)); if (n === null) return '';
+    const oran = n / (n > pencere ? 1000000 : pencere);      // pencereyi asan kullanim 1M baglamli oturumdur
+    const seviye = oran >= 0.9 ? 2 : oran >= 0.75 ? 1 : 0;
+    if (!seviye) return '';
+    const isaret = path.join(sessionsDir, String(sid).replace(/[^A-Za-z0-9_-]/g, '') + '.ctx');
+    let eski = 0; try { eski = Number(fs.readFileSync(isaret, 'utf8')) || 0; } catch {}
+    if (seviye <= eski) return '';
+    try { fs.mkdirSync(sessionsDir, { recursive: true }); fs.writeFileSync(isaret, String(seviye)); } catch {}
+    const yuzde = Math.round(oran * 100);
+    return seviye === 2
+      ? `[Hafiza: baglam ~%${yuzde} dolu. Is yarida kalacaksa simdi beyin aktar ile devir yaz (yeni oturum kaldigi yerden alir).]`
+      : `[Hafiza: baglam ~%${yuzde} dolu. Onemli kararlari kaydetmeyi dusun (beyin niyet / not); sikistirma yaklasiyor.]`;
+  } catch { return ''; }
+}

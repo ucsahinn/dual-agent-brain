@@ -215,10 +215,12 @@ if (-not $Bolum -or $Bolum -eq 'gunluk') {
     # Eslesme BLOK duzeyinde (### Oturum basligindan bir sonrakine): cok kelimeli sorgu tek
     # satirda nadiren tutar. Gosterilen satir, blokta ilk terimi iceren ilk satirdir.
     $isabet = New-Object System.Collections.Generic.List[object]
+    $script:gunlukOkunamayan = 0
     $ilkTerim = $terimler[0]
     foreach ($f in @($dosyalar | Sort-Object -Property Name -Descending)) {
         if ($isabet.Count -ge $EnFazla) { break }
-        $satirlar = [IO.File]::ReadAllLines($f.FullName)
+        # B9: okunamayan dosya sessizce atlanmaz; sayilir ve sonuc "yok" yerine INCOMPLETE olarak bildirilir.
+        try { $satirlar = [IO.File]::ReadAllLines($f.FullName) } catch { $script:gunlukOkunamayan++; continue }
         $bloklar = New-Object System.Collections.Generic.List[int]
         $bloklar.Add(0)
         for ($i = 0; $i -lt $satirlar.Length; $i++) { if ($i -gt 0 -and $satirlar[$i] -match '^#{2,3} ') { $bloklar.Add($i) } }
@@ -235,6 +237,12 @@ if (-not $Bolum -or $Bolum -eq 'gunluk') {
         }
     }
     $sonuc['gunluk'] = [object[]]$isabet.ToArray()
+    $sonuc['gunlukTarama'] = $(if ($script:gunlukOkunamayan -gt 0) { "INCOMPLETE ($($script:gunlukOkunamayan) dosya okunamadi)" } else { 'TAM' })
+}
+# B9: guvenilmeyen oturum karantinasi (trust: unreviewed). Tarama eksikse "yok" DEGIL INCOMPLETE.
+if ((-not $Bolum -or $Bolum -eq 'gunluk') -and (Get-Command Get-BeyinKarantinaTara -ErrorAction SilentlyContinue)) {
+    $kt = Get-BeyinKarantinaTara -Vault $Vault
+    $sonuc['karantina'] = $(if ($kt.Durum -eq 'INCOMPLETE') { "INCOMPLETE ($($kt.Okunamayan) dosya okunamadi)" } elseif ($kt.Durum -eq 'VAR') { "$($kt.Sayi) onaysiz (trust: unreviewed) kayit: 86-compiled\karantina; ruya onayi olmadan kalici hafiza degildir" } else { 'YOK' })
 }
 $sonuc['ms'] = [int]$sw.ElapsedMilliseconds
 $safeSonuc = MaskeleNesne ([pscustomobject]$sonuc)
@@ -261,6 +269,8 @@ if (-not $Bolum -or $Bolum -eq 'gunluk') {
     Write-Output ''
     Write-Output "Gunluk isabetleri ($(@($safeSonuc.gunluk).Count)):"
     foreach ($g in $safeSonuc.gunluk) { Write-Output ("  {0}:{1}  [{2}]  {3}" -f $g.gun, $g.satir, $g.blok, $g.metin) }
+    if ($safeSonuc.gunlukTarama -and $safeSonuc.gunlukTarama -ne 'TAM') { Write-Output "  Gunluk taramasi: $($safeSonuc.gunlukTarama) - sonuc eksik olabilir, 'yok' sayma." }
+    if ($safeSonuc.karantina) { Write-Output "  Karantina: $($safeSonuc.karantina)" }
 }
 Write-Output ''
 Write-Output 'Tam metin: beyin ara -Id <id>   (gunluk satiri icin dosyayi o satirdan oku: 85-daylogs\<gun>.md)'

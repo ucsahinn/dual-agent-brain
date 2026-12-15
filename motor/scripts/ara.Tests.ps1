@@ -129,4 +129,23 @@ Describe 'beyin ara' {
         $disp | Should Match "\{ \`$_ -in @\('ara', 'search'\) \}"
         $disp | Should Match "Cagir 'ara\.ps1'"
     }
+
+    It 'B9: okunamayan gunluk dosyasi varken sonuc INCOMPLETE bildirilir; karantina kayitlari etiketli gorunur' {
+        $v = New-AraFixture
+        Copy-Item -LiteralPath (Join-Path $root 'motor\hooks\hafiza-karantina.ps1') -Destination (Join-Path $v 'motor\hooks\hafiza-karantina.ps1')
+        $kd = Join-Path $v '86-compiled\karantina'; New-Item -ItemType Directory -Force $kd | Out-Null
+        [IO.File]::WriteAllText((Join-Path $kd '2026-12.md'), "`n---`ntrust: unreviewed`n---`nweb notu`n")
+        $r0 = Invoke-Ara $v @('-Sorgu', 'zaman asimi ollama')
+        $r0.Metin | Should Match 'onaysiz \(trust: unreviewed\)'
+        $r0.Metin | Should Not Match 'INCOMPLETE'
+        $kilit = Join-Path $v '85-daylogs\2026-12-02.md'
+        [IO.File]::WriteAllText($kilit, "# Gunluk Log 2026-12-02`n")
+        $fs = [IO.File]::Open($kilit, 'Open', 'Read', 'None')
+        try {
+            $r = Invoke-Ara $v @('-Sorgu', 'zaman asimi ollama')
+            $r.Metin | Should Match 'Gunluk taramasi: INCOMPLETE \(1 dosya okunamadi\)'
+            $j = (Invoke-Ara $v @('-Sorgu', 'zaman asimi ollama', '-Json')).Metin | ConvertFrom-Json
+            $j.gunlukTarama | Should Match '^INCOMPLETE'
+        } finally { $fs.Dispose() }
+    }
 }

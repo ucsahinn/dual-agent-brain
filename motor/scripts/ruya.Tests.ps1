@@ -60,6 +60,19 @@ Describe 'beyin ruya' {
             (Invoke-Ruya @('-Proje', 'demo')).Metin | Should Match 'oturum yok'
         }
 
+        It 'B3: -Dogrula sinyal-eylem bicimi, terfi ve zorunlu "Ise yaramayanlar" bolumunu denetler' {
+            $iyi = Join-Path $kok 'iyi.md'
+            [IO.File]::WriteAllText($iyi, "# Ruya`n## Oneriler`n### 1. [kural adayi] [yuksek] x`n- Islem: ekle`n- Sinyal-eylem: Bir dahaki sefere testler kirmizi gorursem once git diff bakarim`n- Proje-sayisi: 2`n- Kayit yeri: global`n### 2. [ogrenim] [orta] y`n- Islem: noop`n## Ise yaramayanlar ve nedeni`n- eski kural: tek oturumdu`n## Acik isler`n")
+            (Invoke-Ruya @('-Dogrula', $iyi)).Kod | Should Be 0
+            $kotu = Join-Path $kok 'kotu.md'
+            [IO.File]::WriteAllText($kotu, "# Ruya`n### 1. [kural adayi] [yuksek] x`n- Islem: ekle`n- Proje-sayisi: 3`n## Acik isler`n")
+            $r = Invoke-Ruya @('-Dogrula', $kotu)
+            $r.Kod | Should Be 5
+            $r.Metin | Should Match 'Sinyal-eylem'
+            $r.Metin | Should Match 'global'
+            $r.Metin | Should Match 'Ise yaramayanlar'
+        }
+
         It 'isaretsiz klasoru silmez' {
             $yabanci = Join-Path $kok 'yabanci'
             New-Item -ItemType Directory -Path $yabanci | Out-Null

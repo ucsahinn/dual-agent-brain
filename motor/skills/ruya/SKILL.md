@@ -47,6 +47,13 @@ Sen ruya ajanisin. Once oku: `80-memory/rules.md`, `80-memory/decisions.md`,
 Her bulgu icin vault'ta zaten kayitli mi diye bak (`beyin ara "<sorgu>"`, ilgili notu ac).
 Reddedilenlerdeki bir oneriyi tekrar getirme.
 
+**Bicim kurallari (B3, 2026-12-15):**
+- Her kural adayi/ogrenim onerisi `- Sinyal-eylem: Bir dahaki sefere <gozlenebilir sinyal> gorursem <somut eylem>` satiri tasir (gerekce degil, tetik + eylem). Ayni kok nedene bagli birden cok duzeltme TEK onerede birlestirilir.
+- **Geri alma kanittir:** kullanici Claude'un yaptigi bir duzenlemeyi geri aldiysa (revert, "bunu kaldir", elle duzeltme) bu, acik bir duzeltme sozu kadar guclu kanit sayilir; alintiya geri almayi yaz.
+- **Projeler arasi terfi:** ayni oneri 2+ projede goruldu ise `- Proje-sayisi: N` ve `- Kayit yeri: global` yaz (global kural/`80-memory/rules.md`); tek projede gorulen proje notuna gider. Emin degilsen global'e onerme.
+- Her oneri `Zaten kapsaniyor` ya da `Fazla ozel` ise `noop` ile ele (sayiya girmez, nedenini yaz).
+- **`## Ise yaramayanlar ve nedeni` bolumu ZORUNLU:** denenen ama ise yaramayan yaklasimlar ve neden (`- <ne>: <neden>`). Bos birakma; gercekten yoksa "- yok: bu kosuda reddedilen/basarisiz yaklasim gorulmedi" yaz. Kapatmadan once `beyin ruya -Dogrula <not>` calistir.
+
 Bes tur oneri:
 1. **kural adayi:** ayni duzeltme ya da tercih en az iki ayri oturumda. Iki alinti + iki oturum kimligi. Hedef: `80-memory/rules.md` (kural + neden).
 2. **eskiyen bilgi:** bir notta yazan olgu daha yeni bir oturumla celisiyor. Eski satir, yeni bilgi, kaynak oturum.

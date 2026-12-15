@@ -23,6 +23,7 @@ param(
     [string]$Proje = '',
     [string]$Kapat = '',
     [string]$Temizle = '',
+    [string]$Dogrula = '',
     [int]$Gun = 7,
     [int]$EnFazlaKarakter = 300000,
     [switch]$Json
@@ -85,6 +86,31 @@ function Remove-RuyaKosu([string]$Dizin) {
     }
     Remove-Item -LiteralPath $Dizin -Force
     return @{ Bilgi = $bilgi; Kalan = 0 }
+}
+
+# --- -Dogrula (B3) --------------------------------------------------------
+# Doldurulmus inceleme notunu bicim kurallarina karsi denetler (model cagirmaz, yazmaz):
+#  - noop olmayan her oneri "Sinyal-eylem: Bir dahaki sefere <sinyal> gorursem <eylem>" satiri tasir;
+#  - "## Ise yaramayanlar ve nedeni" bolumu ZORUNLU ve bos olamaz (en az bir "- ... : neden" maddesi);
+#  - 2+ projede gorulen oneri "Kayit yeri: global" ile terfi edilmeli (Proje-sayisi >= 2 ise "Kayit yeri: global" yoksa uyari).
+if ($Dogrula) {
+    if (-not (Test-Path -LiteralPath $Dogrula)) { Write-Output "HATA: not yok: '$Dogrula'"; exit 2 }
+    $nt = [IO.File]::ReadAllText($Dogrula)
+    $sorun = New-Object System.Collections.Generic.List[string]
+    $bloklar = [regex]::Split($nt, '(?m)^(?=### \d+\.)')
+    foreach ($b in $bloklar) {
+        if ($b -notmatch '^### (\d+)\.') { continue }
+        $no = $Matches[1]
+        if ($b -match '(?mi)^- Islem:\s*noop\b') { continue }
+        if ($b -notmatch '(?mi)^- Sinyal-eylem:\s*Bir dahaki sefere .+ g[o\u00F6]rursem .+') { $sorun.Add("oneri $no : 'Sinyal-eylem: Bir dahaki sefere <sinyal> gorursem <eylem>' satiri yok") }
+        if ($b -match '(?mi)^- Proje-sayisi:\s*([2-9]|\d{2,})' -and $b -notmatch '(?mi)^- Kayit yeri:\s*global') { $sorun.Add("oneri $no : 2+ projede goruldu ama 'Kayit yeri: global' (terfi) yok") }
+    }
+    $ym = [regex]::Match($nt, '(?ms)^## Ise yaramayanlar ve nedeni\s*$(.*?)(?=^## |\z)')
+    if (-not $ym.Success) { $sorun.Add("'## Ise yaramayanlar ve nedeni' bolumu yok (zorunlu)") }
+    elseif ($ym.Groups[1].Value -notmatch '(?m)^- \S.*:\s*\S') { $sorun.Add("'Ise yaramayanlar ve nedeni' bos: en az bir '- <ne>: <neden>' maddesi gerekli") }
+    if ($sorun.Count -eq 0) { Write-Output 'ruya: not bicimi DOGRU'; exit 0 }
+    foreach ($s in $sorun) { Write-Output "ruya: $s" }
+    exit 5
 }
 
 # --- -Temizle / -Kapat ------------------------------------------------------
@@ -158,7 +184,7 @@ $tarih = $baslangic.ToString('yyyy-MM-dd', $inv)
 $taban = "$tarih-$(Get-RuyaGuvenliAd $Proje)"
 $notYol = Join-Path $notDizin "$taban.md"; $n = 2
 while (Test-Path -LiteralPath $notYol) { $notYol = Join-Path $notDizin "$taban-$n.md"; $n++ }
-Write-BeyinText -Path $notYol -Text ("# Ruya $tarih - $Proje`n`nKapsam: $($sonra.ToString('yyyy-MM-dd HH:mm', $inv)) sonrasi, $($oturumlar.Count) oturum. (ruya skill'i dolduracak)`n")
+Write-BeyinText -Path $notYol -Text ("# Ruya $tarih - $Proje`n`nKapsam: $($sonra.ToString('yyyy-MM-dd HH:mm', $inv)) sonrasi, $($oturumlar.Count) oturum. (ruya skill'i dolduracak)`n`n## Ise yaramayanlar ve nedeni`n(zorunlu: skill doldurur; bos birakilirsa beyin ruya -Dogrula uyarir)`n")
 
 $bilgi = [ordered]@{ proje = $Proje; baslangic = $baslangic.ToString('o', $inv); oturum = $oturumlar.Count; not = $notYol }
 [IO.File]::WriteAllText((Join-Path $kosu $ISARET), ($bilgi | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))

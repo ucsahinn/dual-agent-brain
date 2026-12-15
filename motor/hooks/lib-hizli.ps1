@@ -1891,3 +1891,45 @@ function Get-BeyinProjeKimlik {
         return @{ Kimlik = "g-$hex"; Ad = $ad }
     } catch { return $bos }
 }
+
+# B1 (PowerShell yedek yolu; Node yolunun birebir esi: prompt-counter-native.mjs contextHint). Transkriptin YALNIZ son 64 KB'i okunur.
+# %75-90: kararlari kaydet; %90+: beyin aktar. Seviye basina oturumda bir kez (sessions\<sid>.ctx - Node ile AYNI isaret dosyasi).
+function Get-BeyinBaglamIpucu {
+    param([hashtable]$Paths, [string]$TranscriptPath, [string]$SessionId, [long]$Pencere = 0)
+    try {
+        if (-not $TranscriptPath -or -not (Test-Path -LiteralPath $TranscriptPath -PathType Leaf)) { return '' }
+        if ($Pencere -le 0) { $Pencere = 200000; try { if ([long]$env:BEYIN_CONTEXT_PENCERE -gt 0) { $Pencere = [long]$env:BEYIN_CONTEXT_PENCERE } } catch { } }
+        $fs = [IO.File]::Open($TranscriptPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $boyut = $fs.Length; $bas = [Math]::Max(0, $boyut - 65536)
+            [void]$fs.Seek($bas, [IO.SeekOrigin]::Begin)
+            $buf = New-Object byte[] ($boyut - $bas)
+            $oku = 0; while ($oku -lt $buf.Length) { $n = $fs.Read($buf, $oku, $buf.Length - $oku); if ($n -le 0) { break }; $oku += $n }
+        } finally { $fs.Dispose() }
+        $satirlar = [Text.Encoding]::UTF8.GetString($buf, 0, $oku) -split "\r?\n"
+        if ($bas -gt 0 -and $satirlar.Count -gt 0) { $satirlar = $satirlar[1..($satirlar.Count - 1)] }   # kesilen ilk satir yarim
+        $toplam = $null
+        for ($i = $satirlar.Count - 1; $i -ge 0; $i--) {
+            $l = $satirlar[$i]
+            if (-not $l -or $l.IndexOf('"usage"', [StringComparison]::Ordinal) -lt 0) { continue }
+            $o = $null; try { $o = ConvertFrom-Json -InputObject $l } catch { continue }
+            $u = $null
+            if ($o.message -and $o.message.usage) { $u = $o.message.usage } elseif ($o.usage) { $u = $o.usage }
+            if (-not $u) { continue }
+            $t = [long]$u.input_tokens + [long]$u.cache_read_input_tokens + [long]$u.cache_creation_input_tokens
+            if ($t -gt 0) { $toplam = $t; break }
+        }
+        if ($null -eq $toplam) { return '' }
+        $oran = [double]$toplam / $(if ($toplam -gt $Pencere) { 1000000.0 } else { [double]$Pencere })
+        $seviye = $(if ($oran -ge 0.9) { 2 } elseif ($oran -ge 0.75) { 1 } else { 0 })
+        if ($seviye -eq 0) { return '' }
+        $sid = ([string]$SessionId) -replace '[^A-Za-z0-9_-]', ''
+        $isaret = Join-Path $Paths.Sessions ($sid + '.ctx')
+        $eski = 0; try { $eski = [int]([IO.File]::ReadAllText($isaret).Trim()) } catch { }
+        if ($seviye -le $eski) { return '' }
+        try { New-Item -ItemType Directory -Force -Path $Paths.Sessions | Out-Null; [IO.File]::WriteAllText($isaret, [string]$seviye) } catch { }
+        $yuzde = [int][Math]::Round($oran * 100, [MidpointRounding]::AwayFromZero)
+        if ($seviye -eq 2) { return "[Hafiza: baglam ~%$yuzde dolu. Is yarida kalacaksa simdi beyin aktar ile devir yaz (yeni oturum kaldigi yerden alir).]" }
+        return "[Hafiza: baglam ~%$yuzde dolu. Onemli kararlari kaydetmeyi dusun (beyin niyet / not); sikistirma yaklasiyor.]"
+    } catch { return '' }
+}

@@ -1,4 +1,4 @@
-# hafiza-karantina.ps1 - Guvenilmeyen oturum hafiza karantinasi (ECC G12 + B7 + B9).
+﻿# hafiza-karantina.ps1 - Guvenilmeyen oturum hafiza karantinasi (ECC G12 + B7 + B9).
 #
 # NEDEN (the-security-guide "Memory"): web, e-posta ya da dis repo ile calisan bir oturumun yazdiklari
 # kalici hafizaya (80-memory, 40-knowledge) dogrudan giremez. Bu modul onlari makine bolgesine

@@ -1,4 +1,4 @@
-# dis-yazma.Tests.ps1 - R23 (Beyin): dis yan etkiden ONCE makbuz (outbox); belirsiz hatadan sonra kor yeniden deneme yok.
+﻿# dis-yazma.Tests.ps1 - R23 (Beyin): dis yan etkiden ONCE makbuz (outbox); belirsiz hatadan sonra kor yeniden deneme yok.
 . (Join-Path $PSScriptRoot 'zincir-gunluk.ps1')
 . (Join-Path $PSScriptRoot 'dis-yazma.ps1')
 function Yeni-V { $d = Join-Path $env:TEMP ('dy-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory -Force (Join-Path $d 'motor\hooks') | Out-Null; Copy-Item (Join-Path $PSScriptRoot 'gizli-desenler.json') (Join-Path $d 'motor\hooks\gizli-desenler.json'); return $d }

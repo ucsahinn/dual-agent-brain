@@ -1,4 +1,4 @@
-# baglam-ipucu.Tests.ps1 - B1 PowerShell yedek yolu: Node ile ayni esikler/iletiler/isaret dosyasi.
+﻿# baglam-ipucu.Tests.ps1 - B1 PowerShell yedek yolu: Node ile ayni esikler/iletiler/isaret dosyasi.
 . (Join-Path $PSScriptRoot 'lib-hizli.ps1')
 function Yeni-Tr([long]$Token) {
     $f = Join-Path $env:TEMP ('ctx-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.jsonl')

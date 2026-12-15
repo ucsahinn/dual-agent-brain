@@ -1,4 +1,4 @@
-# tehlike-siniflandirici.ps1 - Ortak tehlikeli komut siniflandirici (ECC G4 + G15).
+﻿# tehlike-siniflandirici.ps1 - Ortak tehlikeli komut siniflandirici (ECC G4 + G15).
 #
 # TEK kaynak: kill guard (pre-tool-use.ps1) reddi ve denetim kaydi (makbuz notu) AYNI sabit kural
 # kimligini kullanir. Kimlikler kararlidir; yeniden adlandirma testleri bozar.

@@ -1,4 +1,4 @@
-# tehlike.Tests.ps1 - G4 (gizli yol okuma) + G15 (ortak siniflandirici, sabit kural kimlikleri).
+﻿# tehlike.Tests.ps1 - G4 (gizli yol okuma) + G15 (ortak siniflandirici, sabit kural kimlikleri).
 $here = $PSScriptRoot
 . (Join-Path $here 'tehlike-siniflandirici.ps1')
 

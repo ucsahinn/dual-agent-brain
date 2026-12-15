@@ -1,4 +1,4 @@
-# gozlem-kisitli.ps1 - Guvenilmeyen gozlemleri isleyen alt surec icin kisitlar (ECC B10, hook-observer-reliability dersi).
+﻿# gozlem-kisitli.ps1 - Guvenilmeyen gozlemleri isleyen alt surec icin kisitlar (ECC B10, hook-observer-reliability dersi).
 #
 #  - Get-BeyinGozlemClaudeArgs: yalniz Read ve Write; MCP SIKI (--strict-mcp-config, --mcp-config verilmez); ayar kaynaklari BOS
 #    (--setting-sources ""); slash komutlari kapali; oturum kaydi yok. Bash/Edit/WebFetch/WebSearch yok: gozlem metni ne icerirse icersin

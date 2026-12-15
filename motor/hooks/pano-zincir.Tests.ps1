@@ -1,4 +1,4 @@
-# pano-zincir.Tests.ps1 - B8 + R22: pano/takim karar olaylari hash zincirine; pano brifing aktarimi payload'a bagli teslim token'i ile.
+﻿# pano-zincir.Tests.ps1 - B8 + R22: pano/takim karar olaylari hash zincirine; pano brifing aktarimi payload'a bagli teslim token'i ile.
 $here = $PSScriptRoot
 . (Join-Path $here 'lib.ps1')
 function Yeni-PVault {

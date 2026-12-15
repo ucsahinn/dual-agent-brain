@@ -1,4 +1,4 @@
-# gozlem-kisitli.Tests.ps1 - B10: guvenilmeyen gozlemleri isleyen alt surec kisitli; bitis kaydi olmadan arsivlenmez.
+﻿# gozlem-kisitli.Tests.ps1 - B10: guvenilmeyen gozlemleri isleyen alt surec kisitli; bitis kaydi olmadan arsivlenmez.
 . (Join-Path $PSScriptRoot 'gozlem-kisitli.ps1')
 Describe 'Get-BeyinGozlemClaudeArgs (B10)' {
     $a = Get-BeyinGozlemClaudeArgs -Model 'haiku'

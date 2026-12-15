@@ -1,4 +1,4 @@
-# proje-kimlik.Tests.ps1 - B2: proje kimligi git remote hash'inden; klasor adi gosterim ve yedek.
+﻿# proje-kimlik.Tests.ps1 - B2: proje kimligi git remote hash'inden; klasor adi gosterim ve yedek.
 . (Join-Path $PSScriptRoot 'lib.ps1')
 function Yeni-Repo([string]$Url, [string]$Ad) {
     $k = Join-Path $env:TEMP ('pk-' + [guid]::NewGuid().ToString('N').Substring(0, 8))

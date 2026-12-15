@@ -1,4 +1,4 @@
-# zincir-gunluk.Tests.ps1 - B8: hash zincirli gunluk (pano/aktar/takim) + yan etki siniflari SE0-SE4.
+﻿# zincir-gunluk.Tests.ps1 - B8: hash zincirli gunluk (pano/aktar/takim) + yan etki siniflari SE0-SE4.
 . (Join-Path $PSScriptRoot 'zincir-gunluk.ps1')
 function Yeni-Vault([string]$On) {
     $d = Join-Path $env:TEMP ($On + [guid]::NewGuid().ToString('N').Substring(0, 8))

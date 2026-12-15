@@ -1,4 +1,4 @@
-# kurulum-listesi.Tests.ps1 - lib.ps1/pre-tool-use.ps1'in yukledigi her dosya paketin zorunlu listesinde (guncelle $zorunlu) olmali,
+﻿# kurulum-listesi.Tests.ps1 - lib.ps1/pre-tool-use.ps1'in yukledigi her dosya paketin zorunlu listesinde (guncelle $zorunlu) olmali,
 # aksi halde eksik paket 'beyin guncelle' dogrulamasinda yakalanmaz. kur.ps1 motor klasorlerini topluca kopyalar (dosya basina liste yok).
 $kok = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $guncelle = [IO.File]::ReadAllText((Join-Path $kok 'motor\scripts\guncelle.ps1'))

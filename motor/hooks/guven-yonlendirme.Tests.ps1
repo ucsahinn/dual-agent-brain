@@ -1,4 +1,4 @@
-# guven-yonlendirme.Tests.ps1 - G12: guvenilmeyen oturum -> karantina yonlendirmesi (flush isareti + compile filtresi baglantisi).
+﻿# guven-yonlendirme.Tests.ps1 - G12: guvenilmeyen oturum -> karantina yonlendirmesi (flush isareti + compile filtresi baglantisi).
 $here = $PSScriptRoot
 $kok = Split-Path (Split-Path $here -Parent) -Parent
 . (Join-Path $here 'lib.ps1')

@@ -1,4 +1,4 @@
-# bayat-bash.Tests.ps1 - B5: tool_result'i gelmemis bayat Bash/PowerShell cagrilari (doktor/bekci).
+﻿# bayat-bash.Tests.ps1 - B5: tool_result'i gelmemis bayat Bash/PowerShell cagrilari (doktor/bekci).
 . (Join-Path $PSScriptRoot 'lib.ps1')
 function Yaz-Transkript($Satirlar) {
     $f = Join-Path $env:TEMP ('bb-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.jsonl')

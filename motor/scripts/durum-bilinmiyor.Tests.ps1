@@ -1,4 +1,4 @@
-# durum-bilinmiyor.Tests.ps1 - R15 (Beyin): eksik sinyal "-" / yesil degil "bilinmiyor" gosterilir.
+﻿# durum-bilinmiyor.Tests.ps1 - R15 (Beyin): eksik sinyal "-" / yesil degil "bilinmiyor" gosterilir.
 $kaynak = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'doktor.ps1'))
 Describe 'doktor -Ozet eksik sinyal (R15)' {
     It "satir bulunamadiginda 'bilinmiyor' doner (eski '-' degil)" {

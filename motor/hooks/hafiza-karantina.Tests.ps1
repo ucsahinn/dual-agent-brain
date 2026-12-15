@@ -1,4 +1,4 @@
-# hafiza-karantina.Tests.ps1 - G12/B7/B9: guvenilmeyen oturum hafiza karantinasi.
+﻿# hafiza-karantina.Tests.ps1 - G12/B7/B9: guvenilmeyen oturum hafiza karantinasi.
 $here = $PSScriptRoot
 . (Join-Path $here 'hafiza-karantina.ps1')
 $tmp = Join-Path $env:TEMP ('beyin-kar-' + [guid]::NewGuid().ToString('N').Substring(0, 8))

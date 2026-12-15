@@ -1,4 +1,4 @@
-# devam-adayi.Tests.ps1 - B4: bos/yer tutucu/tek gorevli devam adaylari elenir; 7 gunden eski uyari alir.
+﻿# devam-adayi.Tests.ps1 - B4: bos/yer tutucu/tek gorevli devam adaylari elenir; 7 gunden eski uyari alir.
 . (Join-Path $PSScriptRoot 'lib.ps1')
 Describe 'Get-BeyinDevamAdayi (B4)' {
     It 'bos, yer tutucu ve cok kisa yarim kalan metinleri gecersiz sayar' {

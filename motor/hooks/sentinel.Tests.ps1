@@ -1,4 +1,4 @@
-# sentinel.Tests.ps1 - R24 (Beyin): sahte bir sir verilir; hicbir log/cikti/durum dosyasinda gorunmemeli (yalniz parmak izi/maske).
+﻿# sentinel.Tests.ps1 - R24 (Beyin): sahte bir sir verilir; hicbir log/cikti/durum dosyasinda gorunmemeli (yalniz parmak izi/maske).
 $here = $PSScriptRoot
 $kok = Split-Path (Split-Path $here -Parent) -Parent
 . (Join-Path $here 'lib.ps1')

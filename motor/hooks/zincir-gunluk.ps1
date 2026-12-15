@@ -1,4 +1,4 @@
-# zincir-gunluk.ps1 - Hash zincirli olay gunlugu (ECC B8) + yan etki siniflari SE0-SE4.
+﻿# zincir-gunluk.ps1 - Hash zincirli olay gunlugu (ECC B8) + yan etki siniflari SE0-SE4.
 #
 # Pano olaylari, aktarimlar ve takim kosusu kararlari .state\zincir\<tur>.jsonl dosyasina EKLENIR (append-only).
 # Her kayit oncekinin hash'ini tasir: hash = SHA256(onceki | seq | ts | tur | olay | se | veri). Bir kaydi degistirmek,

@@ -1,4 +1,4 @@
-# guvenli-calistir.Tests.ps1 - G19: kimlik bilgisi tasiyan CLI'lar mutlak yol + dar env izin listesi ile.
+﻿# guvenli-calistir.Tests.ps1 - G19: kimlik bilgisi tasiyan CLI'lar mutlak yol + dar env izin listesi ile.
 . (Join-Path $PSScriptRoot 'guvenli-calistir.ps1')
 Describe 'Resolve-BeyinCli (G19)' {
     It 'bilinen bir uygulamayi mutlak yola cozer (alias/function degil)' {

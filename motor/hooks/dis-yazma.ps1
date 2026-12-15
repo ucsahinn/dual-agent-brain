@@ -1,4 +1,4 @@
-# dis-yazma.ps1 - Dis yan etkiden ONCE makbuz (outbox) ve belirsiz hatadan sonra kor yeniden deneme yasagi (ECC R23, Beyin kismi).
+﻿# dis-yazma.ps1 - Dis yan etkiden ONCE makbuz (outbox) ve belirsiz hatadan sonra kor yeniden deneme yasagi (ECC R23, Beyin kismi).
 #
 # Akis (hash zincirli 'dis' gunlugu, SE3):
 #   1. 'baslandi' kaydi YAZILIR; yazilamazsa yan etki CALISTIRILMAZ (MAKBUZ_YAZILAMADI).

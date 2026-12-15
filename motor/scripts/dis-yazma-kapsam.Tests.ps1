@@ -1,4 +1,4 @@
-# dis-yazma-kapsam.Tests.ps1 - R23: motor kodunda DIS YAZMA (uzak sisteme degisiklik) yollari Invoke-BeyinDisYazma'ya baglanmali.
+﻿# dis-yazma-kapsam.Tests.ps1 - R23: motor kodunda DIS YAZMA (uzak sisteme degisiklik) yollari Invoke-BeyinDisYazma'ya baglanmali.
 # Bugun motorda gercek dis yazma yok (yalniz GET okumalari, yerel Ollama isitma POST'u, yerel toast, yazdirilan oneri komutlari).
 # Bu test YENI bir dis yazma eklenirse (POST/PUT, git push, gh release/pr create, npm publish, e-posta) kirilir: ya Invoke-BeyinDisYazma
 # ile sarilmali ya da burada gerekcesiyle izinli listeye alinmali.

@@ -1,4 +1,4 @@
-# guvenli-calistir.ps1 - Kimlik bilgisi tasiyan CLI'lari (gh, codex, claude) guvenli cagirma (ECC G19).
+﻿# guvenli-calistir.ps1 - Kimlik bilgisi tasiyan CLI'lari (gh, codex, claude) guvenli cagirma (ECC G19).
 #
 # Sorun: `& gh api ...` ve `Get-Command claude` PATH aramasina guvenir; PATH'in basina ekilmis bir ikili (ya da
 # gecici dizine dusmus sahte arac) kimlik bilgisini alir. Burada:

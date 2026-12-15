@@ -2696,7 +2696,7 @@ if ($Derin) {
         $takip = $null
         try { $takip = Get-Content -LiteralPath $takipDosya -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
         if ($takip -and $takip.repo -and $takip.reviewedSha) {
-            if (Get-Command gh -ErrorAction SilentlyContinue) {
+            if ((Get-Command Resolve-BeyinCli -ErrorAction SilentlyContinue) -and (Resolve-BeyinCli -Ad 'gh')) {
                 # SADE --jq KULLANILIYOR ve bu bir olcum karari.
                 # Ilk surum tek cagrida hem sha hem baslik cekiyordu:
                 #     --jq '.[] | "\(.sha[0:7]) \(.commit.message | split("\n")[0])"'
@@ -2709,7 +2709,10 @@ if ($Derin) {
                 $prevEap = $ErrorActionPreference
                 try {
                     $ErrorActionPreference = 'Continue'
-                    $shalar = & gh api ("repos/{0}/commits?per_page=20" -f $takip.repo) --jq '.[].sha' 2>$null
+                    # G19: gh mutlak yolla ve dar env ile (Invoke-BeyinCli).
+                    $ghR = Invoke-BeyinCli -Ad 'gh' -Arguments @('api', ("repos/{0}/commits?per_page=20" -f $takip.repo), '--jq', '.[].sha') -TimeoutMs 20000 -Vault $Vault
+                    $shalar = $(if ($ghR.Kod -eq 0) { @($ghR.Out -split '\r?\n' | Where-Object { $_ }) } else { $null })
+                    $global:LASTEXITCODE = $ghR.Kod
                 } finally { $ErrorActionPreference = $prevEap }
 
                 if ($LASTEXITCODE -eq 0 -and $shalar) {
@@ -2731,7 +2734,8 @@ if ($Derin) {
                             $msg = $null
                             try {
                                 $ErrorActionPreference = 'Continue'
-                                $msg = & gh api ("repos/{0}/commits/{1}" -f $takip.repo, $sha) --jq '.commit.message' 2>$null
+                                $ghM = Invoke-BeyinCli -Ad 'gh' -Arguments @('api', ("repos/{0}/commits/{1}" -f $takip.repo, $sha), '--jq', '.commit.message') -TimeoutMs 20000 -Vault $Vault
+                                $msg = $(if ($ghM.Kod -eq 0) { @($ghM.Out -split '\r?\n' | Where-Object { $_ }) } else { $null })
                             } catch { } finally { $ErrorActionPreference = $prevEap }
                             $ilkSatir = if ($msg) { (@($msg)[0]) } else { '(baslik alinamadi)' }
                             $basliklar.Add(('{0} {1}' -f $sha.Substring(0, 7), $ilkSatir))

@@ -3898,7 +3898,10 @@ function Get-BeyinClaudeExe {
     # Shim'e stdin PIPE'i gercek surece ulasmayabilir; o zaman $summary bos doner,
     # flush sessizce FLUSH_BOS yazar ve doktor "claude CLI OK" diye rapor eder --
     # yani teshis kullaniciyi yanlis yone gonderir.
-    $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue
+    # G19: Resolve-BeyinCli varsa mutlak yol + guvenilmeyen konum (temp/cwd) reddi; yoksa eski Get-Command.
+    $c = $null
+    if (Get-Command Resolve-BeyinCli -ErrorAction SilentlyContinue) { $rc = Resolve-BeyinCli -Ad 'claude'; if ($rc) { $c = [pscustomobject]@{ Source = $rc } } }
+    else { $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue }
     if ($c) {
         $src = [string]$c.Source
         if ($src -and (Test-Path -LiteralPath $src) -and

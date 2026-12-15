@@ -2849,7 +2849,7 @@ if ($Ozet) {
     # "Beynim ne durumda?" - tek komut, 8-12 satir, model cagrisi yok.
     $bad = @($rows | Where-Object { $_.Durum -eq 'SORUN' })
     $olc = @($rows | Where-Object { $_.Durum -eq 'OLCULEMEDI' })
-    function Detay([string]$ad) { $x = @($rows | Where-Object { $_.Kontrol -eq $ad }); if ($x.Count) { if ($x[0].Durum -eq 'OLCULEMEDI') { return '? ' + $x[0].Detay }; return $x[0].Detay }; if ($script:DoktorOzetDisi -contains $ad) { return '-Ozet''te kosmaz (tam tarama)' }; return '-' }
+    function Detay([string]$ad) { $x = @($rows | Where-Object { $_.Kontrol -eq $ad }); if ($x.Count) { if ($x[0].Durum -eq 'OLCULEMEDI') { return '? ' + $x[0].Detay }; return $x[0].Detay }; if ($script:DoktorOzetDisi -contains $ad) { return '-Ozet''te kosmaz (tam tarama)' }; return 'bilinmiyor' }
     "BEYIN DURUMU  ($((Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)))  ·  motor v$(Get-BeyinVersion -Vault $Vault)"
     $olcNot = $(if ($olc.Count) { " · OLCULEMEDI $($olc.Count): " + (($olc | ForEach-Object { $_.Kontrol }) -join ', ') } else { '' })
     $atlNot = $olcNot + $(if ($script:DoktorAtlanan.Count) { " · ATLANDI $($script:DoktorAtlanan.Count): $($script:DoktorAtlanan -join ', ') (sure butcesi $($script:DoktorSure) sn; tam tarama kosar)" } else { '' })

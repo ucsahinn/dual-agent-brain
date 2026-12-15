@@ -192,10 +192,24 @@ export async function rankVectorConcepts(vault, items, query, patterns, { max = 
 // alir (icinde PID); PowerShell'in '<ad>.lock' dosyasi da var edilir (parite). Sahibi olu PID ya da
 // maxAgeMs'den eski yan dosya bayat sayilip kaldirilir.
 function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+// R15: Windows'ta antivirus/indeksleyici dosyayi kisa sure tutar: EPERM/EBUSY/EACCES'te yeniden dene; ENOENT vb. hemen birak.
+export function unlinkRetry(file, { unlink = fs.unlinkSync, tries = 5, bekleMs = 20 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    try { unlink(file); return true; }
+    catch (e) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || i === tries - 1) return false;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, bekleMs);
+    }
+  }
+  return false;
+}
+// R15: kilit YALNIZ sahibi olmusse geri alinir. Sahibi yasiyorsa sure dolsa da calinmaz; sahibi bilinmiyorsa (bos/bozuk
+// icerik) yalniz maxAgeMs sonra alinir (kalici kilitlenmeyi onlemek icin).
 export function removeStaleLock(file, maxAgeMs = 30000) {
   try {
     const st = fs.statSync(file); const pid = Number(String(fs.readFileSync(file, 'utf8')).trim());
-    if ((Number.isInteger(pid) && pid > 0 && !pidAlive(pid)) || Date.now() - st.mtimeMs > maxAgeMs) fs.unlinkSync(file);
+    if (Number.isInteger(pid) && pid > 0) { if (!pidAlive(pid)) unlinkRetry(file); return; }
+    if (Date.now() - st.mtimeMs > maxAgeMs) unlinkRetry(file);
   } catch {}
 }
 export function sidecarOf(lockFile) { return lockFile.replace(/\.lock$/i, '') + '.node.lock'; }
@@ -208,7 +222,7 @@ export function withFileLock(lockFile, fn, timeoutMs = 2000) {
     catch (e) { if (!['EEXIST', 'EBUSY', 'EPERM', 'EACCES'].includes(e.code) || Date.now() >= end) break; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10); }
   }
   if (lfd === undefined) return false;
-  try { fn(); return true; } finally { try { fs.closeSync(lfd); fs.unlinkSync(nl); } catch {} }
+  try { fn(); return true; } finally { try { fs.closeSync(lfd); } catch {} unlinkRetry(nl); }
 }
 export function localDate(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

@@ -55,3 +55,35 @@ Describe 'hafiza karantinasi (G12/B7/B9)' {
         Test-Path (Join-Path $tmp '80-memory') | Should Be $false
     }
 }
+
+Describe 'guvenilmeyen gunluk bloklari ayirma (G12/B9 baglantisi)' {
+    $log = "# Gunluk Log 2026-12-15`n`n> Bu dosyayi makine yazar`n`n### Oturum 10:00 - demo [claude/session-end]`n`najan: **claude** · proje: **demo**`nguvenli ozet satiri`n`n### Oturum 11:00 - web [claude/session-end]`n`najan: **claude** · proje: **demo** · guven: **dusuk** (dis kaynak: WebFetch)`ndis kaynaktan gelen iddia`n`n### Oturum 12:00 - son [codex/session-end]`n`najan: **codex**`nikinci guvenli ozet`n"
+    $r = Select-BeyinGuvenilirBloklar -Metin $log
+    It 'dusuk guvenli blok derleme girdisinden cikar, digerleri ve ust bilgi kalir' {
+        $r.Guvenilir | Should Match 'guvenli ozet satiri'
+        $r.Guvenilir | Should Match 'ikinci guvenli ozet'
+        $r.Guvenilir | Should Match 'Gunluk Log 2026-12-15'
+        $r.Guvenilir | Should Not Match 'dis kaynaktan gelen iddia'
+    }
+    It 'ayrilan blok karantina listesinde (tam metin) ve sayi dogru' {
+        @($r.Karantina).Count | Should Be 1
+        $r.Karantina[0] | Should Match 'dis kaynaktan gelen iddia'
+    }
+    It 'guvensiz blok yoksa metin AYNEN doner' {
+        $x = Select-BeyinGuvenilirBloklar -Metin "# A`n`n### Oturum 1 [x]`n`nnormal`n"
+        @($x.Karantina).Count | Should Be 0
+        $x.Guvenilir | Should Be "# A`n`n### Oturum 1 [x]`n`nnormal`n"
+    }
+    It 'Add-BeyinKarantinaKaydi ile birlestirilince kayit trust: unreviewed yazar' {
+        $v = Join-Path $env:TEMP ('beyin-kar2-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        New-Item -ItemType Directory -Force -Path (Join-Path $v 'motor\hooks') | Out-Null
+        Copy-Item (Join-Path $here 'gizli-desenler.json') (Join-Path $v 'motor\hooks\gizli-desenler.json')
+        $o = Move-BeyinGuvensizBloklarKarantina -Vault $v -Metin $log -Gun '2026-12-15'
+        $o.Yazilan | Should Be 1
+        $o.Guvenilir | Should Not Match 'dis kaynaktan'
+        $t = Get-ChildItem (Join-Path $v '86-compiled\karantina') -Filter '*.md' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
+        $t | Should Match 'trust: unreviewed'
+        $t | Should Match 'kaynak: daylog-2026-12-15'
+        Remove-Item -Recurse -Force $v
+    }
+}

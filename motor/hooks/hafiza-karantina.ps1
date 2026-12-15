@@ -67,3 +67,32 @@ function Get-BeyinKarantinaTara {
     $durum = $(if ($okunamayan -gt 0) { 'INCOMPLETE' } elseif ($sayi -gt 0) { 'VAR' } else { 'YOK' })
     return @{ Durum = $durum; Sayi = $sayi; Okunamayan = $okunamayan }
 }
+
+# Gunluk log metnini BLOK blok boler ("### Oturum" basliklari). Meta satirinda 'guven: **dusuk**' olan bloklar
+# (flush.ps1: oturumda web/MCP araci kullanildi ya da BEYIN_GUVENSIZ_OTURUM=1) derleme girdisinden CIKARILIR.
+# Donus: @{ Guvenilir = <metin>; Karantina = <string[]> }. Guvensiz blok yoksa metin AYNEN doner.
+function Select-BeyinGuvenilirBloklar {
+    param([AllowEmptyString()][string]$Metin)
+    $bos = @{ Guvenilir = $Metin; Karantina = @() }
+    if (-not $Metin -or $Metin.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -lt 0) { return $bos }
+    $parcalar = [regex]::Split($Metin, '(?m)(?=^### )')
+    $iyi = New-Object System.Collections.Generic.List[string]
+    $kar = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $parcalar) {
+        if ($p.StartsWith('### ') -and $p.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -ge 0) { $kar.Add($p.TrimEnd()) } else { $iyi.Add($p) }
+    }
+    return @{ Guvenilir = (-join $iyi); Karantina = $kar.ToArray() }
+}
+
+# Guvensiz bloklari karantinaya yazar (trust: unreviewed, sir reddi) ve derleme icin guvenilir metni dondurur.
+# Karantina yazimi basarisiz olsa BILE blok derleme girdisinden cikarilir (fail-closed: belirsizse kalici hafizaya girmez).
+function Move-BeyinGuvensizBloklarKarantina {
+    param([Parameter(Mandatory)][string]$Vault, [AllowEmptyString()][string]$Metin, [Parameter(Mandatory)][string]$Gun)
+    $s = Select-BeyinGuvenilirBloklar -Metin $Metin
+    $yazilan = 0; $reddedilen = 0
+    foreach ($b in @($s.Karantina)) {
+        $r = Add-BeyinKarantinaKaydi -Vault $Vault -Metin $b -Kaynak ("daylog-$Gun") -Oturum $Gun
+        if ($r.Yazildi) { $yazilan++ } else { $reddedilen++ }
+    }
+    return @{ Guvenilir = $s.Guvenilir; Yazilan = $yazilan; Reddedilen = $reddedilen }
+}

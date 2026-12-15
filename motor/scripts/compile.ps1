@@ -848,7 +848,16 @@ function Complete-CompileGunleri {
 $korpusaGiren = New-Object System.Collections.Generic.List[object]
 $sigmayan = New-Object System.Collections.Generic.List[string]
 foreach ($l in $logs) {
-    $parca = "`n`n===== $($l.BaseName) =====`n" + (Get-Content -LiteralPath $l.FullName -Raw -Encoding UTF8)
+    # G12: guven: dusuk bloklar kalici hafizaya TERFI ETMEZ; karantinaya (trust: unreviewed) gider, korpustan cikar.
+    $gunMetni = Get-Content -LiteralPath $l.FullName -Raw -Encoding UTF8
+    if (Get-Command Move-BeyinGuvensizBloklarKarantina -ErrorAction SilentlyContinue) {
+        try {
+            $gz = Move-BeyinGuvensizBloklarKarantina -Vault $Vault -Metin $gunMetni -Gun $l.BaseName
+            $gunMetni = $gz.Guvenilir
+            if ($gz.Yazilan + $gz.Reddedilen -gt 0) { Write-BeyinLog -Vault $Vault -Message "compile: $($l.BaseName) guvensiz blok karantinada=$($gz.Yazilan) reddedilen(sir/yazilamadi)=$($gz.Reddedilen)" }
+        } catch { Write-BeyinLog -Vault $Vault -Message "compile: karantina ayirma hatasi ($($l.BaseName)): $($_.Exception.Message)"; try { $gunMetni = (Select-BeyinGuvenilirBloklar -Metin $gunMetni).Guvenilir } catch { } }
+    }
+    $parca = "`n`n===== $($l.BaseName) =====`n" + $gunMetni
     if ($corpus.Length -gt 0 -and ($corpus.Length + $parca.Length) -gt $korpusTavan) {
         $sigmayan.Add($l.BaseName)
         continue

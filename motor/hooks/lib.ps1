@@ -6175,6 +6175,8 @@ function Get-BeyinOturumGuveni {
                 }
             }
         } finally { $ok.Dispose() }
+        # Acik isaret: dis repo / e-posta kopyasi gibi transkriptten TESPIT EDILEMEYEN guvensiz oturumlar icin (G12).
+        if ($env:BEYIN_GUVENSIZ_OTURUM -eq '1') { $bul['isaret'] = $true }
         if ($bul.Count -gt 0) { $r.Guven = 'dusuk'; $r.Araclar = @($bul.Keys | Sort-Object) }
     } catch { $r.Guven = 'bilinmiyor' }
     return $r

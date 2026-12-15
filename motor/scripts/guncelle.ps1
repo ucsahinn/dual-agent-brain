@@ -796,6 +796,13 @@ $eksik = @()
 foreach ($z in $zorunlu) {
     if (-not (Test-Path -LiteralPath (Join-Path $paket $z) -PathType Leaf)) { $eksik += $z }
 }
+# ONERILEN: lib.ps1 / pre-tool-use.ps1 bunlari Test-Path korumali yukler (eksikse motor calisir ama ilgili guvenlik katmani yoktur).
+# Zorunlu degil (eski paketlerle uyum), ama eksikse acikca UYARILIR. Test: motor\scripts\kurulum-listesi.Tests.ps1
+$onerilen = @('motor\hooks\tehlike-siniflandirici.ps1', 'motor\hooks\zincir-gunluk.ps1', 'motor\hooks\hafiza-karantina.ps1', 'motor\hooks\guvenli-calistir.ps1',
+    'motor\hooks\dis-yazma.ps1', 'motor\hooks\gozlem-kisitli.ps1')
+foreach ($o in $onerilen) {
+    if (-not (Test-Path -LiteralPath (Join-Path $paket $o) -PathType Leaf)) { Yaz "UYARI: pakette onerilen motor dosyasi yok: $o (ilgili guvenlik katmani devre disi kalir)" }
+}
 $uzakDosyalar = Get-GoreliDosyalar -Kok $paket
 $yerelDosyalar = Get-GoreliDosyalar -Kok $Vault
 $uzakPs1 = @($uzakDosyalar | Where-Object { $_.EndsWith('.ps1', [StringComparison]::OrdinalIgnoreCase) }).Count

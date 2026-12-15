@@ -91,6 +91,8 @@ function Add-BeyinOnay {
         $f = Get-BeyinOnayYolu -Paths $Paths -Id $TaskId -Tur $Tur
         Write-BeyinText -Path $f -Text (ConvertTo-Json -InputObject $o -Compress)
         $r.Ok = [bool](Test-Path -LiteralPath $f); $r.Yol = $f
+        # B8: onay karari hash zincirine (pano karti: 'pano', takim kosusu: 'takim'). Yalniz kimlik/kanal/tur; nonce ve metin girmez. Best-effort.
+        try { if ($r.Ok -and $Paths.Vault -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) { [void](Add-BeyinZincirKaydi -Vault $Paths.Vault -Tur $(if ($Tur) { 'takim' } else { 'pano' }) -Olay 'onay-verildi' -Se 'SE2' -Veri @{ id = $TaskId; tur = [string]$Tur; kanal = [string]$Kanal }) } } catch { }
     } catch { $r.Hata = $_.Exception.Message }
     return $r
 }

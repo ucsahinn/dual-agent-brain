@@ -4553,14 +4553,20 @@ function Sync-BeyinPanoBrifing {
             $kanit = "rapor: $(if ($rapor) { $rapor } else { 'YOK' }); kanit kaydi: $(@($k.evidence).Count)$(if ($ozet) { '; son devir: ' + $ozet })"
             $sonraki = $(if ($durum -eq 'review') { "dogrula: beyin pano show --task $($k.id); gecerse insan onayi (onayla $($k.id)) + transition done" } else { "karar ver: beyin pano show --task $($k.id)" })
             $proje = $(if ($k.writeScope) { [string]$k.writeScope.repo } else { '' })
+            # R22: teslim token'i karti+gecisi tanimlar (ref); yuk hash'i Add-BeyinHandoffCore'da metne baglanir:
+            # ayni gecis ayni yukle yeniden denenirse cift kayit olmaz (TEKRAR), yuk degisirse TOKEN_CAKISMA.
+            $teslim = 'pano-' + (-join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($ref)) | Select-Object -First 12 | ForEach-Object { $_.ToString('x2') }))
             $a = Add-BeyinHandoff -Paths $Paths -Metin $metin -Kime $kime -Kanit $kanit -Sonraki $sonraki -Proje $proje -Kind 'brifing' -Ref $ref `
-                -Coordinator ([string]$k.ownerCoordinator) -FromAgent 'pano' -GorunumYok
-            if ($a.Ok) {
+                -Coordinator ([string]$k.ownerCoordinator) -FromAgent 'pano' -GorunumYok -TeslimToken $teslim
+            if ($a.Ok -and $a.Kod -ne 'TEKRAR') {
                 $r.Yeni++; $varRef[$ref] = $true
                 Write-BeyinMakbuz -Paths $Paths -Script 'aktar' -Outcome 'BRIFING_KAYDEDILDI' -Agent 'pano' -Reason $Tetik -Note "$($a.Id) ref=$ref -> $kime"
             }
         }
-        if ($r.Yeni -gt 0 -or $r.Kapanan -gt 0) { $null = Update-BeyinAktarimlarMd -Paths $Paths }
+        if ($r.Yeni -gt 0 -or $r.Kapanan -gt 0) {
+            $null = Update-BeyinAktarimlarMd -Paths $Paths
+            try { if ($Paths.Vault -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) { [void](Add-BeyinZincirKaydi -Vault $Paths.Vault -Tur 'pano' -Olay 'brifing' -Se 'SE2' -Veri @{ yeni = [int]$r.Yeni; kapanan = [int]$r.Kapanan; tetik = [string]$Tetik }) } } catch { }
+        }
         Write-BeyinText -Path $damgaF -Text $mt
     } catch { }
     $r.Ms = [int]$sw.ElapsedMilliseconds
@@ -4614,6 +4620,8 @@ function Use-BeyinOnay {
         $o.kullanildi = (Get-Date).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
         $o.kullanan = $Kullanan
         Write-BeyinText -Path (Get-BeyinOnayYolu -Paths $Paths -Id $TaskId -Tur $Tur) -Text (ConvertTo-Json -InputObject $o -Compress)
+        # B8: onayin tuketilmesi de zincire (tek kullanimlik onay kaydi izlenebilir).
+        try { if ($Paths.Vault -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) { [void](Add-BeyinZincirKaydi -Vault $Paths.Vault -Tur $(if ($Tur) { 'takim' } else { 'pano' }) -Olay 'onay-kullanildi' -Se 'SE2' -Veri @{ id = $TaskId; tur = [string]$Tur; kullanan = [string]$Kullanan }) } } catch { }
         return $true
     } catch { return $false }
 }

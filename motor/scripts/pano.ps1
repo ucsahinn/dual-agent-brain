@@ -181,6 +181,19 @@ if ($kod -eq 0 -and $onayGerek) {
     }
 }
 
+# B8: karar olaylari (gecis/olusturma/devir) hash zincirine: yalniz komut + kart kimligi + hedef durum; metin girmez. Best-effort.
+if ($kod -eq 0 -and @('create', 'transition', 'handoff', 'resolve-handoff', 'assign', 'attach-report') -contains $komut -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) {
+    try {
+        $zId = $onayTask; $zDurum = ''
+        for ($zi = 0; $zi -lt $gecilen.Count - 1; $zi++) {
+            if ([string]$gecilen[$zi] -eq '--task' -and -not $zId) { $zId = ([string]$gecilen[$zi + 1]).ToUpperInvariant() }
+            if ([string]$gecilen[$zi] -eq '--status') { $zDurum = [string]$gecilen[$zi + 1] }
+        }
+        if ($zId -and $zId -cnotmatch '^TASK-[A-Za-z0-9-]{1,48}$') { $zId = '' }
+        if ($zDurum -cnotmatch '^[a-z_]{1,20}$') { $zDurum = '' }
+        [void](Add-BeyinZincirKaydi -Vault $Vault -Tur 'pano' -Olay ('komut-' + $komut) -Se 'SE2' -Veri @{ id = $zId; durum = $zDurum })
+    } catch { }
+}
 $mutasyon = @('init', 'create', 'transition', 'handoff', 'attach-report', 'brief', 'renew-lease', 'add-evidence', 'assign', 'resolve-handoff')
 $mdNot = ''
 if ($kod -eq 0 -and $mutasyon -contains $komut -and -not $stateVar) {

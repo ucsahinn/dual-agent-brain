@@ -93,11 +93,15 @@ function FareHaritaKur($L) {
         $duz = FareDuz $L[$y]; $bul = New-Object System.Collections.Generic.List[object]
         for ($i = 0; $i -lt $sekmeler.Count; $i++) {
             $et = "$($i + 1) $($sekmeAd[$sekmeler[$i]])"; $ix = $duz.IndexOf($et)
-            if ($ix -ge 0) { $bul.Add(@{ Y = $y; X0 = (FareKolon $duz $ix); X1 = (FareKolon $duz ($ix + $et.Length)) + 1; Sekme = $sekmeler[$i] }) }
+            if ($ix -ge 0) {
+                $son = $ix + $et.Length
+                if ($duz.Substring($son) -match '^ \(\d+\+?(?:/\d+)?\)') { $son += $Matches[0].Length }
+                $bul.Add(@{ Y = $y; X0 = (FareKolon $duz $ix); X1 = (FareKolon $duz $son) + 1; Sekme = $sekmeler[$i] })
+            }
         }
         if ($bul.Count -ge 3) { $h.Sekme = $bul; break }
     }
-    for ($y = 1; $y -lt [Math]::Min(6, $L.Count - 1); $y++) { if ((FareDuz $L[$y]).Contains('seni bekliyor')) { $h.Is = $y; break } }
+    for ($y = 1; $y -lt [Math]::Min(6, $L.Count - 1); $y++) { if ((FareDuz $L[$y]).Contains('→ 5 İşler')) { $h.Is = $y; break } }
     if ($script:altTuslar) {
         $duz = FareDuz $L[$L.Count - 1]; $bas = 0
         foreach ($t in @($script:altTuslar)) {

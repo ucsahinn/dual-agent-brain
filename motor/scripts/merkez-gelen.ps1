@@ -68,7 +68,7 @@ function GelenSatir($L, [string]$tur, [string]$an, $nesne, [string]$govde, [bool
 }
 function BolumIslerPano($L, $bolumBas, $a) {
     $w = $script:w
-    Bolum $L $bolumBas 'PANO' "📋 PANO ($(@($a.Kartlar).Count))"
+    Bolum $L $bolumBas 'PANO' "PANO ($(@($a.Kartlar).Count))"
     if (-not @($a.Kartlar).Count) { $L.Add((Row "$cOk✓$RS ${cFaint}açık kart yok · beyin pano list$RS" $w)); return }
     foreach ($kt in @($a.Kartlar | Select-Object -First 12)) {
         $st = [string]$kt.status; $stAd = switch ($st) { 'todo' { 'bekliyor' } 'in_progress' { 'sürüyor' } 'review' { 'incelemede' } 'blocked' { 'engelli' } default { $st } }
@@ -89,7 +89,7 @@ function BolumGelen($L, $bolumBas, $a) {
     $sesS = $(if (SessizAktif) { "$cMauve${BOLD}sessiz$(if ($script:sessizKip -eq '30dk') { ' ' + [int]($script:sessizBitis - (Get-Date)).TotalMinutes + ' dk' })$RS" } else { '' })
     $L.Add((Row "$otoS$cFrame  ·  $RS$cFaint$onayS$RS$cFrame  ·  $RS$isS$(if ($sesS) { "$cFrame  ·  $RS$sesS" })$(if ($script:isaret.Count) { "$cFrame  ·  $RS$cAccent$BOLD$($script:isaret.Count) işaretli$RS" })" $w))
     foreach ($vz in @($script:otoDurum.Keys | Where-Object { $script:otoDurum[$_].Vazgecti })) { $L.Add((Row "$cErr✕$RS ${cText}oto-düzelt vazgeçti (3 hata): beyin $(Protect-MerkezSatir ($vz -replace '^argv:', '') 60)$RS ${cFaint}· elle bak · z kapat-aç sıfırlar$RS" $w)) }
-    if (-not $script:etkilesimli) { $L.Add((Row "${cWarn}bu pencere etkileşimsiz: eylemler kapalı (yalnız izleme)$RS" $w)) }
+    if (-not $script:etkilesimli) { $L.Add((Row "${cWarn}Yalnızca izleme · bu pencerede eylemler kapalı$RS" $w)) }
     $L.Add((Blank $w))
 
     $kapilar = @($a.Onaylar | Where-Object { [string]$_.Satir -match '^(baslat|birlestir) ' })
@@ -98,10 +98,14 @@ function BolumGelen($L, $bolumBas, $a) {
     $kos = @($a.Kosular | Where-Object { -not $_.Bitmis -and [string]$_.Durum -notin @('merged', 'aborted', 'failed') })
     $tes = @(@($a.Teshis | Where-Object { $_.Seviye -eq 'warn' }) + @($a.Teshis | Where-Object { $_.Seviye -notin @('err', 'warn') }))
     if (-not ($kapilar.Count + $inc.Count + $takili.Count + $kos.Count + $tes.Count)) {
-        $L.Add((Row "$cOk✓$RS ${cFaint}onay yok · koşu yok · teşhis temiz$RS" $w)); $L.Add((Blank $w))
+        if (-not ($a.Kartlar.Count + $a.Aktarimlar.Count + $script:sonIsler.Count + $a.Onaylar.Count + $script:kuyruk.Count) -and -not $script:aktifIs) {
+            Bolum $L $bolumBas 'PANO' 'PANO (0)'
+            $L.Add((Row "$cOk✓$RS ${cText}Bekleyen iş yok$RS  $cFrame·$RS  ${cMuted}beyin pano list$RS" $w))
+            return
+        }
     } else {
     # 1) ONAY BEKLEYENLER: kosu kapilari + incelemedeki kartlar
-    Bolum $L $bolumBas 'ONAY BEKLİYOR' "🔔 ONAY BEKLİYOR ($($kapilar.Count + $inc.Count))" $(if ($kapilar.Count + $inc.Count) { $cWarn } else { $cFaint })
+    if ($kapilar.Count + $inc.Count) { Bolum $L $bolumBas 'ONAY BEKLİYOR' "ONAY BEKLİYOR ($($kapilar.Count + $inc.Count))" $cWarn }
     foreach ($g in $kapilar) { [void](GelenSatir $L 'onay' "onay:$($g.Satir)" $g "$cWarn$BOLD◐ $(Protect-MerkezSatir $g.Satir 40)$RS  $cMuted$(Protect-MerkezSatir $g.Neden 60)$RS") }
     foreach ($kt in $inc) {
         $bas = Protect-MerkezSatir ([string]$kt.title) 70; $yol = $(if ($kt.writeScope -and @($kt.writeScope.paths).Count) { ([string]@($kt.writeScope.paths)[0]) -replace '^.*[\\/]', '' } else { '' })
@@ -111,47 +115,46 @@ function BolumGelen($L, $bolumBas, $a) {
         $sc = GelenSatir $L 'kart' $an $kt "$cWarn●$RS $cText$(Pad (Protect-MerkezSatir ([string]$kt.id) 24) 24)$RS $cMuted$bas$(if ($yol) { " · $(Protect-MerkezSatir $yol 36)" })$RS $(if ($kanit) { "$cOk$kanit kanıt$RS" } else { "${cWarn}kanıt yok$RS" })"
         if ($script:acikKart -eq [string]$kt.id) { foreach ($s in (KartAyrinti $kt $ic)) { $L.Add((Row $s $w)) } }
     }
-    if (-not ($kapilar.Count + $inc.Count)) { $L.Add((Row "$cOk✓$RS ${cFaint}onay bekleyen yok$RS" $w)) }
-    elseif ($inc.Count -gt 1) { $L.Add((Row "${cFaint}  Bosluk işaretle · * hepsini işaretle · o hepsini tek pencerede onayla · Enter kanıtı göster$RS" $w)) }
-    $L.Add((Blank $w))
+    if ($inc.Count -gt 1) { $L.Add((Row "${cFaint}  Bosluk işaretle · * hepsini işaretle · o hepsini tek pencerede onayla · Enter kanıtı göster$RS" $w)) }
+    if ($kapilar.Count + $inc.Count) { $L.Add((Blank $w)) }
 
     # 1b) TAKILI: hata seviyesindeki teshisler (is akisini durduran) onaylarin hemen altinda
     if ($takili.Count) {
-        Bolum $L $bolumBas 'TAKILI' "⛔ TAKILI ($($takili.Count))" $cErr
+        Bolum $L $bolumBas 'TAKILI' "TAKILI ($($takili.Count))" $cErr
         foreach ($t in $takili) { TeshisSatiri $L $t }
         $L.Add((Blank $w))
     }
 
     # 2) SEF SIRASI: kosularin calistirilabilir sonraki adimi
-    Bolum $L $bolumBas 'KOŞULAR' "🏃 KOŞULAR · SIRADAKİ ADIM ($($kos.Count))" $cAccent
+    if ($kos.Count) { Bolum $L $bolumBas 'KOŞULAR' "KOŞULAR · SIRADAKİ ADIM ($($kos.Count))" $cAccent }
     foreach ($k in $kos) {
         $snr = switch ([string]$k.Sonraki.Renk) { 'ok' { $cOk } 'warn' { $cWarn } 'err' { $cErr } default { $cMuted } }
-        [void](GelenSatir $L 'kosu' "kosu:$($k.RunId)" $k "$cText$(Pad (Protect-MerkezSatir ([string]$k.RunId) 16) 16)$RS $cFaint$(Pad (Protect-MerkezSatir ([string]$k.Repo) 14) 14)$RS $cFaint$($k.Biten)/$($k.Isci)$RS  $snr$(Protect-MerkezSatir ([string]$k.Sonraki.Metin) 70)$RS")
+        [void](GelenSatir $L 'kosu' "kosu:$($k.RunId)" $k "$cText$(Pad (Protect-MerkezSatir ([string]$k.RunId) 16) 16)$RS $cFaint$(Pad (Protect-MerkezSatir ([string]$k.Repo) 14) 14)$RS $(if ($k.Isci -gt 0) { "$cFaint$([int]$k.Biten)/$($k.Isci)$RS  " })$snr$(Protect-MerkezSatir ([string]$k.Sonraki.Metin) 70)$RS")
     }
-    if (-not $kos.Count) { $L.Add((Row "$cOk✓$RS ${cFaint}açık koşu yok$RS" $w)) }
-    $L.Add((Blank $w))
+    if ($kos.Count) { $L.Add((Blank $w)) }
 
     # 3) TESHIS: neden -> etki -> duzeltme
-    Bolum $L $bolumBas 'TEŞHİS' "🩺 TEŞHİS · DÜZELT ($($tes.Count))" $(if ($tes.Count) { $cWarn } else { $cFaint })
-    foreach ($t in $tes) { TeshisSatiri $L $t }
-    if (-not $tes.Count) { $L.Add((Row "$cOk✓$RS ${cFaint}$(if ($takili.Count) { 'uyarı yok (hatalar yukarıda, TAKILI)' } else { 'teşhis temiz' })$RS" $w)) }
-    $L.Add((Blank $w))
+    if ($tes.Count) {
+        Bolum $L $bolumBas 'TEŞHİS' "TEŞHİS ($($tes.Count))" $cAccent
+        foreach ($t in $tes) { TeshisSatiri $L $t }
+        $L.Add((Blank $w))
+    }
     }
     OnbBolum $L $bolumBas 'islerPano' { BolumIslerPano $L $bolumBas $a }; $L.Add((Blank $w))
 
     # 4) AKTARIMLAR
     $akt = @($a.Aktarimlar | Sort-Object -Property @{ Expression = { [string]$_.ts } } | Select-Object -First 12)
-    Bolum $L $bolumBas 'AKTARIMLAR' "📨 AKTARIMLAR ($(@($a.Aktarimlar).Count) açık)" $cAccent
+    if ($akt.Count) { Bolum $L $bolumBas 'AKTARIMLAR' "AKTARIMLAR ($(@($a.Aktarimlar).Count) açık)" $cAccent }
     foreach ($hd in $akt) {
         $yasSn = -1; try { $yasSn = ((Get-Date) - [datetime]::Parse([string]$hd.ts)).TotalSeconds } catch { }
         $kimden = Protect-MerkezSatir $(if ($hd.from -is [string]) { [string]$hd.from } else { [string]$hd.from.agent }) 8
         [void](GelenSatir $L 'aktarim' "aktarim:$($hd.id)" $hd "$($kimlikRenk[$kimden])$(Pad $kimden 7)$RS $cFaint$(PadL (KisaYas $yasSn) 6)$RS  $(KonuAyrinti (Protect-MerkezSatir ([string]$hd.question) 140) $cText)")
     }
-    if (-not $akt.Count) { $L.Add((Row "$cOk✓$RS ${cFaint}bekleyen aktarım yok$RS" $w)) }
-    $L.Add((Blank $w))
+    if ($akt.Count) { $L.Add((Blank $w)) }
 
     # 5) SON ISLEMLER
-    Bolum $L $bolumBas 'SON İŞLEMLER' "🧾 SON İŞLEMLER" $cAccent
+    if (-not $script:sonIsler.Count) { return }
+    Bolum $L $bolumBas 'SON İŞLEMLER' "SON İŞLEMLER" $cAccent
     $isl = @($script:sonIsler | Select-Object -First 6)
     foreach ($j in $isl) {
         $d = [string]$j.durum; $canli = ($d -eq 'calisiyor' -and (Test-MerkezIsCanli $j))
@@ -160,7 +163,7 @@ function BolumGelen($L, $bolumBas, $a) {
         $zaman = ''; try { $zaman = ([datetime]::Parse([string]$j.basladi)).ToString('HH:mm') } catch { }
         $L.Add((Row "$icn $cFaint$zaman$RS $cText$(Protect-MerkezSatir ("beyin " + (@($j.argv) -join ' ')) 70)$RS$(if ($d -eq 'calisiyor' -and -not $canli) { " ${cWarn}penceresi kapandı$RS" } elseif ($son) { "  $cFaint$son$RS" })" $w))
     }
-    if (-not $isl.Count) { $L.Add((Row "${cFaint}bu oturumda merkezden çalıştırılan iş yok$RS" $w)) }
+
 }
 
 function TeshisSatiri($L, $t) {

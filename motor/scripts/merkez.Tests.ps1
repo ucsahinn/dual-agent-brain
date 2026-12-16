@@ -104,7 +104,7 @@ Describe 'merkez ekrani (2026-10-15): tek kare duman testi' {
         $LASTEXITCODE | Should Be 0
         $cikti | Should Match 'merkez'
         $cikti | Should Match 'Ajanlar'
-        $cikti | Should Match 'şey seni bekliyor|Her şey yolunda|bekleyen yok'   # Genel: tek karar cumlesi (Pano/Aktar artik Isler sekmesinde)
+        $cikti | Should Match '→ 5 İşler|bekleyen yok'   # Genel: tek karar cumlesi (Pano/Aktar artik Isler sekmesinde)
         $cikti | Should Not Match 'Exception'
     }
 }
@@ -194,7 +194,7 @@ Describe 'merkez PANO in Isler' {
             $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
             try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Isler -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
             $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
-            $LASTEXITCODE | Should Be 0; $plain | Should Match 'PANO \(0\)'; $plain | Should Match 'açık kart yok · beyin pano list'
+            $LASTEXITCODE | Should Be 0; $plain | Should Match 'PANO \(0\)'; $plain | Should Match 'Bekleyen iş yok +· +beyin pano list'; $plain | Should Not Match 'SON İŞLEMLER|AKTARIMLAR'
             $now = (Get-Date).ToString('o')
             @{ schemaVersion=4; tasks=@(
                 @{ id='TASK-1'; title='İlk kart'; status='in_progress'; owner=@{agent='codex'}; updatedAt=$now; leaseUntil=(Get-Date).AddMinutes(45).ToString('o') },
@@ -203,14 +203,14 @@ Describe 'merkez PANO in Isler' {
             $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
             try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Isler -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
             $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
-            $LASTEXITCODE | Should Be 0; $plain | Should Match 'PANO \(2\)'; $plain | Should Match 'TASK-1'; $plain | Should Match 'TASK-2'; $plain | Should Match 'İlk kart'; $plain | Should Match 'kira'
+            $LASTEXITCODE | Should Be 0; $plain | Should Match '2 kart +█+ +1 aktif +1 diğer'; $plain | Should Match 'PANO \(2\)'; $plain | Should Match 'TASK-1'; $plain | Should Match 'TASK-2'; $plain | Should Match 'İlk kart'; $plain | Should Match 'kira'
             $makbuz = Join-Path $scripts '.state\makbuz'; $t = Get-Date
             $events = @(); foreach ($dk in @(3,2,1)) { $events += (@{ ts=$t.AddMinutes(-$dk).ToString('o'); script='takim'; outcome='TAKIM_OK'; agent='codex'; key='same'; note='adim' } | ConvertTo-Json -Compress) }
             [IO.File]::WriteAllLines((Join-Path $makbuz ($t.ToString('yyyy-MM-dd') + '.jsonl')), [string[]]$events)
             $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
-            try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Genel -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
+            try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Hepsi -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
             $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
-            $LASTEXITCODE | Should Be 0; $plain | Should Match 'tümü: 3'; $plain | Should Match '×3'
+            $LASTEXITCODE | Should Be 0; $plain | Should Match 'SON OLAYLAR \(3\)'; $plain | Should Match '×3'; $plain | Should Match '├─ OLAYLAR \(3\)'
         } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
@@ -267,9 +267,32 @@ Describe 'merkez tek kare boyut ve enjeksiyon regresyonu' {
                 foreach ($line in ($plain -split "`r?`n")) { $line.Length | Should BeLessThan ($width + 1) }
                 if ($width -eq 90) { $plain | Should Not Match 'ŞU AN ÇALIŞAN' }
                 else { $plain | Should Match 'ŞU AN ÇALIŞAN'; $plain | Should Match 'R-AKTIF' }
-                foreach ($label in @('Her şey yolunda|şey seni bekliyor|bekleyen yok','SİSTEM')) { $plain | Should Match $label }   # karar cumlesi: canli makine bellek alarmi gecici vault'a sizabilir
+                foreach ($label in @('→ 5 İşler|bekleyen yok','SİSTEM')) { $plain | Should Match $label }   # karar cumlesi: canli makine bellek alarmi gecici vault'a sizabilir
             }
         } finally { $env:BEYIN_CLAUDE_PROJE_KOK = $eskiKok; Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It '24 saat: saatlik kayitlar, zirve ve toplam dar ve genis panelde ayni' {
+        $root = Join-Path $TestDrive 'grafik'
+        $d = Join-Path $root 'motor\scripts\.state\makbuz'
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        $hooks = Join-Path $root 'motor\hooks'
+        New-Item -ItemType Directory -Path $hooks -Force | Out-Null
+        foreach ($name in 'lib.ps1','lib-hizli.ps1','gizli-desenler.json') {
+            Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) "hooks\$name") -Destination $hooks
+        }
+        $t = (Get-Date).AddHours(-2)
+        $events = @(1..3 | ForEach-Object { @{ts=$t.ToString('o');script='flush';outcome='FLUSH_OK';key="demo$_";agent='codex'} | ConvertTo-Json -Compress })
+        [IO.File]::WriteAllLines((Join-Path $d ($t.ToString('yyyy-MM-dd')+'.jsonl')), [string[]]$events)
+        foreach ($w in 90,170) {
+            $enc = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+            try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'merkez.ps1') -Vault $root -Tek -Genislik $w -Yukseklik 45 2>&1 | Out-String }
+            finally { [Console]::OutputEncoding = $enc }
+            $plain = $out -replace ([char]27 + '\[[0-9;?]*[A-Za-z]'),''
+            $LASTEXITCODE | Should Be 0
+            $plain | Should Match 'SAATLİK ETKİNLİK'
+            $plain | Should Match 'Toplam +3 kayıt'; $plain | Should Match 'oturum · özet · yayın · derleme'; if ($w -ge 148) { $plain | Should Match 'BUGÜN +adet' }
+            $plain | Should Match ('En yoğun +' + $t.ToString('HH:00') + ' +3')
+        }
     }
     It 'handoff ve kart basligindaki kontrol karakterleri satir veya OSC baslik enjeksiyonu yapmaz' {
         $safe = Protect-MerkezSatir ("soru`n`e]0;INJECT`a devam")
@@ -500,7 +523,7 @@ Describe 'merkez 1.5.0: sekmeler, ayrinti, bugun verisi, satir komutu' {
         $script:esc = [string][char]27
         function Duz([string]$s) { return [regex]::Replace([regex]::Replace($s, ($script:esc + '\[[0-9;?]*[A-Za-z]'), ''), ($script:esc + '\][^' + [char]7 + ']*' + [char]7 + '?'), '') }
     }
-    It 'gercek vault: dort sekme, ayrinti acik ve kapali, 90/120/170/210 sutunda her satir tam genislikte' {
+    It 'gercek vault: bes sekme, ayrinti acik ve kapali, 90/120/170/210 sutunda her satir tam genislikte' {
         $vault = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
         foreach ($g in @(@{ W = 90; A = $false }, @{ W = 120; A = $true }, @{ W = 170; A = $false }, @{ W = 210; A = $true })) {
             $eskiKod = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -520,7 +543,17 @@ Describe 'merkez 1.5.0: sekmeler, ayrinti, bugun verisi, satir komutu' {
             }
             # Gercek vault: -Ayrinti ilk ajani secer ve secim gorunur kalsin diye kaydirir. Pano kalabaliksa (2026-11-26:
             # 25 onay bekleyen kart + kota karti) SIRADA basligi ustte kalir; o zaman kaydirma satiri gorunmek zorundadir.
-            $parcalar[0] | Should Match 'şey seni bekliyor|Her şey yolunda|bekleyen yok|▲ \d+ satır yukarıda'; $parcalar[1] | Should Match 'AJAN GRUPLARI'; $parcalar[2] | Should Match 'KOŞULAR'; $parcalar[3] | Should Match 'OLAYLAR'; (($parcalar[4] -match 'onay yok · koşu yok · teşhis temiz') -or ($parcalar[4] -match 'TEŞHİS')) | Should Be $true; $parcalar[4] | Should Match 'PANO'; $parcalar[4] | Should Match 'SON İŞLEMLER'
+            if ($parcalar[0] -notmatch 'satır yukarıda') {
+                $parcalar[0] | Should Match 'aktif ajan'
+                $parcalar[0] | Should Match 'CLAUDE KOTASI|İŞ AKIŞI'
+                $parcalar[0] | Should Match 'Son 2 saat'
+            }
+            $parcalar[1] | Should Match 'incelemede|satır yukarıda'
+            $parcalar[1] | Should Not Match 'SON OLAYLAR'
+            $parcalar[2] | Should Match 'açık koşu|satır yukarıda'
+            $parcalar[3] | Should Match 'son 2 saat'
+            $parcalar[4] | Should Match 'açık kart|satır yukarıda'
+            $parcalar[0] | Should Match '→ 5 İşler|bekleyen yok|▲ \d+ satır yukarıda'; $parcalar[1] | Should Match 'AJAN GRUPLARI'; $parcalar[2] | Should Match 'KOŞULAR'; $parcalar[3] | Should Match 'OLAYLAR'; (($parcalar[4] -match 'Bekleyen iş yok|PANO \([1-9]|AKTARIMLAR') -or ($parcalar[4] -match 'TEŞHİS|TAKILI|ONAY BEKLİYOR|KOŞULAR · SIRADAKİ ADIM')) | Should Be $true; $parcalar[4] | Should Match 'PANO'; $parcalar[4] | Should Not Match 'bu oturumda merkezden çalıştırılan iş yok'
             $out | Should Not Match '[\u26A0\u2714\u2716\u25B6\u23F8\u2699]'
         }
     }
@@ -938,7 +971,7 @@ Describe 'merkez 1.6.1: Claude Code Workflow/Agent iscileri gorunur (B1, 2026-10
                     $eskiKod = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
                     try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'merkez.ps1') -Vault $vault -Tek -Sekme $sek -Genislik $w -Yukseklik $(if ($sek -eq 'Genel') { 120 } else { 50 }) 2>&1 | Out-String } finally { [Console]::OutputEncoding = $eskiKod }   # Genel: canli vault uzunlugundan bagimsiz olsun diye yuksek pencere
                     $plain = [regex]::Replace($out, ([string][char]27 + '\[[0-9;?]*[A-Za-z]'), '')
-                    if ($sek -eq 'Kosular') { $plain | Should Match 'CLAUDE İŞÇİLERİ \(2 çalışıyor'; $plain | Should Match 'ornek-proje' }
+                    if ($sek -eq 'Kosular') { $plain | Should Match 'CLAUDE İŞÇİLERİ \(1 çalışan / 2 ajan · 1 iş akışı'; $plain | Should Match 'ornek-proje' }
                     else { $plain | Should Match 'ŞU AN ÇALIŞAN \(' }
                     if ($sek -eq 'Genel' -and $w -ge 120) { $plain | Should Match 'ornek-proje' }
                     if ($sek -eq 'Genel') { $plain | Should Not Match 'çalışan koşu yok' }

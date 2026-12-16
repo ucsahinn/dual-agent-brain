@@ -112,6 +112,6 @@ Use `kurulum/KILAVUZ.md` to check arguments and side effects. This list grants n
 
 - **History and receipts** — `beyin ara`, `beyin gecmis`, `beyin canli`, `beyin merkez`, `beyin rapor`, `beyin makbuz`
 - **Usage and capacity** — `beyin kullanim`, `beyin maliyet`, `beyin maliyet-tara`, `beyin kota`, `beyin kapasite`, `beyin bekci`
-- **Quality checks** — `beyin geri-getirme-olc`, `beyin ipucu-denetle`, `beyin denetle`, `beyin skill-aday`
+- **Quality checks** — `beyin geri-getirme-olc`, `beyin ipucu-denetle`, `beyin denetle`, `beyin geribildirim`, `beyin skill-aday`
 - **Team and agent channels** — `beyin takim`, `beyin codex`, `beyin claude`, `beyin gemini`, `beyin ortak`
 - **Maintenance** — `beyin yedek`, `beyin ayar`, `beyin zamanla`, `beyin telafi`, `beyin gom`, `beyin konsolide`, `beyin ruya`, `beyin bahcivan`, `beyin copcu`

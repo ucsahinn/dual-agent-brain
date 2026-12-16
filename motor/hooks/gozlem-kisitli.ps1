@@ -13,7 +13,7 @@
 
 function Get-BeyinGozlemClaudeArgs {
     param([string]$Model = 'haiku')
-    if ($Model -notmatch '^[A-Za-z0-9._:-]{1,64}$') { throw "gecersiz model adi: $Model" }
+    if ($Model -cnotmatch '^[A-Za-z0-9._:-]{1,64}$') { throw "gecersiz model adi: $Model" }
     return ('-p --model ' + $Model + ' --restricted --strict-mcp-config --tools "Read,Write" --setting-sources "" --disable-slash-commands --no-session-persistence')
 }
 

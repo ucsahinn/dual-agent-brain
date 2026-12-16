@@ -50,6 +50,32 @@ function Remove-Oturum([string]$Sid) {
     Get-ChildItem -LiteralPath $p.Sessions -Filter "$Sid*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
+Describe 'ConvertTo-BeyinKuralOzeti: butun kurallar kisa haliyle girer' {
+    $uzun = 'cok uzun ayrinti ' * 40
+    $satir = @('# Kurallar', '', '## Aktif kurallar', '')
+    foreach ($i in 1..29) {
+        $satir += "- **kural:** K$i vault (notlar: $uzun) uzak depoya gitmez; $uzun"
+        $satir += "  devam satiri $i"
+        $satir += "  **neden:** GEREKCE$i"
+        $satir += ''
+    }
+    $satir += @('- **kural:** KISA kural aynen kalir.', '', '## Nasil eklenir', '', '```markdown', '- **kural:** SABLON', '```')
+    $metin = $satir -join "`r`n"
+    foreach ($tavan in 2400, 3800) {
+        $o = ConvertTo-BeyinKuralOzeti -Metin $metin -Tavan $tavan
+        It "tavan ${tavan}: 30 kuralin hepsi var, tavan asilmaz" {
+            ($o.Length -le $tavan) | Should Be $true
+            foreach ($i in 1..29) { $o.Contains("- K$i vault uzak depoya gitmez") | Should Be $true }
+            $o.Contains('- KISA kural aynen kalir.') | Should Be $true
+        }
+        It "tavan ${tavan}: neden satirlari ve sablon girmez" { $o | Should Not Match 'GEREKCE|SABLON' }
+    }
+    It 'bicim taninmazsa ya da yer yetmezse metin aynen doner (eski kirpma calisir)' {
+        (ConvertTo-BeyinKuralOzeti -Metin $uzun -Tavan 100) | Should Be $uzun
+        (ConvertTo-BeyinKuralOzeti -Metin $metin -Tavan 500) | Should Be $metin
+    }
+}
+
 Describe 'session-start: Claude Code 10k tavani' {
     $sid = "kanca-test-ss-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
     $ctx = Invoke-Kanca 'session-start.ps1' @{ session_id = $sid; cwd = $vault; hook_event_name = 'SessionStart'; source = 'startup' }
@@ -360,6 +386,33 @@ Describe 'Faz A (2026-10-06): pano gorunumu, cakisma, kaynak onerisi, maske, sen
             (@($j.PSObject.Properties.Name) -join ',') | Should Be 'v,ts,onerilen,tavan,bosRamGB,commitYuzde,neden'
         } finally { if ($null -eq $oldMinRam) { Remove-Item Env:BEYIN_KAPASITE_MIN_RAM_GB -ErrorAction SilentlyContinue } else { $env:BEYIN_KAPASITE_MIN_RAM_GB = $oldMinRam }; Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
     }
+    It 'Get-BeyinKaynakOzeti: verilen commit esigi kullanilir ve neden yazilir (2026-12-16)' {
+        $tv = Join-Path $env:TEMP ("beyin-esik-" + [guid]::NewGuid().ToString('N'))
+        $tp = Get-BeyinPaths -Vault $tv
+        New-Item -ItemType Directory -Force -Path $tp.ScrState | Out-Null
+        try {
+            Mock Get-CimInstance { [pscustomobject]@{ TotalVirtualMemorySize = 100 * 1MB; FreeVirtualMemory = 20 * 1MB; FreePhysicalMemory = 12 * 1MB } }
+            $a = Get-BeyinKaynakOzeti -Paths $tp -OnbellekDk 0 -CommitEsik 70
+            $a.Esik | Should Be $true
+            $a.EsikNeden | Should Be 'commit %80 (sinir %70)'
+            $a.Satir | Should Match '%70 siniri'
+            $b = Get-BeyinKaynakOzeti -Paths $tp -OnbellekDk 0 -CommitEsik 95
+            $b.Esik | Should Be $false
+            $b.EsikNeden | Should Be ''
+            New-Item -ItemType Directory -Force -Path $tp.Sessions | Out-Null
+            foreach ($i in 1..5) {
+                $f = Join-Path $tp.Sessions "s$i.json"; Set-Content -LiteralPath $f -Value '{}'
+                (Get-Item -LiteralPath $f).LastWriteTime = (Get-Date).AddHours(-5)
+            }
+            $c = Get-BeyinKaynakOzeti -Paths $tp -OnbellekDk 0 -CommitEsik 95
+            # sessiz oturum tek basina uyari degil; bellek daralinca satirda bilgi olarak gorunur
+            $c.BostaOturum | Should Be 5
+            $c.Esik | Should Be $false
+            $d = Get-BeyinKaynakOzeti -Paths $tp -OnbellekDk 0 -CommitEsik 70
+            $d.EsikNeden | Should Be 'commit %80 (sinir %70)'
+            $d.Satir | Should Match '5 oturum'
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+    }
     It 'kapasite onerisi (2026-10-19 regresyon): commit esigi asildiysa 0-1; bos RAM ile olcekli; tavan 8' {
         # eski formul (bos RAM GB, 2-6) commit %88 + 6 GB bos RAM'de 6 oneriyordu
         (Get-BeyinKapasiteOneri -CommitYuzde 88 -BosRamGB 6).Onerilen | Should Be 2
@@ -619,8 +672,30 @@ Describe 'Faz B BB3 (2026-10-06): devir blogu' {
         $a.Ok | Should Be $true
         $acik.Count | Should Be 1
         [string]$acik[0].id | Should Be $b.Id
+        [string]$acik[0].question | Should Match 'ikinci devir'
         [string]$acik[0].kind | Should Be 'devir'
         [string]$ilk.status | Should Be 'tamam'
+    }
+    # Ayri Context: Pester 3'te It icindeki Mock bulundugu blogun sonuna kadar acik kalir.
+    Context 'yazim hatasi' {
+    It 'Add-BeyinDevir: yeni devir yazilamazsa eskisi acik kalir; ayni metin kendi kaydini kapatmaz' {
+        $tv = Join-Path $env:TEMP ("beyin-devir-" + [guid]::NewGuid().ToString('N'))
+        $tp = Get-BeyinPaths -Vault $tv
+        New-Item -ItemType Directory -Force -Path $tp.ScrState | Out-Null
+        try {
+            $null = Add-BeyinDevir -Paths $tp -Ozet "**Devir:** birinci devir metni burada duruyor." -Agent 'claude' -Proje 'p1' -SessionKey 'k1'
+            $ayni = Add-BeyinDevir -Paths $tp -Ozet "**Devir:** birinci devir metni burada duruyor." -Agent 'claude' -Proje 'p1' -SessionKey 'k1'
+            $acikAyni = @(Get-BeyinHandoffAcik -Paths $tp -Kime 'claude')
+            Mock Add-BeyinHandoff { @{ Ok = $false; Id = ''; Hata = 'kilit'; Kod = 'YAZILAMADI'; Maske = 0 } }
+            $b = Add-BeyinDevir -Paths $tp -Ozet "**Devir:** ikinci devir metni burada duruyor." -Agent 'claude' -Proje 'p1' -SessionKey 'k1'
+            $acik = @(Get-BeyinHandoffAcik -Paths $tp -Kime 'claude')
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+        $ayni.Ok | Should Be $true
+        $acikAyni.Count | Should Be 1
+        $b.Ok | Should Be $false
+        $acik.Count | Should Be 1
+        [string]$acik[0].id | Should Be ([string]$acikAyni[0].id)
+    }
     }
     It 'teslim suzgeci: hedef projesiz soru her projede, -Hedef verilen yalniz o projede, devir yalniz kendi projesinde' {
         $tv = Join-Path $env:TEMP ("beyin-teslim-" + [guid]::NewGuid().ToString('N'))
@@ -673,6 +748,18 @@ Describe 'Faz B BB3 (2026-10-06): devir blogu' {
         $ctx.Contains('KANCATEST-DEVIR-BASKA') | Should Be $false
         $s1 | Should Be 'tamam'
         $s2 | Should Be 'acik'
+    }
+    It 'session-start: uzun aktarimda bile siradaki adim, elenen yol ve yarim is gosterilir' {
+        $sid = "kanca-test-alan-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
+        $tv = New-KancaVault
+        $tp = Get-BeyinPaths -Vault $tv
+        $proje = Get-BeyinProjectLeaf -Path $tv -Paths $tp
+        $uzun = 'KANCATEST-GOVDE ' + ('uzun govde metni ' * 70)
+        $null = Add-BeyinHandoff -Paths $tp -Metin $uzun -Kime 'claude' -Proje $proje -FromAgent 'codex' -Sonraki 'KANCATEST-SONRAKI testi kos' -Elenen 'KANCATEST-ELENEN onbellek denendi, yavas' -Yarim 'KANCATEST-YARIM lib duzenlemesi'
+        try {
+            $ctx = Invoke-KancaIn $tv 'session-start.ps1' @{ session_id = $sid; cwd = $tv; hook_event_name = 'SessionStart'; source = 'startup' }
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+        foreach ($beklenen in 'KANCATEST-GOVDE', 'KANCATEST-SONRAKI', 'KANCATEST-ELENEN', 'KANCATEST-YARIM') { $ctx.Contains($beklenen) | Should Be $true }
     }
 }
 

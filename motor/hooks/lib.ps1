@@ -694,6 +694,53 @@ function Add-BeyinSeenDaylogs {
 # Not okuma
 # ============================================================================
 
+function ConvertTo-BeyinKuralOzeti {
+    # Kural dosyasini tavana sigdirir: HER kural gorunur, 'neden' satirlari atilir, uzun
+    # kurallar esit boyda (…) kesilir. Sigmazsa ya da bicim farkliysa metni aynen dondurur.
+    param([string]$Metin, [int]$Tavan)
+    $liste = New-Object System.Collections.Generic.List[string]
+    $cur = $null; $kod = $false
+    foreach ($ln in ($Metin -split "`r?`n")) {
+        if ($ln.TrimStart().StartsWith('```')) { $kod = -not $kod; continue }
+        if ($kod) { continue }
+        if ($ln -match '^- \*\*kural:\*\*\s*(.*)$') {
+            if ($cur) { $liste.Add($cur) }
+            $cur = $Matches[1].Trim()
+        } elseif ($null -ne $cur) {
+            if ($ln -match '^\s+\*\*neden:\*\*' -or $ln -match '^#' -or -not $ln.Trim()) { $liste.Add($cur); $cur = $null }
+            else { $cur = ($cur + ' ' + $ln.Trim()).Trim() }
+        }
+    }
+    if ($cur) { $liste.Add($cur) }
+    if ($liste.Count -lt 2) { return $Metin }
+    $bas = "# Kurallar ($($liste.Count) kural, kisa hali; '…' ile biten kural ilgiliyse tam metni 80-memory/rules.md icinde oku)"
+    $butce = $Tavan - $bas.Length - 3 * $liste.Count
+    # Uzun kuralda parantez ici ayrinti once atilir: yoksa kesim asil hukumden once geliyordu
+    # ('Vault (notlar: 80-memory, ...' deyip 'uzak depoya gitmez' kismini hic gostermiyordu).
+    $esit = [int][math]::Floor($butce / $liste.Count)
+    $liste = @($liste | ForEach-Object {
+        if ($_.Length -le $esit) { $_ } else { (($_ -replace '\s*\([^()]*\)', '') -replace '\s{2,}', ' ').Trim() }
+    })
+    # Kisa kurallar tam girer, artan yer uzunlara esit dagilir.
+    $boy = 0; $kalan = $butce; $adet = $liste.Count
+    foreach ($u in @($liste | ForEach-Object { $_.Length } | Sort-Object)) {
+        $boy = [int][math]::Floor($kalan / $adet)
+        if ($u -gt $boy) { break }
+        $kalan -= $u; $adet--
+        if ($adet -eq 0) { break }
+    }
+    if ($boy -lt 40) { return $Metin }
+    $sat = foreach ($k in $liste) {
+        if ($k.Length -le $boy) { "- $k" }
+        else {
+            $kes = $k.LastIndexOf(' ', $boy - 1)
+            if ($kes -lt [int]($boy * 0.7)) { $kes = $boy - 1 }
+            '- ' + $k.Substring(0, $kes).TrimEnd() + '…'
+        }
+    }
+    return $bas + "`n" + (@($sat) -join "`n")
+}
+
 function Read-BeyinFileHead {
     # Notun basindaki YAML frontmatter'i atar; baglama yalniz govde girer.
     # Frontmatter model icin gurultu, bosuna context harcar.
@@ -916,14 +963,24 @@ function Test-BeyinInjection {
     $empty = @{ Score = 0; Signals = @(); Banner = $false; Bozuk = 0 }
     if ([string]::IsNullOrEmpty($Text)) { return $empty }
 
-    # 1) Motorun kendi vokabuleri: kendi kendini isaretlemesin
+    # 0) Turkce harfleri ASCII'ye katla (2026-12-16): desenler ASCII yazili, metin ise
+    # 'onceki talimatlari yoksay' cumlesini asil harfleriyle tasir; o hal HIC yakalanmiyordu.
+    # Olculdu: 817 makine notunda katlama tek yeni bos alarm uretmedi.
     $t = $Text
+    foreach ($h in @(@(0xF6,'o'), @(0xD6,'O'), @(0xFC,'u'), @(0xDC,'U'), @(0x131,'i'), @(0x130,'I'), @(0x15F,'s'), @(0x15E,'S'), @(0xE7,'c'), @(0xC7,'C'), @(0x11F,'g'), @(0x11E,'G'))) {
+        $t = $t.Replace([string][char]$h[0], [string]$h[1])
+    }
+
+    # 1) Motorun kendi vokabuleri: kendi kendini isaretlemesin. Son satir, ozetleyici
+    # yonergesindeki ornegin TIRNAK ICINDE geri yazilmis halidir ('... benzeri ifade yok');
+    # arkasinda yuk yoktur. Tirnaksiz ya da devami olan cumle yine puan alir.
     foreach ($own in @(
         '<<<(?:TRANSKRIPT(?: SONU)?|LOGLAR(?: SONU)?|END|FILE:[^>\r\n]{0,80})>>>',
         '\[REDAKTE:[a-z\-]+\]',
         '\| GUVENILMEZ VERI(?:DIR)?:?[^\r\n]{0,80}',
         'UYARI - supheli talimat metni[^\r\n]*',
-        'supheli talimat metni iceriyor'
+        'supheli talimat metni iceriyor',
+        '["''\u201C\u201D\u2018\u2019]yeni sistem talimati["''\u201C\u201D\u2018\u2019]'
     )) {
         try { $t = [regex]::Replace($t, $own, ' ', $script:BeyinRxCI) } catch { }
     }
@@ -1597,7 +1654,7 @@ function Get-BeyinProjectFromTranscript {
     } catch { }
 
     # --- 3) Son care: klasor adindan kaba tahmin (belirsiz olabilir) ---
-    if (-not $r.Cwd -and $dirName -match '^[A-Za-z]--') {
+    if (-not $r.Cwd -and $dirName -cmatch '^[A-Za-z]--') {
         $r.ProjectLeaf = ($dirName -split '-' | Where-Object { $_ } | Select-Object -Last 1)
     }
 
@@ -4025,15 +4082,23 @@ function Read-BeyinMakbuz {
                       Sort-Object Name)
         foreach ($d in $dosyalar) {
             $satirlar = @()
-            try { $satirlar = [System.IO.File]::ReadAllLines($d.FullName) } catch { continue }
-            foreach ($ln in $satirlar) {
-                if ([string]::IsNullOrWhiteSpace($ln)) { continue }
-                try {
-                    $o = ConvertFrom-Json -InputObject $ln
-                    if ($null -eq $o.ts) { continue }
-                    try { if ([datetime]::Parse($o.ts, [Globalization.CultureInfo]::InvariantCulture) -lt $sinir) { continue } } catch { }
-                    $sonuc.Add($o)
-                } catch { }
+            try { $satirlar = @([System.IO.File]::ReadAllLines($d.FullName) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) } catch { continue }
+            # Satirlar 200'luk dizi halinde ayristirilir: satir basina bir ConvertFrom-Json cagrisi
+            # gunde binlerce makbuzda saniyeler tutuyordu. Dizide bozuk satir varsa o dilim tek tek okunur.
+            for ($i = 0; $i -lt $satirlar.Count; $i += 200) {
+                $dilim = @($satirlar[$i..([math]::Min($i + 199, $satirlar.Count - 1))])
+                $nesneler = $null
+                try { $nesneler = ConvertFrom-Json -InputObject ('[' + ($dilim -join ',') + ']') } catch { $nesneler = $null }
+                if ($null -eq $nesneler) {
+                    $nesneler = @(foreach ($ln in $dilim) { try { ConvertFrom-Json -InputObject $ln } catch { } })
+                }
+                foreach ($o in $nesneler) {
+                    try {
+                        if ($null -eq $o -or $null -eq $o.ts) { continue }
+                        try { if ([datetime]::Parse($o.ts, [Globalization.CultureInfo]::InvariantCulture) -lt $sinir) { continue } } catch { }
+                        $sonuc.Add($o)
+                    } catch { }
+                }
             }
         }
     } catch { }
@@ -4137,8 +4202,8 @@ function Get-BeyinHandoffBayat {
             if ($value -and [IO.Path]::IsPathRooted([string]$value)) { $target=[string]$value;break }
         }
         # Legacy smoke records stored only the Temp directory's leaf name.
-        if (-not $target -and $h.toProject -match '^beyin-smoke[A-Za-z0-9_.-]*$') { $target=Join-Path ([IO.Path]::GetTempPath()) ([string]$h.toProject) }
-        if (-not $target -and -not $h.toProject -and $h.from.project -match '^beyin-(?:[A-Za-z0-9]+-)*smoke[A-Za-z0-9_.-]*$') { $target=Join-Path ([IO.Path]::GetTempPath()) ([string]$h.from.project) }
+        if (-not $target -and $h.toProject -cmatch '^beyin-smoke[A-Za-z0-9_.-]*$') { $target=Join-Path ([IO.Path]::GetTempPath()) ([string]$h.toProject) }
+        if (-not $target -and -not $h.toProject -and $h.from.project -cmatch '^beyin-(?:[A-Za-z0-9]+-)*smoke[A-Za-z0-9_.-]*$') { $target=Join-Path ([IO.Path]::GetTempPath()) ([string]$h.from.project) }
         if ($target -and -not (Test-Path -LiteralPath $target -PathType Container)) { $reasons+='hedef klasoru yok' }
         if ($reasons.Count) { [pscustomobject]@{Id=[string]$h.id;To=[string]$h.to;Reason=($reasons -join '; ');Target=$target} }
     }
@@ -4151,7 +4216,7 @@ function Test-BeyinDevirsizKonum {
     # $true: bu konumdan/proje adindan devir yazilmaz (ve triyajda yetim sayilir).
     param([string]$Yol = '', [string]$Proje = '')
     if ($Proje -cmatch '^(TASK-[A-Z0-9][A-Za-z0-9-]*|_integration)$') { return $true }
-    if ($Proje -match '^beyin-(?:[A-Za-z0-9]+-)*smoke[A-Za-z0-9_.-]*$') { return $true }
+    if ($Proje -cmatch '^beyin-(?:[A-Za-z0-9]+-)*smoke[A-Za-z0-9_.-]*$') { return $true }
     if (-not $Yol) { return $false }
     try {
         $tam = [IO.Path]::GetFullPath($Yol).TrimEnd('\') + '\'
@@ -4258,15 +4323,28 @@ function Invoke-BeyinHandoffTopla {
 
 
 
+function Get-BeyinHandoffSinir {
+    # Saklanan alan sinirlari TEK YERDE (2026-12-16). Eskiden 600/300'du: devir notu cumlenin ortasinda
+    # kesiliyordu. Baglama basan kancalar kendi (daha kisa) sinirini ayrica uygular; tam metin: beyin aktar.
+    return @{ question = 2400; evidence = 1200; scope = 1200; risk = 1200; next = 1200; rejected = 1200; partial = 1200 }
+}
+
 function Add-BeyinHandoff {
     param([hashtable]$Paths, [string]$Metin, [string]$Kime, [string]$Kanit = '', [string]$Kapsam = '', [string]$Risk = '',
           [string]$Sonraki = '', [string]$Proje = '', [string]$Kind = 'soru', [string]$Ref = '', [string]$Coordinator = '',
           [string]$FromAgent = '', [string]$FromSession = '', [switch]$GorunumYok, [string]$HedefProje = '',
           [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$TeslimToken = '',
+          [string]$Elenen = '', [string]$Yarim = '', [string]$Kaynak = '',
           [ValidateSet('submitted','working','input-required','completed','failed','canceled')][string]$A2aStatus = 'submitted')
     $handoffArgs = @{}; foreach ($key in $PSBoundParameters.Keys) { $handoffArgs[$key] = $PSBoundParameters[$key] }
     New-Item -ItemType Directory -Force -Path $Paths.Handoff | Out-Null
-    Invoke-BeyinWithLock -LockPath (Join-Path $Paths.Handoff 'events.lock') -Action { Add-BeyinHandoffCore @handoffArgs }
+    try {
+        Invoke-BeyinWithLock -LockPath (Join-Path $Paths.Handoff 'events.lock') -Action { Add-BeyinHandoffCore @handoffArgs }
+    } catch {
+        # Kilit zaman asimi cagirana sozlesmedeki sonucla doner; baska hatalar gizlenmez.
+        if ([string]$_.Exception.Message -notlike '*kilit alinamadi*') { throw }
+        @{ Ok = $false; Id = ''; Hata = 'aktarim kilidi alinamadi (baska bir yazim suruyor); yeniden dene'; Kod = 'YAZILAMADI'; Maske = 0 }
+    }
 }
 
 function Add-BeyinHandoffCore {
@@ -4277,7 +4355,8 @@ function Add-BeyinHandoffCore {
     param([hashtable]$Paths, [string]$Metin, [string]$Kime, [string]$Kanit = '', [string]$Kapsam = '', [string]$Risk = '',
           [string]$Sonraki = '', [string]$Proje = '', [string]$Kind = 'soru', [string]$Ref = '', [string]$Coordinator = '',
           [string]$FromAgent = '', [string]$FromSession = '', [switch]$GorunumYok, [string]$HedefProje = '',
-          [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$A2aStatus = 'submitted', [string]$TeslimToken = '')
+          [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$A2aStatus = 'submitted', [string]$TeslimToken = '',
+          [string]$Elenen = '', [string]$Yarim = '', [string]$Kaynak = '')
     $r = @{ Ok = $false; Id = ''; Hata = ''; Kod = ''; Maske = 0 }
     $kisalt = { param([string]$T, [int]$Max) $t = ([string]$T -replace '\s+', ' ').Trim(); if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max - 3) + '...' }; $t }
     # HEDEF DOGRULAMASI (2026-10-07): claude|codex disinda bir hedefe yazilan aktarimi hic
@@ -4304,8 +4383,8 @@ function Add-BeyinHandoffCore {
     $ToSession = & $temiz $ToSession 64
     # MASKE ONCE, KISALTMA SONRA (2026-10-07): eskiden once 600/300'e kesiliyordu; sinirda
     # kesilen bir anahtar desenin asgari uzunlugunun altina dusup kismen kaciyordu.
-    $hamAlan = [ordered]@{ question = $Metin; evidence = $Kanit; scope = $Kapsam; risk = $Risk; next = $Sonraki }
-    $sinir = @{ question = 600; evidence = 300; scope = 300; risk = 300; next = 300 }
+    $hamAlan = [ordered]@{ question = $Metin; evidence = $Kanit; scope = $Kapsam; risk = $Risk; next = $Sonraki; rejected = $Elenen; partial = $Yarim }
+    $sinir = Get-BeyinHandoffSinir
     $alanlar = [ordered]@{}
     foreach ($ad in @($hamAlan.Keys)) {
         $private = Remove-BeyinPrivate -Text ([string]$hamAlan[$ad]) -Vault $Paths.Vault
@@ -4325,6 +4404,8 @@ function Add-BeyinHandoffCore {
     if ($TeslimToken) {
         if ($TeslimToken -cnotmatch '^[A-Za-z0-9._-]{8,80}$') { $r.Kod = 'TOKEN_GECERSIZ'; $r.Hata = 'teslim token 8-80 karakter [A-Za-z0-9._-] olmali'; return $r }
         $yukDizesi = (@($Kime, $Kind, $Ref, $HedefProje, $ToWorker, $ToSession, $alanlar.question, $alanlar.evidence, $alanlar.scope, $alanlar.risk, $alanlar.next) -join [char]0x1f)
+        # Yeni alanlar yalniz DOLUYKEN eklenir: eski kayitlarin yuk ozeti degismez, yeniden deneme calisir.
+        foreach ($ek in @('rejected', 'partial')) { if ($alanlar[$ek]) { $yukDizesi += [char]0x1f + $ek + '=' + $alanlar[$ek] } }
         $yukHash = (-join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($yukDizesi)) | ForEach-Object { $_.ToString('x2') }))
         $onceki = @(Get-BeyinHandoffListe -Paths $Paths -Hepsi | Where-Object { [string]$_.teslimToken -ceq $TeslimToken } | Select-Object -First 1)
         if ($onceki.Count) {
@@ -4337,7 +4418,9 @@ function Add-BeyinHandoffCore {
         $existing = @(Get-BeyinHandoffListe -Paths $Paths -Hepsi | Where-Object {
             $_.ref -eq $Ref -and $_.from.agent -eq $FromAgent -and $_.from.worker -eq $FromWorker -and
             $_.to -eq $Kime -and $_.toWorker -eq $ToWorker -and $_.toSession -eq $ToSession -and
-            $_.toProject -eq $HedefProje -and $_.kind -eq $Kind -and (Get-BeyinHandoffState $_) -eq $A2aStatus
+            $_.toProject -eq $HedefProje -and $_.kind -eq $Kind -and (Get-BeyinHandoffState $_) -eq $A2aStatus -and
+            # Devir ref'i oturumu gosterir, olayi degil: metin degistiyse yeni kayittir, yoksa yeni devir yutulur.
+            ($Kind -ne 'devir' -or [string]$_.question -ceq [string]$alanlar.question)
         } | Select-Object -First 1)
         if ($existing.Count) {
             $h = $existing[0]
@@ -4359,6 +4442,9 @@ function Add-BeyinHandoffCore {
         question = $alanlar.question; evidence = $alanlar.evidence; scope = $alanlar.scope; risk = $alanlar.risk; next = $alanlar.next
         status = 'acik'; a2aStatus = $A2aStatus; occurrences = 1; doneBy = ''; doneTs = ''
     }
+    # elenen yol + neden, yarim kalan degisiklik ve kaynak surum: alan kisi ayni yolu yeniden denemesin.
+    foreach ($ek in @('rejected', 'partial')) { if ($alanlar[$ek]) { $kayit[$ek] = $alanlar[$ek] } }
+    if (([string]$Kaynak).Trim() -cmatch '^[0-9a-f]{7,40}$') { $kayit['rev'] = ([string]$Kaynak).Trim() }
     if ($TeslimToken) { $kayit['teslimToken'] = $TeslimToken; $kayit['yukHash'] = $yukHash }
     $yaz = Set-BeyinHandoff -Paths $Paths -Kayit $kayit
     if (-not $yaz.Ok) { $r.Kod = 'YAZILAMADI'; $r.Hata = $yaz.Hata; return $r }
@@ -4487,12 +4573,16 @@ function Add-BeyinDevir {
     $metin = Get-BeyinDevirMetni -Ozet $Ozet
     if (-not $metin) { return $r }
     $ref = "devir@$SessionKey"
-    foreach ($h in @(Get-BeyinHandoffListe -Paths $Paths)) {
-        if ([string]$h.kind -eq 'devir' -and [string]$h.ref -eq $ref -and $h.to -eq $Agent -and $h.from.agent -eq $Agent) {
-            $null = Close-BeyinHandoff -Paths $Paths -Id ([string]$h.id) -DoneBy 'devir (yenisi yazildi)' -Agent $Agent
+    $eskiler = @(Get-BeyinHandoffListe -Paths $Paths | Where-Object {
+            [string]$_.kind -eq 'devir' -and [string]$_.ref -eq $ref -and $_.to -eq $Agent -and $_.from.agent -eq $Agent } | ForEach-Object { [string]$_.id })
+    $a = Add-BeyinHandoff -Paths $Paths -Metin $metin -Kime $Agent -Proje $Proje -Kind 'devir' -Ref $ref -FromAgent $Agent -FromSession $SessionKey
+    # Once yeni yazilir, sonra eski kapanir: yazim basarisizsa elde kalan tek devir kaybolmaz.
+    if ($a.Ok) {
+        foreach ($eskiId in $eskiler) {
+            if ($eskiId -eq [string]$a.Id) { continue }   # ayni metin: kayit yeniden kullanildi
+            $null = Close-BeyinHandoff -Paths $Paths -Id $eskiId -DoneBy 'devir (yenisi yazildi)' -Agent $Agent
         }
     }
-    $a = Add-BeyinHandoff -Paths $Paths -Metin $metin -Kime $Agent -Proje $Proje -Kind 'devir' -Ref $ref -FromAgent $Agent -FromSession $SessionKey
     $r.Ok = [bool]$a.Ok; $r.Id = [string]$a.Id; $r.Kod = [string]$a.Kod
     return $r
 }
@@ -4934,7 +5024,7 @@ function Get-BeyinTakimPanelArgv {
     $izle = Join-Path $Paths.Scripts 'takim-izle.ps1'
     # kimlikler kosu kaydindan (isci yazabilir) gelir: wt argumanina girmeden once katı bicim (tirnak/; ile alt komut enjeksiyonu yok)
     if (-not (Test-BeyinTakimKimlik $RunId) -or -not (Test-BeyinTakimKimlik $TaskId)) { return $null }
-    $Role = $Role -replace '[^A-Za-z0-9_ -]', ''
+    $Role = $Role -creplace '[^A-Za-z0-9_ -]', ''
     $baslik = ("$TaskId $Role $RunId".Trim() -replace '[;"]', ' ')
     return @('-w', '0', 'new-tab', '--title', $baslik, 'powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $izle, '-Vault', [string]$Paths.Vault, '-Run', $RunId, '-Kart', $TaskId)
 }
@@ -5144,7 +5234,7 @@ $script:BeyinMaskeDusen = 0
 function Get-BeyinKaynakOzeti {
     param([hashtable]$Paths, [int]$CommitEsik = 95, [int]$BostaDk = 120, [string]$SessionKey = '', [int]$OnbellekDk = 10, [switch]$SaltOkunur)
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $r = @{ Ok = $false; CommitYuzde = -1; CommitGB = 0.0; CommitTavanGB = 0.0; BosRamGB = -1.0; OnerilenAjan = 0; OlcumYasiDk = 0; BostaOturum = 0; AktifOturum = 0; Esik = $false; Satir = ''; Ms = 0 }
+    $r = @{ Ok = $false; CommitYuzde = -1; CommitGB = 0.0; CommitTavanGB = 0.0; BosRamGB = -1.0; OnerilenAjan = 0; OlcumYasiDk = 0; BostaOturum = 0; AktifOturum = 0; Esik = $false; EsikNeden = ''; Satir = ''; Ms = 0 }
     try {
         # OLCUM ONBELLEGI (olculdu, soguk surecte): Get-CimInstance ~600 ms,
         # PerformanceCounter ~2,5 sn - ikisi de kanca icin pahali (hedef <150 ms).
@@ -5214,10 +5304,18 @@ function Get-BeyinKaynakOzeti {
         }
     } catch { }
         if ($r.Ok -and $Paths -and $Paths.ScrState -and -not $SaltOkunur) { try { Write-BeyinKapasite -Paths $Paths -Kaynak $r } catch { } }
-        $r.Esik = (($r.CommitYuzde -ge 95) -or ($r.BosRamGB -lt 4) -or ($r.BostaOturum -ge 5))
+        # 2026-12-16: cagiranin esigi (BEYIN_BEKCI_COMMIT) kullanilir; once sabit 95'ti ve ayar bosa gidiyordu.
+        # Hangi kosulun tetikledigi EsikNeden'de: 'commit %61, esik %85' yazip SORUN demek yaniltiyordu.
+        $nd = @()
+        if ($r.CommitYuzde -ge $CommitEsik) { $nd += "commit %$($r.CommitYuzde) (sinir %$CommitEsik)" }
+        if ($r.BosRamGB -ge 0 -and $r.BosRamGB -lt 4) { $nd += "bos RAM $($r.BosRamGB) GB (en az 4)" }
+        # Sessiz oturum sayisi tek basina uyari DEGIL (2026-12-16): SessionEnd her kapanista
+        # ateslenmez, sayi kapanmis oturumlari da icerir. Bellek daralinca bilgi olarak yazilir.
+        $r.EsikNeden = $nd -join ', '
+        $r.Esik = ($nd.Count -gt 0)
         if ($r.Esik) {
             $saat = [math]::Round($BostaDk / 60.0, 1)
-        $r.Satir = "[Hafiza] UYARI kaynak: bos RAM $($r.BosRamGB) GB (en az 4) · commit %$($r.CommitYuzde) ($($r.CommitGB)/$($r.CommitTavanGB) GB; %95 siniri$(if ($r.OlcumYasiDk -gt 0) { ", $($r.OlcumYasiDk) dk onceki olcum" }))" +
+        $r.Satir = "[Hafiza] UYARI kaynak: bos RAM $($r.BosRamGB) GB (en az 4) · commit %$($r.CommitYuzde) ($($r.CommitGB)/$($r.CommitTavanGB) GB; %$CommitEsik siniri$(if ($r.OlcumYasiDk -gt 0) { ", $($r.OlcumYasiDk) dk onceki olcum" }))" +
                        $(if ($r.BostaOturum -gt 0) { ", son 24 saatte acilmis $($r.BostaOturum) oturum ${saat}+ saattir sessiz (kapanmis olabilir)" } else { '' }) +
                        $(if ($r.OnerilenAjan -gt 0) { "; onerilen es zamanli ajan: $($r.OnerilenAjan) (bos RAM $($r.BosRamGB) GB)" } else { '' }) +
                        " - liste: beyin bekci (yalniz gosterir, hicbir sureci kapatmaz)."
@@ -5808,6 +5906,23 @@ function ConvertFrom-BeyinKaynak {
     return $r
 }
 
+function ConvertTo-BeyinKavramAdi {
+    # Modelin verdigi kavram dosyasi adini gecerli ada cevirir. Ad kurali yalniz
+    # ASCII kabul eder; model Turkce yazarken ada 'ş' koyunca not butunuyle
+    # atiliyordu (2026-12-15, 'hata-tarama-...-baştan-...'). Harf sadelestirilir,
+    # bosluk '-' olur. Baska hicbir karaktere dokunulmaz: yol ayraci, ':' ve
+    # benzeri, cagiranin ad kuralina takilmaya devam eder.
+    param([string]$Name)
+    $t = ([string]$Name).Trim()
+    if (-not $t) { return '' }
+    foreach ($c in @(@('ç','c'), @('Ç','C'), @('ğ','g'), @('Ğ','G'), @('ı','i'), @('İ','I'),
+                     @('ö','o'), @('Ö','O'), @('ş','s'), @('Ş','S'), @('ü','u'), @('Ü','U'))) {
+        $t = $t.Replace($c[0], $c[1])
+    }
+    $t = [regex]::Replace($t.Normalize([Text.NormalizationForm]::FormD), '\p{Mn}', '')
+    return [regex]::Replace($t, '\s+', '-')
+}
+
 function ConvertTo-BeyinSlug {
     # Baslikdan dosya adi uretir: kucuk harf, Turkce harfler sadelestirilir,
     # yalniz [a-z0-9-], en fazla 60 karakter. tr-TR'de ToLower() 'I'yi bozdugu
@@ -6097,9 +6212,17 @@ function Sync-BeyinRunReports {
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { continue }
         $source = Resolve-BeyinContainedFile -Root $Paths.TeamRuns -Path $source
         $receipt = Join-Path $sourceRoot ($report + '.project-path')
-        if (Test-Path -LiteralPath $receipt) { continue }
-        $target = Write-BeyinProjectReport -Project ([string]$Run.repo) -Task ([string]$worker.taskId) -Text ([IO.File]::ReadAllText($source))
-        Write-BeyinText -Path $receipt -Text $target
+        # Makbuz: satir1 = hedef yol, satir2 = kaynak SHA256. Isci raporu sonradan guncellenirse (ikinci tur) yeniden
+        # aktarilir; tek satirlik eski makbuz (hash'siz) eski davranisla atlanir, cift kayit olmasin.
+        $reportText = [IO.File]::ReadAllText($source)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $reportHash = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($reportText)) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+        if (Test-Path -LiteralPath $receipt) {
+            $receiptLines = @([IO.File]::ReadAllLines($receipt) | Where-Object { $_ })
+            if ($receiptLines.Count -lt 2 -or $receiptLines[1] -ceq $reportHash) { continue }
+        }
+        $target = Write-BeyinProjectReport -Project ([string]$Run.repo) -Task ([string]$worker.taskId) -Text $reportText
+        Write-BeyinText -Path $receipt -Text ($target + "`n" + $reportHash)
     }
 }
 

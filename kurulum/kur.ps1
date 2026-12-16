@@ -102,7 +102,7 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Vault)) { throw '-Vault bos olamaz.' }
 $cwdFs = (Get-Location -PSProvider FileSystem).ProviderPath
 $Vault = [IO.Path]::GetFullPath([IO.Path]::Combine($cwdFs, $Vault)).TrimEnd('\', '/')
-if ($Vault -match '^[A-Za-z]:$') { $Vault += '\' }   # surucu koku: 'C:' tek basina cwd'ye gore cozulur
+if ($Vault -cmatch '^[A-Za-z]:$') { $Vault += '\' }   # surucu koku: 'C:' tek basina cwd'ye gore cozulur
 $ilerleme = New-Object System.Collections.Generic.List[object]
 $uyarilar = New-Object System.Collections.Generic.List[string]
 # AJAN EVLERI (2026-10-14): motor CLAUDE_CONFIG_DIR ve CODEX_HOME'u izliyordu, kurulum ise hep ~\.claude ve ~\.codex'e
@@ -204,6 +204,16 @@ function Yedekle([string]$Yol) {
     $y = "$Yol.yedek-$((Get-Date).ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture))"
     Copy-Item -LiteralPath $Yol -Destination $y -Force
     return $y
+}
+
+# Motor dosyalarinin eski yedekleri her kurulumda birikiyordu; en yeni $Adet tanesi kalir.
+# Yalniz Yedekle'nin urettigi tam ad kalibi silinir; kullanici ayar yedeklerine CAGRILMAZ.
+function Buda-Yedek([string]$Yol, [int]$Adet = 3) {
+    if ($KuruCalisma) { return }
+    $kalip = '^' + [regex]::Escape((Split-Path $Yol -Leaf)) + '\.yedek-\d{8}-\d{6}$'
+    @(Get-ChildItem -LiteralPath (Split-Path $Yol -Parent) -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match $kalip } | Sort-Object Name -Descending | Select-Object -Skip $Adet) |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 
 Write-Host ''
@@ -483,6 +493,7 @@ foreach ($d in @(@{ K = 'beyin.ps1'; H = (Join-Path $beyinKok 'beyin.ps1') },
             $hd = Split-Path $d.H -Parent
             if (-not (Test-Path -LiteralPath $hd)) { New-Item -ItemType Directory -Force -Path $hd | Out-Null }
             Kopyala-Atomik $kaynak $d.H   # atomik: iki ajanin her kancasinin calistirdigi canli dosya (bkz. Yaz-Bayt)
+            Buda-Yedek $d.H
         }
         Adim $d.K 'kuruldu' $(if ($y) { 'eski surum yedeklendi' } else { 'yeni' })
     }

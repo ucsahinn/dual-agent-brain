@@ -281,7 +281,13 @@ function Repair-AlLinkler {
     foreach ($m in $rxL.Matches($Text)) {
         [void]$sb.Append($Text.Substring($son, $m.Index - $son))
         $leaf = Split-Path -Leaf (($m.Groups[1].Value).Trim())
-        if ($harita.ContainsKey($leaf + '.md')) { [void]$sb.Append($m.Value) } else { [void]$sb.Append($leaf) }
+        $sade = ConvertTo-BeyinKavramAdi -Name $leaf
+        if ($harita.ContainsKey($leaf + '.md')) { [void]$sb.Append($m.Value) }
+        elseif ($harita.ContainsKey($sade + '.md')) {
+            # Not sade adla yazildi: link ona gider, okunan metin ayni kalir.
+            $etiket = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { '|' + $leaf }
+            [void]$sb.Append('[[' + $sade + $etiket + ']]')
+        } else { [void]$sb.Append($leaf) }
         $son = $m.Index + $m.Length
     }
     [void]$sb.Append($Text.Substring($son))
@@ -884,7 +890,7 @@ $yeniler = New-Object System.Collections.Generic.List[object]
 $rxFile = [regex]::new('<<<FILE:\s*(?<name>[^>\r\n]+?)\s*>>>(?<body>[\s\S]*?)<<<END>>>', [System.Text.RegularExpressions.RegexOptions]::None, $script:BeyinRxZamanAsimi)
 foreach ($m in $rxFile.Matches($cikti)) {
     if ($yeniler.Count -ge $MaxKavram) { break }
-    $ad = Split-Path -Leaf (($m.Groups['name'].Value).Trim())
+    $ad = ConvertTo-BeyinKavramAdi -Name (Split-Path -Leaf (($m.Groups['name'].Value).Trim()))
     $govdeHam = ($m.Groups['body'].Value).Trim()
     if ($ad -cnotmatch '^[a-zA-Z0-9._-]{1,80}\.md$' -or -not $govdeHam) {
         Write-BeyinLog -Vault $Vault -Message "al: gecersiz dosya adi atlandi: $ad"
@@ -939,7 +945,7 @@ $guncellenenler = New-Object System.Collections.Generic.List[object]
 $rxGuncelle = [regex]::new('<<<GUNCELLE:\s*(?<name>[^>\r\n]+?)\s*>>>(?<body>[\s\S]*?)<<<END>>>', [System.Text.RegularExpressions.RegexOptions]::None, $script:BeyinRxZamanAsimi)
 foreach ($m in $rxGuncelle.Matches($cikti)) {
     if ($guncellenenler.Count -ge $MAX_GUNCELLE) { break }
-    $ad = Split-Path -Leaf (($m.Groups['name'].Value).Trim())
+    $ad = ConvertTo-BeyinKavramAdi -Name (Split-Path -Leaf (($m.Groups['name'].Value).Trim()))
     $malzeme = ($m.Groups['body'].Value).Trim()
     if ($ad -cnotmatch '^[a-zA-Z0-9._-]{1,80}\.md$' -or -not $malzeme) {
         Write-BeyinLog -Vault $Vault -Message "al: gecersiz guncelleme blogu atlandi: $ad"

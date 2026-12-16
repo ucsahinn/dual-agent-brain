@@ -391,6 +391,21 @@ Describe 'kill guard N1/B7/F1-F7 (1.10.9 guvenlik revizyonu): fail-closed regres
         Test-Engel @('& ("task"+"kill") /IM node.exe /F', '$x = "task" + "kill"; & $x /IM node.exe', '& "$tk" /IM claude.exe', '& ${tk} /IM codex.exe')
         Test-Gec @('npm i && (node build.js)', '& $npm run build', 'echo hi && (cd x)', 'taskkill /PID 99999999 /F')
     }
+    It 'T7: degiskenden cagri + korunan ad kacamagi kapali (claude -p, codex exec onay, tirnakli /IM)' {
+        Test-Engel @(('$c = "{0}"; & $c -p hi' -f $cp), ('$c = "{0}.cmd"; & $c exec "onayla TASK-9"' -f $cx), '$x = "task" + "kill"; & $x "/IM" node.exe',
+                     '$x = "cmd.exe"; & $x /c "task""kill" /IM node.exe')
+    }
+    It 'T8: adinda kill- gecen dosya oldurme sayilmaz; gercek oldurme engelli kalir' {
+        Test-Gec @('Get-Process node; cat motor/hooks/kill-guard.Tests.ps1', 'Get-Process node | Out-File kill-guard-liste.txt', 'grep -n x kill-guard-on.mjs; pgrep node')
+        Test-Engel @('Get-Process node | kill', 'Get-Process node | ForEach-Object { $_.Kill() }', 'kill -Name node', 'pgrep node | xargs kill', 'kill $(pgrep node)')
+    }
+    It 'T9: Beyin ayar/kesif dosyasini okumak serbest; yazma, yorumlayici ve anahtar engelli' {
+        $ay = '~/.beyin/' + 'ayar.json'; $on = '~/.beyin/' + 'kill-guard-on.mjs'
+        Test-Gec @("cat $ay", "Get-Content $ay | ConvertFrom-Json", "cat $ay 2>/dev/null | head -5", "ls -la $on && wc -l $on", "cd ~; grep -n BEYIN $ay")
+        Test-Engel @("echo x > $ay", "cat a.json > $ay", "cat $ay | tee $ay", "cat $ay | sh", "cp a.json $ay", "rm $ay", "sed -i s/a/b/ $ay", "node $on",
+                     "cat `$(rm $ay)", "cat $ay; Set-Content $ay x", "cat $ay & rm $ay", "rg --pre sh x $ay", "cat a 2>$ay", "cat $ay`nrm $ay",
+                     ('cat ' + $ay + ' | grep BEYIN_KILL' + '_GUARD'), "cat $ay; cat motor/scripts/.state/$ap/x.json")
+    }
     It 'korunan izinler: arama metni, normal claude kullanimi, codex exec (onay sozcuksuz)' {
         Test-Gec @(('rg "a|{0} -p" src' -f $cp), "grep -r '$cp -p' docs", "grep -o `"$cp -p`" src", $cp, "$cp --resume abc", "$cp --model opus",
                    "$cx exec -m gpt-6-luna `"TASK-70 icin brief uygula`"", "$cx exec x", 'git status', 'ls ~/.claude/projects',

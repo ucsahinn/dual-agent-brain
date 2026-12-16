@@ -51,7 +51,16 @@ function Resolve-TehlikeJeton([string]$Jeton) {
     return @{ Yol = $x; Cozulmedi = $cozulmedi; Ev = ($home1 -replace '\\', '/') }
 }
 
-function Test-TehlikeHassasYol([string]$Jeton) {
+# Siradan joker (*.json, **/*.json): sabit klasor adi yok VE dosya adi jokerle baslar (uzanti suzgeci).
+# Adin basi yaziliysa (acc*.json) belirli bir dosya araniyordur; onceki komutta klasore girilmis olabilir, muaf degil. Yalniz kendi ADI hassas olan orneklere bakilir;
+# yoksa her *.json, .azure/accessTokens.json yuzunden gizli yol sanilirdi (yanlis alarm).
+function Test-TehlikeSiradanJoker([string]$Yol) {
+    $parcalar = @($Yol -split '/')
+    for ($i = 0; $i -lt $parcalar.Count - 1; $i++) { if ($parcalar[$i] -notin @('', '*', '**', '.')) { return $false } }
+    return $parcalar[-1].StartsWith('*', [StringComparison]::Ordinal)
+}
+
+function Test-TehlikeHassasYol([string]$Jeton, [bool]$SiradanMuaf = $false) {
     if (-not $Jeton) { return $false }
     $r = Resolve-TehlikeJeton $Jeton
     $y = $r.Yol
@@ -61,7 +70,9 @@ function Test-TehlikeHassasYol([string]$Jeton) {
         $sabit = ($y -replace '[*?\[\]\$%`/]', '')
         if ($sabit.Length -ge 3) {
             $rx = '(?:^|/)' + (([regex]::Escape($y) -replace '\\\*', '[^/]*') -replace '\\\?', '[^/]') + '$'
+            $siradan = $SiradanMuaf -and (Test-TehlikeSiradanJoker $y)
             foreach ($o in $script:TehOrnekler) {
+                if ($siradan -and -not (Script:Teh-Esles (($o -split '/')[-1]) $script:TehHassasDesen)) { continue }
                 foreach ($tam in @("$($r.Ev)/$o", $o)) { if (Script:Teh-Esles $tam $rx) { return $true } }
             }
         }
@@ -73,6 +84,8 @@ function Test-TehlikeHassasYol([string]$Jeton) {
 function Get-TehlikeSirOkuma([string]$Komut) {
     $bulgu = New-Object System.Collections.Generic.List[string]
     if (-not $Komut) { return $bulgu }
+    # Komutta hassas klasor geciyorsa (ornek: once o klasore cd, sonra *.json) muafiyet yok.
+    $muaf = -not (Script:Teh-Esles $Komut '\.ssh|\.aws|\.azure')
     foreach ($parca in [regex]::Split($Komut, '[;|&\r\n]+')) {
         $okuma = (Script:Teh-Esles $parca $script:TehOkuFiili) -or ($parca -match '<\s*\S')
         if (-not $okuma) { continue }
@@ -81,7 +94,7 @@ function Get-TehlikeSirOkuma([string]$Komut) {
             $adaylar = @($j)
             if ($j -match '=') { $adaylar += ($j -split '=', 2)[1] }
             foreach ($a in $adaylar) {
-                if (Test-TehlikeHassasYol $a) { $bulgu.Add($j); break }
+                if (Test-TehlikeHassasYol $a $muaf) { $bulgu.Add($j); break }
             }
         }
     }

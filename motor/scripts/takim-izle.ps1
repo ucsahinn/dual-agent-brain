@@ -124,8 +124,8 @@ function Wrap([string]$s, [int]$w) {
     return $out
 }
 function CleanCmd([string]$c) {
-    $c = $c -replace '^"?[A-Za-z]:\\\\?WINDOWS\\\\?System32\\\\?WindowsPowerShell\\\\?v1\.0\\\\?powershell\.exe"?\s+-Command\s+', ''
-    $c = $c -replace '^"?[A-Za-z]:\\WINDOWS\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe"?\s+-Command\s+', ''
+    $c = $c -replace '^"?\w:\\\\?W\wNDOWS\\\\?System32\\\\?W\wndowsPowerShell\\\\?v1\.0\\\\?powershell\.exe"?\s+-Command\s+', ''
+    $c = $c -replace '^"?\w:\\W\wNDOWS\\System32\\W\wndowsPowerShell\\v1\.0\\powershell\.exe"?\s+-Command\s+', ''
     $c = $c -replace '\\\\', '\' -replace '\\"', '"'
     $c = $c -replace '''"''', '''' -replace '^[''"]', '' -replace '[''"]$', ''
     return ($c -replace '\s+', ' ').Trim()

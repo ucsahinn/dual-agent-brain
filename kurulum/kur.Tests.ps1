@@ -71,6 +71,37 @@ Describe 'Claude Node prompt-counter entry is recognized (2026-12-09)' {
     }
 }
 
+Describe 'motor dosyasi yedekleri budanir' {
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'kur.ps1'), [ref]$null, [ref]$null)
+    $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Buda-Yedek' }, $true)
+    $parca = Join-Path $TestDrive 'buda-yedek.ps1'
+    [IO.File]::WriteAllText($parca, $fn.Extent.Text)
+    . $parca
+    $motor = Join-Path $TestDrive 'motor.ps1'
+    function Hazirla {
+        foreach ($ad in 'motor.ps1', 'motor.ps1.yedek-elle', 'motorXps1.yedek-20260101-000000', 'baska.ps1.yedek-20260101-000000') {
+            [IO.File]::WriteAllText((Join-Path $TestDrive $ad), 'x')
+        }
+        foreach ($g in 1..5) { [IO.File]::WriteAllText("$motor.yedek-2026010$g-120000", 'x') }
+    }
+    It 'en yeni uc yedek kalir, baska adli dosyalara dokunulmaz' {
+        Hazirla
+        $KuruCalisma = $false
+        Buda-Yedek $motor
+        $kalan = @(Get-ChildItem -LiteralPath $TestDrive -File | Where-Object { $_.Name -match '^motor\.ps1\.yedek-\d' } | Sort-Object Name | ForEach-Object { $_.Name })
+        ($kalan -join ',') | Should Be 'motor.ps1.yedek-20260103-120000,motor.ps1.yedek-20260104-120000,motor.ps1.yedek-20260105-120000'
+        foreach ($ad in 'motor.ps1', 'motor.ps1.yedek-elle', 'motorXps1.yedek-20260101-000000', 'baska.ps1.yedek-20260101-000000') {
+            Test-Path -LiteralPath (Join-Path $TestDrive $ad) | Should Be $true
+        }
+    }
+    It 'kuru calismada hicbir yedek silinmez' {
+        Hazirla
+        $KuruCalisma = $true
+        Buda-Yedek $motor
+        @(Get-ChildItem -LiteralPath $TestDrive -File | Where-Object { $_.Name -match '^motor\.ps1\.yedek-\d' }).Count | Should Be 5
+    }
+}
+
 Describe 'kill guard yardimcilari kurulur (1.10.7)' {
     It 'kur.ps1 prompt-counter-native.mjs ve gizli-desenler.json dosyalarini kill-guard-on.mjs yanina kopyalar' {
         $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'kur.ps1'))

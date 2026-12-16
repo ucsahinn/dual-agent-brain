@@ -37,8 +37,8 @@ $p = Get-BeyinPaths -Vault $Vault
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $sw = [Diagnostics.Stopwatch]::StartNew()
 if ($BostaDk -le 0) { try { $BostaDk = [int](Get-BeyinAyar 'BEYIN_BEKCI_BOSTA_DK' '120') } catch { $BostaDk = 120 } }
-$commitEsik = 85
-try { $commitEsik = [int](Get-BeyinAyar 'BEYIN_BEKCI_COMMIT' '85') } catch { }
+$commitEsik = 95
+try { $commitEsik = [int](Get-BeyinAyar 'BEYIN_BEKCI_COMMIT' '95') } catch { }
 
 $rapor = [ordered]@{
     ts = (Get-Date).ToString('o', $inv); vault = $Vault; bostaDk = $BostaDk; commitEsik = $commitEsik

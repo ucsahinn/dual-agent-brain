@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'merkez-eylem.ps1')
 $p = Get-BeyinPaths -Vault $Vault
 $dir = Get-MerkezIsDizin -Paths $p
-if ($IsId -notmatch '^[A-Za-z0-9-]{6,64}$') { exit 2 }
+if ($IsId -cnotmatch '^[A-Za-z0-9-]{6,64}$') { exit 2 }
 $f = Join-Path $dir "$IsId.json"
 $inv = [Globalization.CultureInfo]::InvariantCulture
 function Yaz($o) { try { Write-BeyinText -Path $f -Text (ConvertTo-Json -InputObject $o -Compress -Depth 4) } catch { } }

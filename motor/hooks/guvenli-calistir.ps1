@@ -19,7 +19,7 @@ $script:CliEnvArac = @{
 
 function Resolve-BeyinCli {
     param([Parameter(Mandatory)][string]$Ad)
-    if ($Ad -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { return $null }
+    if ($Ad -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { return $null }
     $c = Get-Command $Ad -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $c) { return $null }
     $y = [string]$c.Source
@@ -70,7 +70,7 @@ function Invoke-BeyinCli {
         if ($null -eq $liste -or $liste.Count -eq 0) { $o = '[cikti maskelenemedi]'; $e = '[cikti maskelenemedi]' }
         else {
             foreach ($d in $liste) {
-                try { $o = [regex]::Replace($o, [string]$d.pattern, '[REDAKTE]', 'IgnoreCase', [TimeSpan]::FromSeconds(2)); $e = [regex]::Replace($e, [string]$d.pattern, '[REDAKTE]', 'IgnoreCase', [TimeSpan]::FromSeconds(2)) } catch { $o = '[maskeleme zaman asimi]'; $e = '' }
+                try { $o = [regex]::Replace($o, [string]$d.pattern, '[REDAKTE]', 'IgnoreCase, CultureInvariant', [TimeSpan]::FromSeconds(2)); $e = [regex]::Replace($e, [string]$d.pattern, '[REDAKTE]', 'IgnoreCase, CultureInvariant', [TimeSpan]::FromSeconds(2)) } catch { $o = '[maskeleme zaman asimi]'; $e = '' }
             }
         }
         return @{ Kod = $(if ($zaman) { -2 } else { $pr.ExitCode }); Out = $o; Err = $e; ZamanAsimi = $zaman; Bulundu = $true }

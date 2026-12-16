@@ -612,7 +612,13 @@ function Get-BeyinHandoffListe {
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
             try {
-                $o = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                $ham = [System.IO.File]::ReadAllText($f.FullName)
+                # Kapali kayit ayristirilmadan gecilir: 637 dosyanin 610'u kapaliydi ve her kanca
+                # hepsini ayristiriyordu. Metin icindeki tirnak JSON'da kacisli oldugundan karismaz;
+                # ic ice ikinci bir status alani varsa kestirme kullanilmaz, kayit ayristirilir.
+                if (-not $Hepsi -and $ham -cmatch '"status"\s*:\s*"tamam"' -and
+                    $ham.IndexOf('"status"', [StringComparison]::Ordinal) -eq $ham.LastIndexOf('"status"', [StringComparison]::Ordinal)) { continue }
+                $o = ConvertFrom-Json -InputObject $ham
                 if (-not $o -or -not $o.id -or -not $o.question) { continue }
                 if (-not $Hepsi -and $o.status -eq 'tamam') { continue }
                 $liste.Add($o)
@@ -907,7 +913,7 @@ function Get-BeyinProjectLeaf {
     #   'C:'   -> Split-Path onu GECERLI DIZINE gore cozer ve alakasiz bir
     #            klasor adi dondurur (olculdu: '.claude'). Gunluk loga yanlis
     #            proje etiketi yazdiran sessiz hata budur.
-    if ($Path -match '^[A-Za-z]:[\\/]?$') {
+    if ($Path -cmatch '^[A-Za-z]:[\\/]?$') {
         # Surucu koku bir proje DEGILDIR. Eskiden 'kok-C' diye bir etiket
         # uretiliyordu ve son-durum tablosunda sahte bir proje satiri aciyordu
         # (olculdu: 33 blok). Artik 'genel' kovasina dusuyor.
@@ -948,7 +954,7 @@ function Get-BeyinSessionKey {
     param([string]$SessionId)
     if ([string]::IsNullOrWhiteSpace($SessionId)) { return 'default' }
     # dosya adi guvenligi: yalniz alfanumerik, tire, alt tire
-    $k = ($SessionId -replace '[^A-Za-z0-9_-]', '')
+    $k = ($SessionId -creplace '[^A-Za-z0-9_-]', '')
     if ([string]::IsNullOrWhiteSpace($k)) { return 'default' }
     if ($k.Length -gt 64) { $k = $k.Substring(0, 64) }
     return $k
@@ -1339,7 +1345,7 @@ function Resolve-BeyinProjectName {
 
     # 2) Jenerik yaprak / surucu koku -> proje degil
     if ($script:BeyinJenerikYaprak -contains $ad.ToLowerInvariant()) { return 'genel' }
-    if ($ad -match '^kok-[A-Za-z]$') { return 'genel' }
+    if ($ad -cmatch '^(?i:kok)-[A-Za-z]$') { return 'genel' }
 
     # 3) Ajanin urettigi uzun klasor adi bir proje adi degil, bir istegin
     #    ozetidir ('ornek-io-panelini-incele-ve-benim'). Ilk uc parcaya
@@ -1881,7 +1887,7 @@ function Get-BeyinProjeKimlik {
         if (-not $m.Success) { return $bos }
         $url = $m.Groups[1].Value.Trim()
         # normalize: kimlik bilgisi at, sema at, scp bicimi (git@host:yol) -> host/yol, .git son eki at, kucuk harf
-        $url = $url -replace '^[A-Za-z][A-Za-z0-9+.-]*://', ''
+        $url = $url -creplace '^[A-Za-z][A-Za-z0-9+.-]*://', ''
         $url = $url -replace '^[^@/]*@', ''
         $url = $url -replace '^([^/:]+):(?!//)', '$1/'
         $url = ($url -replace '\.git/?$', '').TrimEnd('/').ToLowerInvariant()
@@ -1923,7 +1929,7 @@ function Get-BeyinBaglamIpucu {
         $oran = [double]$toplam / $(if ($toplam -gt $Pencere) { 1000000.0 } else { [double]$Pencere })
         $seviye = $(if ($oran -ge 0.9) { 2 } elseif ($oran -ge 0.75) { 1 } else { 0 })
         if ($seviye -eq 0) { return '' }
-        $sid = ([string]$SessionId) -replace '[^A-Za-z0-9_-]', ''
+        $sid = ([string]$SessionId) -creplace '[^A-Za-z0-9_-]', ''
         $isaret = Join-Path $Paths.Sessions ($sid + '.ctx')
         $eski = 0; try { $eski = [int]([IO.File]::ReadAllText($isaret).Trim()) } catch { }
         if ($seviye -le $eski) { return '' }

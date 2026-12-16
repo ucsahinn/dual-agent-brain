@@ -18,7 +18,7 @@ function Get-KarantinaDesenler([string]$Vault) {
         $liste = ConvertFrom-Json -InputObject $ham   # PS 5.1: dizi tek nesne doner; @() ile sarmalama
         if ($null -eq $liste -or $liste.Count -eq 0) { return $null }
         $out = @()
-        foreach ($d in $liste) { $out += , @{ Ad = [string]$d.name; Re = New-Object Text.RegularExpressions.Regex([string]$d.pattern, 'IgnoreCase', [TimeSpan]::FromSeconds(2)) } }
+        foreach ($d in $liste) { $out += , @{ Ad = [string]$d.name; Re = New-Object Text.RegularExpressions.Regex([string]$d.pattern, 'IgnoreCase, CultureInvariant', [TimeSpan]::FromSeconds(2)) } }
         return $out
     } catch { return $null }
 }

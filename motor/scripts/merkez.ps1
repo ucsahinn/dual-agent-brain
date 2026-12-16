@@ -342,7 +342,7 @@ function AjanSatirHam($ag, [int]$gen, [bool]$secili, [bool]$idGoster, [int]$ekGe
         }
     }
     if ($gen -lt 110 -and $ag.Kaynak -eq 'kanal' -and $bm -match '·\s*(\d+ (?:dk|sa|gün) önce)') { $bm = $Matches[1] }
-    $bm = $bm -replace '(?i)(/c/Users/|[A-Z]:[\\/]Users[\\/])[^/\\\s]+', '~'   # ev dizini ~
+    $bm = $bm -replace '(?i)(/c/Users/|\w:[\\/]Users[\\/])[^/\\\s]+', '~'   # ev dizini ~
     if (-not $bm -and $ag.Tur -eq 'lider' -and $d -eq 'calisiyor') { $bm = $(if ($ag.Transkript) { '◌ henüz araç adımı yok · ilk yanıt bekleniyor' } elseif ($ag.Transkript -eq $false) { '◌ etkinlik kaydı okunamıyor (transkript bu makinede yok)' } else { '◌ etkinlik okunuyor…' }) }
     $balon = $(if ($bm -and $balonGen -gt 6) { "$(if ($d -eq 'calisiyor') { $cText } else { $cFaint })$(if ($bm.StartsWith('▸')) { CutMid $bm $balonGen } else { Cut $bm $balonGen })$RS" } else { '' })
     $satir = $sol + (Pad $balon ([Math]::Max(0, $balonGen))) + $sag
@@ -376,7 +376,7 @@ function AyrintiSatirlari($ag, [int]$gen) {
         $L.Add("${cFaint}son adımlar$RS")
         foreach ($s in $adim) {
             $z = $(if ($s.Zaman) { ([datetime]$s.Zaman).ToString('HH:mm:ss') } else { '        ' })
-            $m = (Get-CizGuvenliMetin ([string]$s.Metin)) -replace '(?i)(/c/Users/|[A-Z]:[\\/]Users[\\/])[^/\\\s]+', '~'
+            $m = (Get-CizGuvenliMetin ([string]$s.Metin)) -replace '(?i)(/c/Users/|\w:[\\/]Users[\\/])[^/\\\s]+', '~'
             $L.Add("  $cFaint$z$RS  $cText$(Cut $m ($gen - 14))$RS")
         }
     } elseif (-not $ay) { $L.Add("${cFaint}ayrıntı okunuyor…$RS") }
@@ -1521,7 +1521,7 @@ try {
         $script:tik++
         CizimSonuc
         try { $gi = GirdiIsle; if ($gi.Cik) { $quit = $true } } catch { }   # tus + fare (merkez-fare.ps1); fare kapaliysa eski KeyAvailable yolu
-        # Hareket (calisan ajan, parlama, yumusak gecis, nabiz) varsa 120 ms; yoksa saat saniyede bir degistigi icin 1 sn. Bekleme
+        # Hareket (calisan ajan, parlama, yumusak gecis, nabiz) varsa 250 ms (2026-12-17: 120 ms'de acik her panel cekirdegin ~%33'unu yiyordu); yoksa saat saniyede bir degistigi icin 1 sn. Bekleme
         # dilimlenir: tus gelince hemen cizilir (bostaki panel cekirdegin ~%35'ini yiyordu, performans denetimi 2026-10-16).
         $script:oncekiCanli = $script:CizCanli
         # uzun omurlu bosta panel: CLR 2. kusak ve buyuk nesne yigini kendiliginden geri verilmiyordu (canli izde ~5,5 MB/sa
@@ -1543,7 +1543,7 @@ try {
                 }
             } catch { }
         }
-        $hedefMs = $(if ($script:CizCanli) { 120 } else { 1000 }); $bekle = [Diagnostics.Stopwatch]::StartNew()
+        $hedefMs = $(if ($script:CizCanli) { 250 } else { 1000 }); $bekle = [Diagnostics.Stopwatch]::StartNew()
         while ($bekle.ElapsedMilliseconds -lt $hedefMs -and -not $quit) { if (GirdiBekliyor) { break }; Start-Sleep -Milliseconds 40 }
     }
 } finally {

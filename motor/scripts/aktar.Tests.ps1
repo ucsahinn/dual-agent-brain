@@ -14,12 +14,13 @@ function New-AktarVault {
     return $tv
 }
 # Aktar'i alt surecte calistirir; stdout HAM BAYT olarak yakalanir (kodlama dogrulamasi icin).
-function Invoke-Aktar([string]$Tv, [string]$Ajan, [string[]]$Arg) {
+function Invoke-Aktar([string]$Tv, [string]$Ajan, [string[]]$Arg, [string]$Klasor = '') {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $powershell
     $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
     $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File ' + (& $q (Join-Path $Tv 'motor\scripts\aktar.ps1')) + ' -Vault ' + (& $q $Tv) + ' ' + (($Arg | ForEach-Object { & $q $_ }) -join ' ')
     $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    if ($Klasor) { $psi.WorkingDirectory = $Klasor }
     $psi.EnvironmentVariables['BEYIN_AGENT'] = $Ajan
     $psi.EnvironmentVariables['BEYIN_VAULT'] = $Tv
     $pr = [System.Diagnostics.Process]::Start($psi)
@@ -31,6 +32,22 @@ function Invoke-Aktar([string]$Tv, [string]$Ajan, [string[]]$Arg) {
     return @{ Kod = $pr.ExitCode; Bayt = $bayt; Metin = [Text.Encoding]::UTF8.GetString($bayt) }
 }
 function Id-Bul([string]$Metin) { return ([regex]::Match($Metin, '\d{8}T\d{6}-[a-f0-9]{4}')).Value }
+
+Describe 'aktarim kilidi alinamazsa' {
+    It 'sozlesmedeki sonucla doner, baska hatayi gizlemez' {
+        . (Join-Path $vault 'motor/hooks/lib.ps1')
+        $tv = New-AktarVault; $tp = Get-BeyinPaths -Vault $tv
+        try {
+            function Invoke-BeyinWithLock { param($LockPath, $Action) throw "kilit alinamadi: $LockPath" }
+            $r = Add-BeyinHandoff -Paths $tp -Metin 'kilit denemesi' -Kime 'codex'
+            $r.Ok | Should Be $false
+            $r.Kod | Should Be 'YAZILAMADI'
+            $r.Hata | Should Match 'kilidi alinamadi'
+            function Invoke-BeyinWithLock { param($LockPath, $Action) throw 'disk dolu' }
+            { Add-BeyinHandoff -Paths $tp -Metin 'x' -Kime 'codex' } | Should Throw
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force }
+    }
+}
 
 Describe 'stale handoff maintenance in a temporary vault' {
     It 'previews age and missing targets, then closes with reasons without deleting history' {
@@ -253,10 +270,10 @@ Describe 'beyin aktar CLI (2026-10-07)' {
         $a.Kod | Should Be 2
         $b.Kod | Should Be 2
     }
-    It 'maske kisaltmadan ONCE: 600 sinirinda kalan anahtar ham olarak saklanmaz' {
+    It 'maske kisaltmadan ONCE: saklama sinirinda kalan anahtar ham olarak saklanmaz' {
         $tv = New-AktarVault
         $sir = 'ghp_' + ('A' * 36)
-        $metin = ('x' * 590) + ' ' + $sir + ' son'
+        $metin = ('x' * 2390) + ' ' + $sir + ' son'
         try {
             $r = Invoke-Aktar $tv 'claude' @($metin, '-Kime', 'codex')
             $ham = (Get-ChildItem (Join-Path $tv 'motor\scripts\.state\handoff') -Filter '*.json' | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join ''
@@ -264,6 +281,48 @@ Describe 'beyin aktar CLI (2026-10-07)' {
         $r.Kod | Should Be 0
         $ham.Contains('ghp_AAAA') | Should Be $false
         $r.Metin | Should Match 'kisaltildi'
+    }
+    It 'uzun devir notu kesilmeden saklanir (eski 600/300 siniri cumleyi ortadan boluyordu)' {
+        $tv = New-AktarVault
+        try {
+            $r = Invoke-Aktar $tv 'claude' @((('a' * 1500) + ' METINSONU'), '-Kime', 'codex', '-Sonraki', (('b' * 900) + ' ADIMSONU'))
+            $k = Get-ChildItem (Join-Path $tv 'motor\scripts\.state\handoff') -Filter '*.json' | Select-Object -First 1 | ForEach-Object { [IO.File]::ReadAllText($_.FullName) | ConvertFrom-Json }
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+        $r.Kod | Should Be 0
+        $r.Metin | Should Not Match 'kisaltildi'
+        $k.question | Should Match 'METINSONU$'
+        $k.next | Should Match 'ADIMSONU$'
+    }
+    It '-Elenen ve -Yarim saklanir, maskelenir, listede gorunur; git surumu eklenir' {
+        $tv = New-AktarVault
+        $sir = 'ghp_' + ('B' * 36)
+        $repo = Join-Path $tv 'repo'; New-Item -ItemType Directory -Force -Path $repo | Out-Null
+        try {
+            $null = & git -C $repo init -q
+            $null = & git -C $repo -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m bos
+            $bas = [string](& git -C $repo rev-parse HEAD)
+            $r = Invoke-Aktar $tv 'claude' @('devir', '-Kime', 'codex', '-Elenen', "onbellek denendi $sir", '-Yarim', 'lib.ps1 yarim') $repo
+            $ham = Get-ChildItem (Join-Path $tv 'motor\scripts\.state\handoff') -Filter '*.json' | Select-Object -First 1 | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
+            $liste = Invoke-Aktar $tv 'codex' @() $repo
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+        $r.Kod | Should Be 0
+        $k = $ham | ConvertFrom-Json
+        $k.rejected | Should Match '^onbellek denendi'
+        $ham.Contains('ghp_BBBB') | Should Be $false
+        $k.partial | Should Be 'lib.ps1 yarim'
+        $k.rev | Should Be $bas.Substring(0, 12)
+        $liste.Metin | Should Match 'elenen : onbellek denendi'
+        $liste.Metin | Should Match 'yarim  : lib.ps1 yarim'
+        $liste.Metin | Should Match ('surum  : ' + $k.rev)
+    }
+    It 'repo disinda ve alan verilmeden yeni alanlar kayda hic girmez' {
+        $tv = New-AktarVault
+        try {
+            $r = Invoke-Aktar $tv 'claude' @('sade', '-Kime', 'codex') $tv
+            $ham = Get-ChildItem (Join-Path $tv 'motor\scripts\.state\handoff') -Filter '*.json' | Select-Object -First 1 | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+        $r.Kod | Should Be 0
+        $ham | Should Not Match '"(rejected|partial|rev)"'
     }
 }
 

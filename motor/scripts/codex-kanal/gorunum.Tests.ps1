@@ -46,6 +46,18 @@ Describe 'Channel history visibility' {
         Copy-Item (Get-KanalRecordPath $ctx $old.Id) $other
         @(Get-MerkezKanalIsciler @{ScrState=(Split-Path $ctx.State -Parent)}).Count | Should Be 1
     }
+    It 'caches hidden records for 60 seconds and then evaluates them again' {
+        $paths=@{ScrState=(Split-Path $ctx.State -Parent)};$cache=@{}
+        @(Get-MerkezKanalIsciler $paths -Onbellek $cache).Count | Should Be 0
+        $key=@($cache.Keys | Where-Object { $_ -like "KanalIsciler:*$($old.Id)" })[0]
+        $key | Should Not BeNullOrEmpty
+        $cache[$key].Satir | Should BeNullOrEmpty
+        $cache[$key].Satir=[pscustomobject]@{KanalId='from-cache'}
+        @(Get-MerkezKanalIsciler $paths -Onbellek $cache)[0].KanalId | Should Be 'from-cache'
+        $cache[$key].Zaman=[datetime]::UtcNow.AddSeconds(-61)
+        @(Get-MerkezKanalIsciler $paths -Onbellek $cache).Count | Should Be 0
+        $cache[$key].Satir | Should BeNullOrEmpty
+    }
 }
 
 Describe 'Claim keys use actual task intent' {

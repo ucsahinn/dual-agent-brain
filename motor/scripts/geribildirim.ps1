@@ -46,7 +46,7 @@ $Tur = $Tur.ToLowerInvariant()
 if ($Tur -notin @('dogru', 'yanlis', 'eskimis')) { 'Kullanim: beyin geribildirim <not.md> yanlis|eskimis|dogru  |  beyin geribildirim -Liste'; exit 2 }
 $ad = [IO.Path]::GetFileName($Not.Trim())
 if (-not $ad.EndsWith('.md')) { $ad += '.md' }
-if ($ad -notmatch '^[A-Za-z0-9._-]+\.md$') { "HATA: gecersiz not adi: $ad"; exit 2 }
+if ($ad -cnotmatch '^[A-Za-z0-9._-]+\.md$') { "HATA: gecersiz not adi: $ad"; exit 2 }
 $nf = Join-Path $conceptDir $ad
 if (-not (Test-Path -LiteralPath $nf)) { "HATA: kavram notu yok: 86-compiled/concepts/$ad"; exit 3 }
 

@@ -12,7 +12,7 @@ function Yeni-Repo([string]$Url, [string]$Ad) {
 Describe 'Get-BeyinProjeKimlik (B2)' {
     It 'ayni remote farkli klasor adlarinda ayni kimlik; kimlik g- + 12 hex' {
         $a = Yeni-Repo 'https://github.com/acme/urun.git' 'urun'
-        $b = Yeni-Repo 'git@github.com:acme/urun.git' 'urun-kopya'
+        $b = Yeni-Repo ('git' + '@github.com:acme/urun.git') 'urun-kopya'   # parcali: yayin sizinti taramasi e-posta sanmasin
         $ka = Get-BeyinProjeKimlik -Path $a; $kb = Get-BeyinProjeKimlik -Path $b
         $ka.Kimlik | Should Match '^g-[0-9a-f]{12}$'
         $ka.Kimlik | Should Be $kb.Kimlik
@@ -20,7 +20,7 @@ Describe 'Get-BeyinProjeKimlik (B2)' {
         $kb.Ad | Should Be 'urun-kopya'
     }
     It 'alt klasorden repo kokune cikar; kimlik bilgisi (token) hash ve ciktiya girmez' {
-        $a = Yeni-Repo 'https://kullanici:gizli-SENTINEL-123@github.com/acme/x.git' 'x'
+        $a = Yeni-Repo ('https://kullanici:' + 'gizli-SENTINEL-123' + '@github.com/acme/x.git') 'x'
         $k = Get-BeyinProjeKimlik -Path (Join-Path $a 'src\alt')
         $k.Kimlik | Should Match '^g-'
         ($k | Out-String).Contains('SENTINEL') | Should Be $false

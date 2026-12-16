@@ -73,6 +73,19 @@ Describe 'beyin ruya' {
             $r.Metin | Should Match 'Ise yaramayanlar'
         }
 
+        It 'beyin komutu -Dogrula bayragini ruya.ps1 e iletir, bilinmeyen bayragi reddeder' {
+            $eskiV = $env:BEYIN_VAULT; $env:BEYIN_VAULT = $vault
+            $ErrorActionPreference = 'Continue'
+            try {
+                $b = Join-Path $script:Kaynak 'kurulum\beyin.ps1'
+                $c = & powershell -NoProfile -ExecutionPolicy Bypass -File $b ruya -Dogrula (Join-Path $kok 'iyi.md') 2>&1 | Out-String
+                $LASTEXITCODE | Should Be 0
+                $c | Should Match 'DOGRU'
+                $c = & powershell -NoProfile -ExecutionPolicy Bypass -File $b ruya -Dogrulaa x 2>&1 | Out-String
+                $LASTEXITCODE | Should Not Be 0
+            } finally { $env:BEYIN_VAULT = $eskiV }
+        }
+
         It 'isaretsiz klasoru silmez' {
             $yabanci = Join-Path $kok 'yabanci'
             New-Item -ItemType Directory -Path $yabanci | Out-Null

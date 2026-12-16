@@ -264,7 +264,7 @@ function Start-MerkezKomut {
     return @{ Ok = $true; Id = $id; Neden = '' }
 }
 function Read-MerkezIs([hashtable]$Paths, [string]$Id) {
-    if ($Id -notmatch '^[A-Za-z0-9-]{6,64}$') { return $null }
+    if ($Id -cnotmatch '^[A-Za-z0-9-]{6,64}$') { return $null }
     $f = Join-Path (Get-MerkezIsDizin -Paths $Paths) "$Id.json"
     if (-not (Test-Path -LiteralPath $f)) { return $null }
     try { return ((Get-Content -LiteralPath $f -Raw -Encoding UTF8) | ConvertFrom-Json) } catch { return $null }

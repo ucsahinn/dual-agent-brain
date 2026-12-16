@@ -287,6 +287,10 @@ Describe 'merkez: bellek toplama ve emniyet supabi (2026-11-10)' {
         $script:kaynak -match '-not \$script:CizCanli -and \(\(Get-Date\) - \$script:sonGc\)' | Should Be $false
         $script:kaynak -match 'if \(\(\(Get-Date\) - \$script:sonGc\)\.TotalMinutes -ge 10\)' | Should Be $true
     }
+    It 'hareketli panel saniyede en cok 4 kare cizer (islemci yuku)' {
+        $script:kaynak -match '\$hedefMs = \$\(if \(\$script:CizCanli\) \{ (\d+) \}' | Should Be $true
+        [int]$Matches[1] | Should Not BeLessThan 250
+    }
     It 'tavan asilinca yalniz baslatici altinda ve is yokken yeniden yukler' {
         $i = $script:kaynak.IndexOf('BEYIN_MERKEZ_BELLEK_MB'); $i | Should BeGreaterThan 0
         $parca = $script:kaynak.Substring($i, 1100)

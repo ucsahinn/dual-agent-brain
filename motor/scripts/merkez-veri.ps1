@@ -111,7 +111,7 @@ function Protect-MerkezSatir([string]$Metin, [int]$Uzunluk = 64) {
     $ok = "$Uzunluk|$Metin"; if ($script:MerkezProtOnb.ContainsKey($ok)) { return $script:MerkezProtOnb[$ok] }
     if ($script:MerkezProtOnb.Count -gt 4000) { $script:MerkezProtOnb.Clear() }
     $m = [string]$Metin
-    $m = $m -replace '\x1b\][^\x07\x1b]*(\x07|\x1b\\)?', '' -replace '\x1b\[[0-9;?]*[A-Za-z]', '' -replace '\x1b.', ''
+    $m = $m -replace '\x1b\][^\x07\x1b]*(\x07|\x1b\\)?', '' -creplace '\x1b\[[0-9;?]*[A-Za-z]', '' -replace '\x1b.', ''
     $m = ($m -replace '[\r\n\t]+', ' ' -replace '[\x00-\x1f\x7f]', '' -replace '[\u200B-\u200F\u2060-\u2064\uFEFF\u202A-\u202E\u2066-\u2069\u0080-\u009F]', '').Trim()
     $m = $m -replace '(?i)\b(bearer|basic)\s+\S+', '$1 ***'
     $m = $m -replace '(?i)((?:token|key|secret|password|passwd|pwd|parola|authorization|credential)s?\s*[=:]\s*)\S+', '$1***'
@@ -119,10 +119,10 @@ function Protect-MerkezSatir([string]$Metin, [int]$Uzunluk = 64) {
     $m = $m -replace '(?i)("(?:[\w-]*(?:token|key|secret|passw(?:or)?d|pwd|parola|auth|credential|cookie)s?)"\s*:\s*)"[^"]*"', '$1"***"'
     $m = $m -replace '(?i)\b((?:set-)?cookie\s*:\s*)\S+', '$1***' -replace '(?i)\b((?:session_?id|sid|sig|signature|access_token)=)[^&\s]+', '$1***'
     $m = $m -replace '(?i)(\s-(?:u|p|-password|-token)\s+)\S+', '$1***'
-    $m = $m -replace '\b(sk-|ghp_|github_pat_|xox[abpr]-|AKIA|AIza)[A-Za-z0-9_-]{8,}', '***'
-    $m = [regex]::Replace($m, '[A-Za-z0-9+_=-]{32,}', { param($x) $sir = $false; foreach ($pc in ($x.Value -split '[-_/+=]')) { if ($pc.Length -ge 20 -and $pc -match '\d' -and $pc -match '[A-Za-z]') { $sir = $true; break } }; if ($sir) { '***' } else { $x.Value } })   # proje/klasor adlari maskelenmez
+    $m = $m -creplace '\b(sk-|ghp_|github_pat_|xox[abpr]-|AKIA|AIza)[A-Za-z0-9_-]{8,}', '***'
+    $m = [regex]::Replace($m, '[A-Za-z0-9+_=-]{32,}', { param($x) $sir = $false; foreach ($pc in ($x.Value -split '[-_/+=]')) { if ($pc.Length -ge 20 -and $pc -match '\d' -and $pc -cmatch '[A-Za-z]') { $sir = $true; break } }; if ($sir) { '***' } else { $x.Value } })   # proje/klasor adlari maskelenmez
     # ev dizini ~ : tek, cift (JSON kacisli) ters bolu ve /c/Users bicimleri; kullanici adi ekrana cikmasin
-    $m = $m -replace '(?i)([A-Z]:(\\{1,2}|/)Users(\\{1,2}|/)|/c/Users/)[^\\/\s"'']+', '~'
+    $m = $m -replace '(?i)(\w:(\\{1,2}|/)Users(\\{1,2}|/)|/c/Users/)[^\\/\s"'']+', '~'
     # Get-Command her cagrida milisaniyeler suruyordu (kare basina yuzlerce cagri): bulununca onbellekte kalir
     if (-not $script:MerkezProtVar) { $script:MerkezProtVar = [bool](Get-Command Protect-MerkezMetin -ErrorAction SilentlyContinue) }
     if ($script:MerkezProtVar) { try { $m = [string](Protect-MerkezMetin $m) } catch { } }
@@ -594,8 +594,8 @@ $script:MerkezRxJEtiket = [regex]'"label"\s*:\s*"((?:[^"\\]|\\.)*)"'
 $script:MerkezRxJFaz = [regex]'"phase"\s*:\s*"((?:[^"\\]|\\.)*)"'
 function Get-MerkezProjeAd([string]$Klasor) {
     # "C--Users-ali-Desktop-ornek-proje" -> "ornek-proje"; "C--" -> "kök"
-    if ($Klasor -match '^[A-Za-z]--Users-[^-]+$') { return 'ev' }
-    $n = $Klasor -replace '^[A-Za-z]--Users-[^-]+-', '' -replace '^(Desktop|Documents|OneDrive|Masaustu|Belgeler)-', '' -replace '^[A-Za-z]--$', ''
+    if ($Klasor -cmatch '^[A-Za-z]--Users-[^-]+$') { return 'ev' }
+    $n = $Klasor -creplace '^[A-Za-z]--Users-[^-]+-', '' -replace '^(Desktop|Documents|OneDrive|Masaustu|Belgeler)-', '' -creplace '^[A-Za-z]--$', ''
     if (-not $n) { $n = 'kök' }
     return $n
 }
@@ -708,10 +708,12 @@ function Get-MerkezKanalIsciler {
                 $evPath = Join-Path (Join-Path $root $file.BaseName) 'events.jsonl'; $imza = [string]$file.LastWriteTimeUtc.Ticks
                 if (Test-Path -LiteralPath $evPath) { $evFile = Get-Item -LiteralPath $evPath; $imza += "|$($evFile.LastWriteTimeUtc.Ticks)|$($evFile.Length)" }
                 $cacheKey = "KanalIsciler:${engine}:$($file.BaseName)"
-                if ($Onbellek.ContainsKey($cacheKey) -and $Onbellek[$cacheKey].Imza -eq $imza) { $cachedRow = $Onbellek[$cacheKey].Satir; if ($seen.ContainsKey([string]$cachedRow.KanalId)) { continue }; $seen[[string]$cachedRow.KanalId]=$true; Write-Output $cachedRow; continue }
+                # Gizli/gecersiz kayit da (Satir bos) saklanir: yoksa her eski kayit her turda yeniden okunup cozulur. 60 sn siniri,
+                # yas ve sahip durumu degisen kaydin gec de olsa listeden dusmesini ya da geri gelmesini saglar.
+                if ($Onbellek.ContainsKey($cacheKey) -and $Onbellek[$cacheKey].Imza -eq $imza -and ([datetime]::UtcNow - $Onbellek[$cacheKey].Zaman).TotalSeconds -lt 60) { $cachedRow = $Onbellek[$cacheKey].Satir; if (-not $cachedRow) { continue }; if ($seen.ContainsKey([string]$cachedRow.KanalId)) { continue }; $seen[[string]$cachedRow.KanalId]=$true; Write-Output $cachedRow; continue }
                 $r = (Read-MerkezPaylasimli $file.FullName) | ConvertFrom-Json
-                if (-not $r.Id -or -not $r.Project -or -not $r.Status) { continue }
-                if ($seen.ContainsKey([string]$r.Id) -or -not (Test-KanalHistoryVisible $r 24 -Vault $Paths.Vault)) { continue }
+                if (-not $r.Id -or -not $r.Project -or -not $r.Status -or -not (Test-KanalHistoryVisible $r 24 -Vault $Paths.Vault)) { $Onbellek[$cacheKey] = @{ Imza=$imza; Satir=$null; Zaman=[datetime]::UtcNow }; continue }
+                if ($seen.ContainsKey([string]$r.Id)) { continue }
                 $seen[[string]$r.Id]=$true
                 $agent = $engine; if ($r.Engine) { $agent = [string]$r.Engine } elseif ($r.Backend -eq 'claude-stream') { $agent = 'claude' }
                 $status = switch ([string]$r.Status) {
@@ -743,7 +745,7 @@ function Get-MerkezKanalIsciler {
                    Durum=$status; Kaynak='kanal'; Bayat=$false; NabizSn=[math]::Max(0, ((Get-Date) - $file.LastWriteTime).TotalSeconds)
                    Balon=(Protect-MerkezSatir "$balon$(if ($approvals) { " | onay $approvals" })$(if ($queue) { " | kuyruk $queue" })" 150)
                    SonOlay=$event; Onay=$approvals; Kuyruk=$queue; Basladi=$start; Bitti=$end; Jeton=$effectiveUsage; Pid=$r.Pid; Dosya=0; Commit=$false }
-                $Onbellek[$cacheKey] = @{ Imza=$imza; Satir=$satir }; Write-Output $satir
+                $Onbellek[$cacheKey] = @{ Imza=$imza; Satir=$satir; Zaman=[datetime]::UtcNow }; Write-Output $satir
             } catch {
                 if ($Paths.Vault) { try { Write-BeyinLog -Vault ([string]$Paths.Vault) -Message "merkez kanal kaydi $engine/$($file.BaseName) islenemedi: $($_.Exception.Message)" } catch { } }
             }
@@ -874,7 +876,8 @@ function Get-MerkezAnlik {
     # --- liderlerin balonu (yavas; balon modulu yuklu ise) ---
     if (-not $Onbellek.ContainsKey('Balon')) { $Onbellek.Balon = @{} }
     if (-not $Onbellek.ContainsKey('Nabiz')) { $Onbellek.Nabiz = @{} }
-    $balonVar = [bool](Get-Command Get-MerkezEtkinlik -ErrorAction SilentlyContinue)
+    if (-not $Onbellek.ContainsKey('BalonVar')) { $Onbellek.BalonVar = [bool](Get-Command Get-MerkezEtkinlik -ErrorAction SilentlyContinue) }   # arama pahali (modul taramasi); oturumda bir kez
+    $balonVar = $Onbellek.BalonVar
     foreach ($ag in $a.Ajanlar) {
         if ($ag.Tur -ne 'lider') { continue }
         if ($ag.Durum -eq 'kapali') { $ag.Balon = ''; continue }
@@ -985,7 +988,8 @@ function Get-MerkezAnlik {
             } catch { }
             $a.Teshis.Add(@{ Seviye = 'err'; Anahtar = 'commit'; Metin = "bellek (commit) %$($a.Kaynak.CommitYuzde)$(if ($enCok) { ' · en çok: ' + $enCok })$bkS · bekçi listeler, kapatma kararı senin · beyin bekci"; Neden = 'açık süreçler belleği dolduruyor'; Etki = 'yeni ajan ve işçi açılamaz, sistem yavaşlar'; Duzelt = @{ Ad = 'bekçi raporunu aç'; Argv = @('bekci') } })
         }
-        if ($a.Kaynak.BostaOturum -ge 5) { $a.Teshis.Add(@{ Seviye = 'warn'; Metin = "son 24 saatte açılmış $($a.Kaynak.BostaOturum) oturum 2+ saattir sessiz (kapanmış olabilir) · beyin bekci"; Neden = 'açık bırakılmış oturumlar'; Etki = 'bellek tutar'; Duzelt = @{ Ad = 'bekçi raporunu aç'; Argv = @('bekci') } }) }
+        # sayi kapanmis oturumlari da icerebilir: yalniz bellek daralirken uyari olur
+        if ($a.Kaynak.BostaOturum -ge 5 -and $a.Kaynak.CommitYuzde -ge 75) { $a.Teshis.Add(@{ Seviye = 'warn'; Metin = "son 24 saatte açılmış $($a.Kaynak.BostaOturum) oturum 2+ saattir sessiz (kapanmış olabilir) · beyin bekci"; Neden = 'açık bırakılmış oturumlar'; Etki = 'bellek tutar'; Duzelt = @{ Ad = 'bekçi raporunu aç'; Argv = @('bekci') } }) }
     }
 
     # --- son olaylar (yavas; makbuz kuyrugu) + oturum -> kanat eslemesi ---

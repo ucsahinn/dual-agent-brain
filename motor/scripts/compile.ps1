@@ -249,7 +249,13 @@ function Repair-CompileLinkler {
     foreach ($m in $rxL.Matches($Text)) {
         [void]$sb.Append($Text.Substring($son, $m.Index - $son))
         $leaf = Split-Path -Leaf (($m.Groups[1].Value).Trim())
-        if ($ad.ContainsKey($leaf + '.md')) { [void]$sb.Append($m.Value) } else { [void]$sb.Append($leaf) }
+        $sade = ConvertTo-BeyinKavramAdi -Name $leaf
+        if ($ad.ContainsKey($leaf + '.md')) { [void]$sb.Append($m.Value) }
+        elseif ($ad.ContainsKey($sade + '.md')) {
+            # Not sade adla yazildi: link ona gider, okunan metin ayni kalir.
+            $etiket = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { '|' + $leaf }
+            [void]$sb.Append('[[' + $sade + $etiket + ']]')
+        } else { [void]$sb.Append($leaf) }
         $son = $m.Index + $m.Length
     }
     [void]$sb.Append($Text.Substring($son))
@@ -298,7 +304,7 @@ function Update-CompileKavramNotu {
         Ok = $false; Kod = 'AD'; Action = 'atlandi'; Path = ''; Name = ''; Slug = ''
         Title = ''; Ozet = $Ozet; Before = [long]-1; After = [long]-1; Reason = ''; Kirpildi = $false
     }
-    $ad = Split-Path -Leaf (([string]$Name).Trim())
+    $ad = ConvertTo-BeyinKavramAdi -Name (Split-Path -Leaf (([string]$Name).Trim()))
     $r.Name = $ad
     # Yeni not yolundakiyle AYNI karakter kurali.
     if ($ad -cnotmatch '^[a-zA-Z0-9._-]{1,80}\.md$') { $r.Reason = 'gecersiz dosya adi'; return $r }
@@ -552,7 +558,7 @@ function Invoke-CompileCiktiUygula {
             Write-BeyinLog -Vault $Vault -Message 'compile: <<<FILE>>> blogu bir GUNCELLE govdesinin icindeydi, veri sayildi'
             continue
         }
-        $name = Split-Path -Leaf (($m.Groups['name'].Value).Trim())
+        $name = ConvertTo-BeyinKavramAdi -Name (Split-Path -Leaf (($m.Groups['name'].Value).Trim()))
         $body = ($m.Groups['body'].Value).Trim()
         if ($name -cnotmatch '^[a-zA-Z0-9._-]{1,80}\.md$' -or -not $body) {
             Write-BeyinLog -Vault $Vault -Message "compile: gecersiz dosya adi atlandi: $name"
@@ -636,7 +642,7 @@ function Invoke-CompileCiktiUygula {
             Write-BeyinLog -Vault $Vault -Message 'compile: <<<GUNCELLE>>> blogu bir FILE govdesinin icindeydi, veri sayildi'
             continue
         }
-        $ad  = Split-Path -Leaf (($m.Groups['name'].Value).Trim())
+        $ad  = ConvertTo-BeyinKavramAdi -Name (Split-Path -Leaf (($m.Groups['name'].Value).Trim()))
         $mal = ($m.Groups['body'].Value).Trim()
         $bekleyen.Add([pscustomobject]@{ Name = $ad; Material = $mal; Ozet = ''; Kaynak = 'GUNCELLE' })
     }
@@ -1240,7 +1246,7 @@ kullanici onayiyla ``40-knowledge/`` altina tasindiginda kanonik olur.
                 $co = ([string]$ci.ozet -replace '\s+', ' ').Trim(); if ($co.Length -gt 110) { $co = $co.Substring(0, 110) + '...' }
                 $arsiv[$cs] = "- [[concepts/$cs|$(([string]$ci.baslik) -replace '[\[\]\|]', '')]] - $co  _(indekse eklendi $today)_"
             }
-        } catch { }
+        } catch { Write-BeyinLog -Vault $Vault -Message "compile: eksik satir tamiri hatasi: $($_.Exception.Message)" }
         if ($tumAnahtar.Count -gt $idxTavan) {
             foreach ($k in @($tumAnahtar | Select-Object -First ($tumAnahtar.Count - $idxTavan))) { $arsiv[$k] = $rows[$k]; $rows.Remove($k) }
         }

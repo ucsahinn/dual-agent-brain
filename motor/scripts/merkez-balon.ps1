@@ -81,7 +81,7 @@ function Protect-MerkezMetin([string]$Metin) {
             # Yol ve kebab-case adlar (a/b-c_d) maskelenmez: ayiricilar arasindaki en uzun parca
             # 20+ karakter olup hem rakam hem harf iceriyorsa sir sayilir.
             $sir = $false
-            foreach ($parca in ($v -split '[-_/+]')) { if ($parca.Length -ge 20 -and $parca -match '\d' -and $parca -match '[A-Za-z]') { $sir = $true; break } }
+            foreach ($parca in ($v -split '[-_/+]')) { if ($parca.Length -ge 20 -and $parca -match '\d' -and $parca -cmatch '[A-Za-z]') { $sir = $true; break } }
             if ($sir) { '***' } else { $v }
         })
     return $m
@@ -340,7 +340,7 @@ function Get-MerkezEtkinlik {
     )
     $yok = New-MerkezSonuc $false '' $null 'yok'
     try {
-        if ($OturumId -notmatch '^[A-Za-z0-9\-_]+$') { return $yok }   # yol enjeksiyonuna kapali
+        if ($OturumId -cnotmatch '^[A-Za-z0-9\-_]+$') { return $yok }   # yol enjeksiyonuna kapali
         $yol = Resolve-MerkezTranskript $Ajan $OturumId $Cwd
         if (-not $yol) { return $yok }
         $fi = New-Object IO.FileInfo($yol)
@@ -389,7 +389,7 @@ function Get-MerkezAyrinti {
     param([ValidateSet('claude', 'codex')][string]$Ajan, [string]$OturumId, [string]$Cwd, [int]$Adim = 5)
     $bos = @{ Ok = $false; Adimlar = @(); Baglam = $null; Toplam = $null; Model = ''; SonIstem = $null; SonBitis = $null }
     try {
-        if ($OturumId -notmatch '^[A-Za-z0-9\-_]+$') { return $bos }
+        if ($OturumId -cnotmatch '^[A-Za-z0-9\-_]+$') { return $bos }
         $yol = Resolve-MerkezTranskript $Ajan $OturumId $Cwd; if (-not $yol) { return $bos }
         $fi = New-Object IO.FileInfo($yol); $fi.Refresh(); if (-not $fi.Exists) { return $bos }
         $anahtar = "$Ajan|$OturumId|$Adim"; $onceki = $script:MerkezAyrintiOnb[$anahtar]

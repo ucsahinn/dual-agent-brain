@@ -701,10 +701,21 @@ try {
             $akM = { param($x) [string](Protect-BeyinSecrets -Text ([string]$x) -Vault $vault).Text }
             $satir = "- $($h.id) ($(& $akM $akKimden), proje: $(if ($h.from.project) { & $akM $h.from.project } else { '-' }), $z): $(& $akM $h.question)"
             if ($h.occurrences -gt 1) { $satir += " [x$($h.occurrences)]" }
-            if ($h.evidence) { $satir += " | kanit: $(& $akM $h.evidence)" }
-            if ($h.next)     { $satir += " | sonraki: $(& $akM $h.next)" }
-            if ($akGosterilen.Count -eq 0 -and ($akSb.Length + $satir.Length) -gt 820) { $satir = $satir.Substring(0, [math]::Max(80, 817 - $akSb.Length)) + '...' }
-            elseif ($akGosterilen.Count -gt 0 -and ($akSb.Length + $satir.Length) -gt 820) { [void]$akSb.Append("(+$($akYeni.Count - $akGosterilen.Count) tane daha: beyin aktar) "); break }
+            # Ek alanlar kisa tutulur; ilk mesaj sigmazsa GOVDE kirpilir, ekler kalir (siradaki adim ve elenen yol kaybolmasin).
+            $akEk = ''
+            foreach ($akAlan in @(@('sonraki', 'next'), @('elenen', 'rejected'), @('yarim', 'partial'), @('kanit', 'evidence'))) {
+                $akDeger = $(if ($h.PSObject.Properties[$akAlan[1]]) { & $akM $h.($akAlan[1]) } else { '' })
+                if (-not $akDeger) { continue }
+                if ($akDeger.Length -gt 140) { $akDeger = $akDeger.Substring(0, 137) + '...' }
+                $akEk += " | $($akAlan[0]): $akDeger"
+            }
+            if ($akGosterilen.Count -eq 0 -and ($akSb.Length + $satir.Length + $akEk.Length) -gt 820) {
+                $akYer = [math]::Max(80, 817 - $akSb.Length)
+                if ($akEk.Length -gt [int]($akYer / 2)) { $akEk = $akEk.Substring(0, [int]($akYer / 2) - 3) + '...' }
+                if ($satir.Length + $akEk.Length -gt $akYer) { $satir = $satir.Substring(0, [math]::Min($satir.Length, $akYer - $akEk.Length)) + '...' }
+                $satir += $akEk
+            } else { $satir += $akEk }
+            if ($akGosterilen.Count -gt 0 -and ($akSb.Length + $satir.Length) -gt 820) { [void]$akSb.Append("(+$($akYeni.Count - $akGosterilen.Count) tane daha: beyin aktar) "); break }
             if (-not (Request-BeyinTeslimHakki -Paths $p -SessionKey $st.key -Id ([string]$h.id))) { continue }
             [void]$akSb.Append($satir + ' ')
             $akGosterilen.Add($h)
@@ -783,8 +794,8 @@ try {
 # --- 0b2) KAYNAK BEKCISI, ucuz katman (plan #8): tek olcum, yalniz esik asilinca tek satir.
 #          '[Hafiza] UYARI' onekiyle basladigi icin Codex tavaninda korunur.
 try {
-    $kbEsik = 85; $kbBosta = 120
-    try { $kbEsik = [int](Get-BeyinAyar 'BEYIN_BEKCI_COMMIT' '85') } catch { }
+    $kbEsik = 95; $kbBosta = 120
+    try { $kbEsik = [int](Get-BeyinAyar 'BEYIN_BEKCI_COMMIT' '95') } catch { }
     try { $kbBosta = [int](Get-BeyinAyar 'BEYIN_BEKCI_BOSTA_DK' '120') } catch { }
     $kb = Get-BeyinKaynakOzeti -Paths $p -CommitEsik $kbEsik -BostaDk $kbBosta -SessionKey $st.key
     if ($kb.Esik -and $kb.Satir) { $parts.Add($kb.Satir) }
@@ -887,7 +898,7 @@ if ($reflects.Count -gt 0) {
 #   tamami girsin diye tavan aciliyor. Tavan yine de duruyor: sinirsiz buyuyen
 #   bir dosya baglami sessizce yer. Kirpma artik Read-BeyinFileHead icinde
 #   GORUNUR bir isaretle bildiriliyor.
-$rules = Read-BeyinFileHead -Path (Join-Path $p.Memory 'rules.md') -Lines 120
+$rules = Read-BeyinFileHead -Path (Join-Path $p.Memory 'rules.md') -Lines 2000
 # CODEX TAVANI (2026-09-17, diff incelemesi + canli olcum). Kurallar blogu 3636
 # karakter, yani Codex'in 7000'lik tavaninin YARISI. Olculdu: korunan bloklar
 # (isletim satiri 320 + Niyet 243 + uyari 110 + Kurallar 3636 + Guncel Baglam
@@ -899,7 +910,14 @@ $rules = Read-BeyinFileHead -Path (Join-Path $p.Memory 'rules.md') -Lines 120
 # KURAL SINIRINDA kirpmak. Ilk kurallar girer, kalani icin dosya adresi verilir
 # (ajan gerekirse okur). 2026-10-05: Claude modunda da kirpilir (2600): toplam
 # tavan 9.500 iken 7.286 karakterlik kural blogu tek basina her seyi dusuruyordu.
-$capRules = if ($codexMod) { 2400 } else { 2600 }
+$capRules = if ($codexMod) { 2400 } else { 3800 }
+# TUM KURALLAR KISA HALIYLE (2026-12-17): dosya 25.000 karaktere cikinca bas taraftan
+# kesmek 29 kuralin yalniz ilk 2-3'unu gosteriyordu; "notlar uzak depoya gitmez" ve "push
+# oncesi sor" gibi kurallar hic girmiyordu. Artik her kural girer: nedenler atilir, uzun
+# kurallar ortak bir boyda kesilir. Bicim taninmazsa asagidaki eski kirpma calisir.
+if ($rules -and $rules.Length -gt $capRules) {
+    $rules = ConvertTo-BeyinKuralOzeti -Metin $rules -Tavan $capRules
+}
 if ($capRules -gt 0 -and $rules -and $rules.Length -gt $capRules) {
     # SINIR ARAMA SIRASI: once kural siniri (en okunakli kesim), sonra satir
     # siniri, sonra SERT KIRPMA.

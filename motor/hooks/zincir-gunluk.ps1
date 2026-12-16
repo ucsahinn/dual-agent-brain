@@ -14,7 +14,7 @@ $script:ZincirSe = @('SE0', 'SE1', 'SE2', 'SE3', 'SE4')
 $script:ZincirSifir = ('0' * 64)
 
 function Get-ZincirYol([string]$Vault, [string]$Tur) {
-    if ($Tur -notmatch '^[a-z0-9-]{1,32}$') { throw "gecersiz zincir turu: $Tur" }
+    if ($Tur -cnotmatch '^[A-Za-z0-9-]{1,32}$') { throw "gecersiz zincir turu: $Tur" }
     return (Join-Path $Vault "motor\scripts\.state\zincir\$Tur.jsonl")
 }
 function Get-ZincirHash([string]$Onceki, [int]$Seq, [string]$Ts, [string]$Tur, [string]$Olay, [string]$Se, [string]$VeriJson) {
@@ -29,7 +29,7 @@ function Protect-ZincirVeri([string]$Vault, [string]$Json) {
     try { $liste = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($yol).TrimStart([char]0xFEFF)) } catch { }
     if ($null -eq $liste -or $liste.Count -eq 0) { return '{"maskeleme":"desen-yok"}' }
     foreach ($d in $liste) {
-        try { $Json = [regex]::Replace($Json, [string]$d.pattern, '[REDAKTE]', 'IgnoreCase', [TimeSpan]::FromSeconds(2)) } catch { return '{"maskeleme":"zaman-asimi"}' }
+        try { $Json = [regex]::Replace($Json, [string]$d.pattern, '[REDAKTE]', 'IgnoreCase, CultureInvariant', [TimeSpan]::FromSeconds(2)) } catch { return '{"maskeleme":"zaman-asimi"}' }
     }
     return $Json
 }

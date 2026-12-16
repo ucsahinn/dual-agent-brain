@@ -158,10 +158,11 @@ if ($seKart) {
         try {
             $seVar = @(Get-BeyinHandoffListe -Paths $p | Where-Object { [string]$_.ref -eq $seRef }).Count
             if ($seVar -eq 0) {
-                $null = Add-BeyinHandoff -Paths $p -Metin "Isci bitti: $seKart (kosu $seRun, $prompts prompt). Topla: beyin takim collect --run $seRun" `
+                $seHo = Add-BeyinHandoff -Paths $p -Metin "Isci bitti: $seKart (kosu $seRun, $prompts prompt). Topla: beyin takim collect --run $seRun" `
                     -Kime 'claude' -Kind 'brifing' -Ref $seRef -FromAgent (Get-BeyinAgent) -FromWorker $seKart -Proje $cwdLeaf -GorunumYok
+                if (-not $seHo.Ok) { Write-BeyinLog -Vault $vault -Message "session-end: isci bitti bildirimi yazilamadi ($($seHo.Kod), kosu=$seRun, kart=$seKart)" }
             }
-        } catch { }
+        } catch { try { Write-BeyinLog -Vault $vault -Message "session-end: isci bitti bildirimi hata verdi (kosu=$seRun, kart=$seKart): $($_.Exception.GetType().Name)" } catch { } }
     }
 }
 

@@ -11,6 +11,7 @@
 #   beyin aktar                                      acik aktarimlari listele (-Hepsi: kapananlar da)
 #   beyin aktar "soru/handoff" -Kime claude          kaydet (Kanit/Kapsam/Risk/Sonraki istege bagli; durum raporu: -Tur bilgi)
 #   beyin aktar "..." -Kime codex -Proje x -Kanit "..." -Kapsam "..." -Risk "..." -Sonraki "..."
+#     devirde ayrica: -Elenen "denenip birakilan yol + neden"  -Yarim "yarim kalan degisiklik" (git surumu kendiliginden eklenir)
 #   beyin aktar -Tamam <id>                          kapat (kapatan ajan ve zaman yazilir)
 #   beyin aktar -Topla [-Uygula] [-Hepsi]            teslim edilmis/yetim/bayat olanlari toplu kapat (varsayilan kuru)
 #   beyin aktar "yanit" -Yanit <id>                  soruya yanit: soran ajana geri yazilir, soru kapanir
@@ -22,7 +23,7 @@
 # bir kanal YOKTUR; -Bekle yalniz karsi ajan o sirada calisiyorsa ise yarar.
 #
 # Dosya: motor\scripts\.state\handoff\<id>.json
-#   {v,id,ts,from{agent,session,project},to,question,evidence,scope,risk,next,status,doneBy,doneTs}
+#   {v,id,ts,from{agent,session,project},to,question,evidence,scope,risk,next,[rejected],[partial],[rev],status,doneBy,doneTs}
 # Kuratorlu alana YAZMAZ. Metinler Protect-BeyinSecrets'ten gecer (fail-closed: desen
 # duserse YAZMAZ). Codex session-end kancasi bunu CAGIRMAZ (3 sn tavani); kanal acik komuttur.
 [CmdletBinding(PositionalBinding=$false)]
@@ -33,6 +34,8 @@ param(
     [string]$Kapsam = '',
     [string]$Risk = '',
     [string]$Sonraki = '',
+    [string]$Elenen = '',
+    [string]$Yarim = '',
     [string]$Kime = '',
     [string]$Proje = '',
     # Tur (2026-10-06): soru (varsayilan) ya da devir (nerede kaldim / siradaki adim). brifing yalniz pano uretir.
@@ -87,6 +90,14 @@ function Yaz([string]$Metin, [string]$Renk = '') {
     Write-Output $Metin
 }
 function Hata([string]$Metin, [int]$Kod = 2) { Yaz "HATA: $Metin" 'Red'; exit $Kod }
+# Mesajin yazildigi klasorun git surumu: alan ajan "hangi koda bakarak yazilmis" bilsin. Repo/git yoksa bos.
+function Bul-Surum {
+    try {
+        $s = [string](& git rev-parse --short=12 HEAD 2>$null | Select-Object -First 1)
+        if ($LASTEXITCODE -eq 0 -and $s.Trim() -cmatch '^[0-9a-f]{7,40}$') { return $s.Trim() }
+    } catch { }
+    return ''
+}
 
 if (-not $Vault) { $Vault = $(if ($env:BEYIN_VAULT) { $env:BEYIN_VAULT } else { Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }) }
 function Vault-Mi([string]$Y) {
@@ -146,6 +157,8 @@ function Bekle-Yanit([string]$SoruId, [int]$Saniye) {
             Yaz "YANIT ($($h.from.agent), $($h.id)): $($h.question)" 'Cyan'
             if ($h.evidence) { Yaz "  kanit  : $($h.evidence)" }
             if ($h.next)     { Yaz "  sonraki: $($h.next)" }
+            if ($h.rejected) { Yaz "  elenen : $($h.rejected)" }
+            if ($h.partial)  { Yaz "  yarim  : $($h.partial)" }
             if ([string]$h.status -eq 'acik') { $null = Close-BeyinHandoff -Paths $p -Id ([string]$h.id) -DoneBy "$ajan (yanit okundu)" }
             Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'AKTAR_YANIT_ALINDI' -Agent $ajan -Note "$SoruId <- $($h.id)"
             $script:BekleKod = 0; return
@@ -229,7 +242,7 @@ if ($Yanit) {
     if ($yanitKime -ne 'claude' -and $yanitKime -ne 'codex') { $yanitKime = $(if ($ajan -eq 'codex') { 'claude' } else { 'codex' }) }
     # Isciden gelen soruya yanit o isciye geri adreslenir (v3 from.worker); sef genel kanala yazmaz.
     $yanitIsci = $(if ($soru.from.PSObject.Properties['worker'] -and $soru.from.worker -and $yanitKime -eq 'codex') { [string]$soru.from.worker } else { '' })
-    $yr = Add-BeyinHandoff -Paths $p -Metin $Metin -Kime $yanitKime -Kanit $Kanit -Kapsam $Kapsam -Risk $Risk -Sonraki $Sonraki `
+    $yr = Add-BeyinHandoff -Paths $p -Metin $Metin -Kime $yanitKime -Kanit $Kanit -Kapsam $Kapsam -Risk $Risk -Sonraki $Sonraki -Elenen $Elenen -Yarim $Yarim -Kaynak (Bul-Surum) `
         -Proje ([string]$soru.from.project) -Kind 'yanit' -Ref $Yanit -FromAgent $ajan -FromSession $gonderenOturum -HedefProje $Hedef `
         -ToWorker $yanitIsci -FromWorker $gonderenIsci
     if (-not $yr.Ok) { Hata "yanit yazilamadi ($($yr.Kod): $($yr.Hata))" 3 }
@@ -262,7 +275,7 @@ if ($Tamam) {
 if (-not $Metin) {
     # Gonderim bayragi verilip metin bos kaldiysa SESSIZCE liste basma: cagiranin metin
     # degiskeni bos kalmis olabilir, basarili gorunur ama hicbir sey gitmez (denetim 2026-10-07).
-    $gonderimBayragi = @('Kime', 'Kanit', 'Kapsam', 'Risk', 'Sonraki', 'Proje', 'Hedef', 'Tur', 'VeBekle', 'Isci', 'Oturum') | Where-Object { $PSBoundParameters.ContainsKey($_) }
+    $gonderimBayragi = @('Kime', 'Kanit', 'Kapsam', 'Risk', 'Sonraki', 'Elenen', 'Yarim', 'Proje', 'Hedef', 'Tur', 'VeBekle', 'Isci', 'Oturum') | Where-Object { $PSBoundParameters.ContainsKey($_) }
     if (@($gonderimBayragi).Count -gt 0) { Hata "gonderilecek metin bos (verilen: -$((@($gonderimBayragi)) -join ', -')). Kullanim: beyin aktar `"soru`" -Kime claude|codex" }
     # '$hepsi' adi KULLANILAMAZ: [switch]$Hepsi parametresiyle ayni degiskendir (PS adlari harf
     # duyarsiz); diziyi switch'e atama sessizce duser ve foreach $false uzerinde doner (olculdu:
@@ -290,6 +303,9 @@ if (-not $Metin) {
         if ($h.scope)    { Yaz "  kapsam : $($h.scope)" }
         if ($h.risk)     { Yaz "  risk   : $($h.risk)" }
         if ($h.next)     { Yaz "  sonraki: $($h.next)" }
+        if ($h.rejected) { Yaz "  elenen : $($h.rejected)" }
+        if ($h.partial)  { Yaz "  yarim  : $($h.partial)" }
+        if ($h.rev)      { Yaz "  surum  : $($h.rev)" }
         if ($acik) { Yaz "  yanit  : beyin aktar `"...`" -Yanit $($h.id)   |   kapat: beyin aktar -Tamam $($h.id)" 'DarkGray' }
         Yaz ''
     }
@@ -317,7 +333,7 @@ if ($VeBekle -and $tur -eq 'bilgi') { Hata '-VeBekle bilgi ile kullanilmaz (bilg
 if ($tur -eq 'devir' -and $kime -ne $ajan) {
     Hata "-Tur devir yalniz ayni ajana yazilir (gonderen: $ajan, hedef: $kime). Baska ajana bildirim icin -Tur'u verme (soru/handoff)."
 }
-$sonuc = Add-BeyinHandoff -Paths $p -Metin $Metin -Kime $kime -Kanit $Kanit -Kapsam $Kapsam -Risk $Risk -Sonraki $Sonraki `
+$sonuc = Add-BeyinHandoff -Paths $p -Metin $Metin -Kime $kime -Kanit $Kanit -Kapsam $Kapsam -Risk $Risk -Sonraki $Sonraki -Elenen $Elenen -Yarim $Yarim -Kaynak (Bul-Surum) `
     -Proje $proje -Kind $tur -FromAgent $ajan -FromSession $gonderenOturum -HedefProje $Hedef `
     -ToWorker $Isci -ToSession ([string]$Oturum) -FromWorker $gonderenIsci -Ref $Olay -TeslimToken $TeslimToken
 if ($sonuc.Kod -eq 'TEKRAR') { Yaz "Aktarim zaten kaydedilmis (ayni token + ayni yuk): $($sonuc.Id) - cift kayit olusturulmadi." 'Yellow'; exit 0 }
@@ -333,9 +349,9 @@ if (-not $sonuc.Ok) {
     Hata "aktarim kaydedilemedi - $($sonuc.Hata)" 3
 }
 if ($sonuc.Maske -gt 0) { Yaz "UYARI: $($sonuc.Maske) sir benzeri deger maskelendi." 'Yellow' }
-$kesilen = @()
-if (([string]$Metin).Trim().Length -gt 600) { $kesilen += 'metin 600' }
-foreach ($alan in @(@{ A = 'kanit'; D = $Kanit }, @{ A = 'kapsam'; D = $Kapsam }, @{ A = 'risk'; D = $Risk }, @{ A = 'sonraki'; D = $Sonraki })) { if (([string]$alan.D).Trim().Length -gt 300) { $kesilen += "$($alan.A) 300" } }
+$kesilen = @(); $azami = Get-BeyinHandoffSinir
+if (([string]$Metin).Trim().Length -gt $azami.question) { $kesilen += "metin $($azami.question)" }
+foreach ($alan in @(@{ A = 'kanit'; D = $Kanit }, @{ A = 'kapsam'; D = $Kapsam }, @{ A = 'risk'; D = $Risk }, @{ A = 'sonraki'; D = $Sonraki }, @{ A = 'elenen'; D = $Elenen }, @{ A = 'yarim'; D = $Yarim })) { if (([string]$alan.D).Trim().Length -gt $azami.evidence) { $kesilen += "$($alan.A) $($azami.evidence)" } }
 if ($kesilen.Count -gt 0) { Yaz "UYARI: kisaltildi ($($kesilen -join ', ') karakter). Uzun icerik icin dosya yolunu -Kanit'e yaz." 'Yellow' }
 $id = $sonuc.Id
 Write-BeyinLog -Vault $Vault -Message "aktar: kaydedildi $id ($ajan -> $kime$(if ($Isci) { "@$Isci" }), tur=$tur, proje=$proje, hedef=$Hedef)"

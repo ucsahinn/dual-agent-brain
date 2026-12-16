@@ -112,7 +112,7 @@ TANI
   kullanim [gun]   Enjekte edilen kavram notu sonradan ACILDI mi? (retrieval makbuzu x Claude transkripti; -Json)
   gemini <alt>     Gemini (agy) ile video/ses/gorsel/PDF okut: kontrol|izle|dinle|sor|md|kare; gizlilik kapisi + makbuz
   ortak ac|durum|servis  Claude-Codex ortak kanal: Codex terminali ac, servis durumu; aktarimla otomatik is verme
-  ruya [-Proje x]  Onayli hafiza bakimi: secilen projenin oturumlarindan maskeli ozet + inceleme notu (-Kapat / -Temizle)
+  ruya [-Proje x]  Onayli hafiza bakimi: secilen projenin oturumlarindan maskeli ozet + inceleme notu (-Kapat / -Temizle / -Dogrula <not>)
   ara "sorgu"      Hafizada istek uzerine ara: kavram notu + aktarim gecmisi + gunluk bloklari (kisa indeks; yazmaz)
                    -Id <slug|aktarim-id> tam metin, -EnFazla 8, -Bolum kavram|aktarim|gunluk, -Json
   skill-aday [gun] Tekrar eden yordamsal kavram notlarindan skill adayi listesi (86-compiled/skill-adaylari.md;
@@ -367,7 +367,7 @@ function Ayristir {
             # 'powershell -File' onu yine ad sayar ve hedef betik
             # "Missing an argument" ile duser - adli deger yolundaki tuzagin
             # konumsal ikizi. Sessiz karisik hata yerine ne oldugunu soyle.
-            if ($P[$i].Z -and $x -match '^-[A-Za-z_][A-Za-z0-9_]*$') {
+            if ($P[$i].Z -and $x -cmatch '^-[A-Za-z_][A-Za-z0-9_]*$') {
                 Write-Host "HATA: '$KomutAdi' icin verilen '$x' degeri bir PARAMETRE ADI biciminde." -ForegroundColor Red
                 Write-Host '  powershell -File onu deger degil anahtar sayar; hedef betik "Missing an argument" ile duser.' -ForegroundColor Yellow
                 Write-Host '  Cozum: degeri dogrudan betige ver (ornek: niyet icin)' -ForegroundColor Yellow
@@ -393,7 +393,7 @@ function Ayristir {
             # Bu, Cagir'daki "bos dizge sessizce duser" notunun ayni ailesi.
             # -File ile ifade edilemiyor; en azindan SESSIZ ve karisik bir
             # PowerShell hatasi yerine ne oldugunu soyluyoruz.
-            if ($dgr -match '^-[A-Za-z_][A-Za-z0-9_]*$') {
+            if ($dgr -cmatch '^-[A-Za-z_][A-Za-z0-9_]*$') {
                 Write-Host "HATA: '$KomutAdi $x' degeri '$dgr' - bu deger bir PARAMETRE ADI biciminde." -ForegroundColor Red
                 Write-Host '  powershell -File onu deger degil anahtar sayar; hedef betik "Missing an argument" ile duser.' -ForegroundColor Yellow
                 Write-Host '  Cozum: degeri dogrudan betige ver ->' -ForegroundColor Yellow
@@ -412,7 +412,7 @@ function Ayristir {
         # (a) PowerShell parametre adi BICIMINDE degilse DEGERDIR.
         #     'beyin niyet "-bir metin"' ve 'beyin al "-rapor.md"' bu daldan gecer:
         #     ikisi de duzeltme oncesi anahtar sanilip komutu patlatiyordu (olculdu).
-        if ($x -notmatch '^-[A-Za-z_][A-Za-z0-9_]*$') { $konum.Add($x); $i++; continue }
+        if ($x -cnotmatch '^-[A-Za-z_][A-Za-z0-9_]*$') { $konum.Add($x); $i++; continue }
         # (b) Serbest deger slotu HALA BOSSA degerdir (bkz. -SerbestSlot).
         if ($SerbestSlot -ge 0 -and $konum.Count -eq $SerbestSlot) { $konum.Add($x); $i++; continue }
         # (c) Aksi halde BILINMEYEN ANAHTAR. Sessiz yutma yok.
@@ -691,8 +691,8 @@ switch ($KomutN) {
         Cagir 'geribildirim.ps1' $g
     }
     { $_ -in @('ruya', 'dream') } {
-        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-proje', '-kapat', '-temizle', '-gun', '-enfazlakarakter') -Bayrak @('-json')
-        Konum-Reddet $Komut $a.Konum 'Kullanim: beyin ruya [-Proje <ad>] [-Kapat <klasor>] [-Temizle <klasor>] [-Gun 7] [-Json]'
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-proje', '-kapat', '-temizle', '-dogrula', '-gun', '-enfazlakarakter') -Bayrak @('-json')
+        Konum-Reddet $Komut $a.Konum 'Kullanim: beyin ruya [-Proje <ad>] [-Kapat <klasor>] [-Temizle <klasor>] [-Dogrula <not>] [-Gun 7] [-Json]'
         Cagir 'ruya.ps1' $a.Gecen
     }
     { $_ -in @('maliyet', 'cost') } {
@@ -783,7 +783,7 @@ switch ($KomutN) {
             Cagir 'aktar-dinle.ps1' @($a.Gecen)
             break
         }
-        # beyin aktar "soru" -Kime claude|codex [-Kanit ..] [-Kapsam ..] [-Risk ..] [-Sonraki ..] [-Proje x]
+        # beyin aktar "soru" -Kime claude|codex [-Kanit ..] [-Kapsam ..] [-Risk ..] [-Sonraki ..] [-Elenen ..] [-Yarim ..] [-Proje x]
         # beyin aktar [-Hepsi]  |  beyin aktar -Tamam <id>
         # niyet rotasiyla ayni kural: adli degerler disindaki TUM konumsal parcalar metindir.
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-metin', '-kanit', '-kapsam', '-risk', '-sonraki', '-kime', '-proje', '-tamam', '-tur', '-yanit', '-bekle', '-sure', '-hedef', '-isci', '-oturum', '-gor', '-durum', '-kayit', '-olay', '-bayat') -Bayrak @('-hepsi', '-vebekle', '-uygula', '-topla') -SinirsizSlot
@@ -838,7 +838,7 @@ switch ($KomutN) {
             # SURUCU KOKU korunur: 'D:\' kirpilirsa 'D:' surucunun O ANKI
             # calisma dizinine isaret eder, baska bir yer olur.
             $kAl = ([string]$kp[0])
-            if ($kAl -notmatch '^[A-Za-z]:[\\/]$') { $kAl = $kAl.TrimEnd('\', '/') }
+            if ($kAl -cnotmatch '^[A-Za-z]:[\\/]$') { $kAl = $kAl.TrimEnd('\', '/') }
             $alArgs = @('-Kaynak', $kAl) + $alArgs
         }
         Cagir 'al.ps1' $alArgs

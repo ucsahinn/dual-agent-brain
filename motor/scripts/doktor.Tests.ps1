@@ -174,3 +174,59 @@ Describe 'doktor.ps1 ucuncu durum (OLCULEMEDI) ve yeni problar' {
         $r.Out | Should Match '] auto-memory: [^\r\n]*1 listelenmemis \(iki\.md\)'
     }
 }
+
+# Iki git satiri (2026-12-16) gecici bir depoda, doktor.ps1'deki KODUN KENDISIYLE kosulur:
+# kopya bir surum degil, kaynaktan kesilen blok calisir.
+Describe 'doktor.ps1 git satirlari: satir sonu ve bekleyen stash' {
+    . (Join-Path $vault 'motor/hooks/lib.ps1')
+    $kaynak = [IO.File]::ReadAllText($doktor, [Text.Encoding]::UTF8)
+    $bas = $kaynak.IndexOf('$gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList @(''status'',''--porcelain'',''--'',''motor'',''kurulum'')')
+    $son = $kaynak.IndexOf('} catch { }', [Math]::Max($bas, 0))
+    $blok = if ($bas -ge 0 -and $son -gt $bas) { [scriptblock]::Create($kaynak.Substring($bas, $son - $bas)) } else { $null }
+
+    function Get-GitSatirlari([string]$Vault) {
+        $satirlar = @{}
+        function Add-Row($Ad, $Tamam, $Ayrinti, $Cozum) { $satirlar[$Ad] = @{ Tamam = [bool]$Tamam; Ayrinti = [string]$Ayrinti } }
+        . $blok
+        return $satirlar
+    }
+    function Invoke-DepoGit { & git -C $depo -c user.name=test -c user.email=test -c commit.gpgsign=false @args 2>&1 | Out-Null }
+
+    $depo = Join-Path $env:TEMP ('beyin-dgit-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path (Join-Path $depo 'motor') | Out-Null
+    $a = Join-Path $depo 'motor/a.ps1'
+    $b = Join-Path $depo 'motor/b.ps1'
+    & git init -q $depo 2>&1 | Out-Null
+    Invoke-DepoGit config core.autocrlf false
+    [IO.File]::WriteAllText($a, "bir`niki`n")
+    [IO.File]::WriteAllText($b, "bir`niki`n")
+    Invoke-DepoGit add -A
+    Invoke-DepoGit commit -q -m ilk
+
+    try {
+        It 'blok kaynakta bulunur' { $blok | Should Not BeNullOrEmpty }
+
+        It 'yalniz satir sonu degisen dosya commit edilmemis sayilmaz' {
+            [IO.File]::WriteAllText($a, "bir`r`niki`r`n")
+            $s = Get-GitSatirlari $depo
+            $s['motor kodu commit edildi mi'].Tamam | Should Be $true
+            $s['bekleyen stash'].Tamam | Should Be $true
+        }
+
+        It 'icerigi degisen ve yeni dosya sayilir, satir sonu farki olan sayilmaz' {
+            [IO.File]::WriteAllText($b, "bir`nuc`n")
+            [IO.File]::WriteAllText((Join-Path $depo 'motor/yeni.ps1'), "yeni`n")
+            $s = Get-GitSatirlari $depo
+            $s['motor kodu commit edildi mi'].Tamam | Should Be $false
+            $s['motor kodu commit edildi mi'].Ayrinti | Should Match '^2 motor/kurulum dosyasi'
+            $s['motor kodu commit edildi mi'].Ayrinti | Should Not Match 'a\.ps1'
+        }
+
+        It 'bekleyen stash SORUN olarak sayisiyla gorunur' {
+            Invoke-DepoGit stash push -q -m deneme
+            $s = Get-GitSatirlari $depo
+            $s['bekleyen stash'].Tamam | Should Be $false
+            $s['bekleyen stash'].Ayrinti | Should Match '^1 kayit: .*deneme'
+        }
+    } finally { Remove-Item -LiteralPath $depo -Recurse -Force -ErrorAction SilentlyContinue }
+}

@@ -100,8 +100,14 @@ Describe 'merkez veri + balon birlikte (2026-10-15): ad cakismasi yok' {
 Describe 'merkez ekrani (2026-10-15): tek kare duman testi' {
     It 'merkez.ps1 -Tek hatasiz bir kare cizer ve baslik/bolumleri icerir' {
         $vault = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-        $cikti = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'merkez.ps1') -Vault $vault -Tek 2>&1 | Out-String
-        $LASTEXITCODE | Should Be 0
+        # merkez.ps1 UTF-8 yazar; konsol baska kod sayfasindaysa 'İşler' bozuk okunur ve test yanlis yere duser
+        $eskiKod = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+            $cikti = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'merkez.ps1') -Vault $vault -Tek 2>&1 | Out-String
+            $kod = $LASTEXITCODE
+        } finally { [Console]::OutputEncoding = $eskiKod }
+        $kod | Should Be 0
         $cikti | Should Match 'merkez'
         $cikti | Should Match 'Ajanlar'
         $cikti | Should Match '→ 5 İşler|bekleyen yok'   # Genel: tek karar cumlesi (Pano/Aktar artik Isler sekmesinde)

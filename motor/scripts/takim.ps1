@@ -18,7 +18,7 @@
 #   beyin takim plan --repo <yol> --plan-file <json> [--run <id>]
 #   beyin takim baslat <runId>           TERMINAL onayi (sohbetten: tek satir 'baslat <runId>')
 #   beyin takim start --run <runId>      onay kapisi -> motor iscileri acar
-#   beyin takim status|collect|integrate|verify --run <runId>
+#   beyin takim status|collect|integrate|verify|fix --run <runId>
 #   beyin takim birlestir <runId>        TERMINAL onayi (sohbetten: 'birlestir <runId>')
 #   beyin takim merge --run <runId>      onay kapisi -> motor ara dali kullanicinin daline alir
 #   beyin takim durdur <runId>           motor abort: yalniz kendi cocuklarini durdurur (taskkill YOK)
@@ -70,12 +70,13 @@ function Yaz-Ozet {
 if ($args2.Count -eq 0) {
     Yaz-Ozet
     ''
-    "Komutlar (motor: plan | start | status | collect | integrate | $(if($uyum190){'lead-review | '})verify | merge | pause | resume | abort | cleanup | doctor | watch):"
+    "Komutlar (motor: plan | start | status | collect | integrate | $(if($uyum190){'lead-review | '})verify | fix | merge | pause | resume | abort | cleanup | doctor | watch):"
     '  beyin takim plan --repo <yol> --plan-file <plan.json>      kartlari acar, kosu kaydi "planned"'
     '  beyin takim start --run <id>     (insan onayi: sohbete "baslat <id>")   isciler kendi worktree ve terminal sekmesinde'
     if($uyum190){
         '  beyin takim collect --run <id>; beyin takim integrate --run <id>; beyin takim lead-review --run <id> --review-file <review.json>; beyin takim verify --run <id>'
         '  lead-review: yazan isci varsa integration commitine bagli gecen Claude sef incelemesi gerekir.'
+        '  fix --run <id>: dogrulama kalirsa planlanan duzeltme turunu ilgili isciye yaptirir; sonra yeniden lead-review ve verify.'
         '  cleanup --run <id> --approved: yalniz kullanici temizligi onayladiktan sonra; merge worktree silmez, ayri onayla --cleanup-approved gerekir.'
     }else{'  beyin takim collect|integrate|verify --run <id>             topla -> ara dala birlestir -> test_verifier dogrular'}
     '  beyin takim merge --run <id>     (insan onayi: sohbete "birlestir <id>")  ara dal senin daline girer; push/PR ayri'
@@ -227,7 +228,7 @@ if ($kod -eq 0 -and $komut -eq 'start' -and $panelMod -eq 'on') {
     Write-Host "[takim] $panelNot" -ForegroundColor DarkGray
 }
 
-$mutasyon = @('plan', 'start', 'collect', 'integrate', 'lead-review', 'verify', 'merge', 'pause', 'resume', 'abort', 'cleanup')
+$mutasyon = @('plan', 'start', 'collect', 'integrate', 'lead-review', 'verify', 'fix', 'merge', 'pause', 'resume', 'abort', 'cleanup')
 if ($kod -eq 0 -and $runId -and -not $stateVar -and $komut -in @('plan','collect')) {
     try {
         $runFile = Join-Path $p.TeamRuns ($runId + '.json')

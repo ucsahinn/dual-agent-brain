@@ -21,6 +21,20 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.0 - 2026-12-16 - saglam koruma, az gereksiz engel, Turkce harf duzeltmeleri
+
+- Oturum basi kurallar: `80-memory/rules.md` uzunsa artik yarida kesilmez. Her kuralin ozu sirayla sigdirilir, boylece dosyanin sonundaki kurallar da oturuma girer.
+- `beyin ruya -Dogrula <not>` artik calisir; betik bu bayragi taniyordu ama `beyin` komutu reddediyordu.
+- Koruma: gizli dosya okuma engeli, hafiza karantinasi, hash zincirli gunluk ve dis yazma denetimi geldi. Dolayli cagriyla surec oldurme engellenir.
+- Gereksiz engel azaldi: adinda `kill-` gecen dosyalar ve `.beyin` ayarlarini yalniz okumak artik engellenmez; siradan joker kullanimi tehlikeli sayilmaz.
+- Aktarim: yeni metin eski kayda yutulmaz; eski kayit ancak yenisi yazilinca kapanir. Acilista elenen, yarim, kanit ve sonraki alanlari gorunur.
+- Turkce: buyuk/kucuk harf eslesmeleri Windows dilinden etkilenmez; adinda Turkce harf olan kavram notu atilmaz, sade ada cevrilir.
+- `beyin doktor` hizlandi (yaklasik 30 sn -> 16 sn), sir taramasi artik atlanmaz; bekleyen stash da gosterilir.
+- `beyin merkez` paneli daha az islemci harcar: hizli yenileme yaklasik 700 ms -> 70 ms, tam yenileme 1.100 ms -> 420 ms islemci suresi. Canli panel saniyede en cok 4 kare cizer.
+- `beyin takim` icin `fix` komutu; `beyin merkez` yenilendi; `zamanla`, `kur`, `kaldir` komutlarindaki cift `-Vault` hatasi duzeldi.
+- Kurulum yalniz en yeni 3 `beyin.ps1` yedegini tutar, eskileri siler.
+- Tek seferlik `claude -p` oturumlari bekleyicide asili kalmaz.
+
 ## 1.15.0 - 2026-12-14 - sade merkez, sessiz kayip yok, deneme tavani
 
 - `beyin merkez` sadelesti: Genel sekmesi tek karar cumlesi, sende bekleyenler (en cok 4), su an calisanlar, tek satir sistem ve 5 olay; alt cubukta en cok 6 ipucu.

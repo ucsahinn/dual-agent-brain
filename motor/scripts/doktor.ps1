@@ -159,6 +159,25 @@ function Add-Row {
     })
 }
 
+$script:doktorMakbuz = $null
+function Read-DoktorMakbuz {
+    # Makbuzlar sekiz ayri kontrolde okunuyor; her biri klasoru bastan ayristirinca
+    # doktor sure butcesini burada harcayip sir taramasini ATLIYORDU (2026-12-16).
+    # En genis pencere (90 gun) bir kez okunur, dar pencereler bellekten suzulur.
+    param([int]$Gun = 7)
+    $kultur = [Globalization.CultureInfo]::InvariantCulture
+    if ($null -eq $script:doktorMakbuz) {
+        $script:doktorMakbuz = New-Object System.Collections.Generic.List[object]
+        foreach ($m in @(Read-BeyinMakbuz -Paths $p -Gun 90)) {
+            $zaman = [datetime]::MinValue
+            if (-not [datetime]::TryParse([string]$m.ts, $kultur, [Globalization.DateTimeStyles]::None, [ref]$zaman)) { $zaman = [datetime]::MaxValue }
+            $script:doktorMakbuz.Add([pscustomobject]@{ Zaman = $zaman; Makbuz = $m })
+        }
+    }
+    $sinir = (Get-Date).AddDays(-[math]::Max(1, $Gun))
+    foreach ($k in $script:doktorMakbuz) { if ($k.Zaman -ge $sinir) { $k.Makbuz } }
+}
+
 # ============================================================================
 # ONKOSULLAR
 # ============================================================================
@@ -256,7 +275,7 @@ try {
     $kgClaude = $false; $kgCodex = $false
     try { $kgHam = [IO.File]::ReadAllText((Join-Path $env:USERPROFILE '.claude\settings.json')); $kgClaude = ($kgHam -like '*kill-guard-on*' -or $kgHam -like '*pre-tool-use*') } catch { }
     try { $kgHam = [IO.File]::ReadAllText((Join-Path $env:USERPROFILE '.codex\hooks.json')); $kgCodex = ($kgHam -like '*kill-guard-on*' -or $kgHam -like '*pre-tool-use*') } catch { }
-    $kgRed = @(Read-BeyinMakbuz -Paths $p -Gun 7 | Where-Object { [string]$_.script -eq 'kill-guard' -and [string]$_.outcome -eq 'RED' }).Count
+    $kgRed = @(Read-DoktorMakbuz -Gun 7 | Where-Object { [string]$_.script -eq 'kill-guard' -and [string]$_.outcome -eq 'RED' }).Count
     $kgAyar = 'acik'; try { $kgAyar = [string](Get-BeyinAyar 'BEYIN_KILL_GUARD' (Get-BeyinAyarVars 'BEYIN_KILL_GUARD')) } catch { }
     $kgD = "claude=$(if ($kgClaude) { 'kayitli' } else { 'kayitsiz' }) codex=$(if ($kgCodex) { 'kayitli' } else { 'kayitsiz' }) ayar=$kgAyar · 7 gunde $kgRed komut reddedildi"
     if (-not $kgClaude -and -not $kgCodex) { $kgD += ' (istege bagli; onizle: kur.ps1 -KillGuard -KuruCalisma)' }
@@ -343,9 +362,10 @@ foreach ($f in $scriptFiles) {
     try {
         # Bayt duzeyinde say: CR sayisi LF sayisina esit degilse dosya ya
         # tamamen LF ya da KARISIK satir sonu tasiyor. Ikisi de sozlesme disi.
-        $ham = [System.IO.File]::ReadAllBytes($f.FullName)
-        $cr = 0; $lf = 0
-        foreach ($b in $ham) { if ($b -eq 13) { $cr++ } elseif ($b -eq 10) { $lf++ } }
+        # Latin-1 her bayti tek karaktere cevirir; Split sayimi bayt dongusunun ayni sonucudur, cok daha hizli.
+        $ham = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($f.FullName))
+        $cr = $ham.Split([char]13).Length - 1
+        $lf = $ham.Split([char]10).Length - 1
         if ($lf -gt 0 -and $cr -ne $lf) { $lfBetik.Add("$($f.Name) (CR=$cr LF=$lf)") }
     } catch { }
 }
@@ -867,7 +887,7 @@ $fb = Get-BeyinFlushBudget; $cb = Get-BeyinCompileBudget
 $butceKim = ''
 try {
     $bkSebep = @{}
-    foreach ($m in @(Read-BeyinMakbuz -Paths $p -Gun 1)) {
+    foreach ($m in @(Read-DoktorMakbuz -Gun 1)) {
         $bb = 0
         try { $bb = [int]$m.budget } catch { }
         if ($bb -le 0) { continue }
@@ -1732,7 +1752,7 @@ try {
             if ($null -eq $cbRef -or $cbDat -gt $cbRef) { $cbRef = $cbDat }
         } catch { }
         $cbSon = $null
-        foreach ($mk in @(Read-BeyinMakbuz -Paths $p -Gun 90 | Where-Object { $_.script -eq 'bagla' -and $_.outcome -eq 'BAGLA_OK' })) {
+        foreach ($mk in @(Read-DoktorMakbuz -Gun 90 | Where-Object { $_.script -eq 'bagla' -and $_.outcome -eq 'BAGLA_OK' })) {
             try {
                 $mkT = [datetime]::Parse([string]$mk.ts, [Globalization.CultureInfo]::InvariantCulture)
                 if ($null -eq $cbSon -or $mkT -gt $cbSon) { $cbSon = $mkT }
@@ -1911,7 +1931,7 @@ try {
     # dolayisiyla guncelleme blogu uretme sansi da hic olmadi.
     $ngDerleme = 0
     if ($ngSurumOk -and $ngInis) {
-        foreach ($ngMk in @(Read-BeyinMakbuz -Paths $p -Gun 45)) {
+        foreach ($ngMk in @(Read-DoktorMakbuz -Gun 45)) {
             if ([string]$ngMk.script -ne 'compile') { continue }
             if ([int]$ngMk.budget -le 0) { continue }
             try { if ([datetime]::Parse([string]$ngMk.ts, $ngInv) -lt $ngInis) { continue } } catch { continue }
@@ -1982,8 +2002,11 @@ try {
 # fonksiyon bir yerde atlanmis demek).
 # ============================================================================
 try {
-    $mk24 = @(Read-BeyinMakbuz -Paths $p -Gun 1)
+    # Burada bellek kullanilmaz: makbuz engine.log'dan SONRA okunmali. Basta okunan makbuz,
+    # doktor surerken biten bir flush'i gormez ve sahte 'makbuzsuz kosu' farki uretir.
     $mk7  = @(Read-BeyinMakbuz -Paths $p -Gun 7)
+    $mk24Sinir = (Get-Date).AddDays(-1)
+    $mk24 = @($mk7 | Where-Object { try { [datetime]::Parse([string]$_.ts, [Globalization.CultureInfo]::InvariantCulture) -ge $mk24Sinir } catch { $true } })
     $mkDizinVar = [bool]($p.Makbuz -and (Test-Path -LiteralPath $p.Makbuz))
     # engine.log'daki gercek basarilar (son 24 saat): makbuz da olmali
     # engine.log IKINCI KEZ ve TAVANSIZ okunuyordu (2026-10-05): yukaridaki 4 MB
@@ -2071,13 +2094,14 @@ try {
 # kirmizi gosterilir ki 'beynim iyi' derken PC bogulmasin. Yetim doktor
 # sayisi buraya alinmaz (bekci listeler); ebeveyn izleme bunu kaynaginda kesti.
 try {
-    $kyEsik = 85; $kyBosta = 120
-    try { $kyEsik = [int](Get-BeyinAyar 'BEYIN_BEKCI_COMMIT' '85') } catch { }
+    $kyEsik = 95; $kyBosta = 120
+    try { $kyEsik = [int](Get-BeyinAyar 'BEYIN_BEKCI_COMMIT' '95') } catch { }
     try { $kyBosta = [int](Get-BeyinAyar 'BEYIN_BEKCI_BOSTA_DK' '120') } catch { }
     $ky = Get-BeyinKaynakOzeti -Paths $p -CommitEsik $kyEsik -BostaDk $kyBosta
     if ($ky.Ok) {
         Add-Row 'kaynak' (-not $ky.Esik) `
-            ("commit %$($ky.CommitYuzde) ($($ky.CommitGB)/$($ky.CommitTavanGB) GB, esik %$kyEsik)" +
+            ($(if ($ky.EsikNeden) { "neden: $($ky.EsikNeden) · " } else { '' }) +
+             "commit %$($ky.CommitYuzde) ($($ky.CommitGB)/$($ky.CommitTavanGB) GB, esik %$kyEsik)" +
              $(if ($ky.OlcumYasiDk -gt 0) { ", olcum $($ky.OlcumYasiDk) dk once" } else { '' }) +
              " · son 24 saatte acilmis oturum: $($ky.AktifOturum) aktif, $($ky.BostaOturum) sessiz ($kyBosta+ dk)") `
             'beyin bekci: bosta oturumlar, yetim doktor, Codex MCP birikimi ve kapatma komutlari (yalniz gosterir, panoya kopyalar). Esik: beyin ayar BEYIN_BEKCI_COMMIT <50-99>'
@@ -2092,7 +2116,7 @@ try {
     $akEski = @($akListe | Where-Object { try { ((Get-Date) - [datetime]::Parse([string]$_.ts, [Globalization.CultureInfo]::InvariantCulture)).TotalDays -gt 3 } catch { $false } })
     $akClaude = @($akListe | Where-Object { $_.to -eq 'claude' }).Count
     $akCodex  = @($akListe | Where-Object { $_.to -eq 'codex' }).Count
-    $akBr = @(Read-BeyinMakbuz -Paths $p -Gun 7 | Where-Object { $_.script -eq 'aktar' -and $_.outcome -eq 'BRIFING_KAYDEDILDI' }).Count
+    $akBr = @(Read-DoktorMakbuz -Gun 7 | Where-Object { $_.script -eq 'aktar' -and $_.outcome -eq 'BRIFING_KAYDEDILDI' }).Count
     Add-Row 'aktarim' ($akEski.Count -eq 0) `
         $(if ($akListe.Count -eq 0) { "acik aktarim yok · pano brifingi (7 gun): $akBr" }
           else { "$($akListe.Count) acik (claude'a $akClaude, codex'e $akCodex)$(if ($akEski.Count) { " · $($akEski.Count) tanesi 3 gunden eski: $(($akEski | Select-Object -First 3 | ForEach-Object { $_.id }) -join ', ')" })" }) `
@@ -2336,7 +2360,7 @@ try {
         }
 
         $zgSonMk = @{}
-        foreach ($m in @(Read-BeyinMakbuz -Paths $p -Gun 3)) {
+        foreach ($m in @(Read-DoktorMakbuz -Gun 3)) {
             if ($m.script -ne 'zamanli' -or -not $m.reason) { continue }
             $zgSonMk[[string]$m.reason] = $m   # dosya+satir sirasi kronolojik: sonuncu kalir
         }
@@ -2475,9 +2499,31 @@ try {
     # edilmis kod' diyordu; dagitici bozuk kalsa geri alinacak surum olmazdi.
     $gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList @('status','--porcelain','--','motor','kurulum') -TimeoutSeconds 15
     $kirli = @($gitResult.Out -split "`r?`n" | Where-Object { $_ })
+    # Yalniz satir sonu farkli dosya kod degisikligi degildir (2026-12-16): 5 'commit
+    # edilmemis' dosyanin 3'u boyleydi. Karsilastirma basarisizsa hepsi sayilir.
+    $yalnizSon = 0
+    if ($gitResult.Ok -and $kirli.Count) {
+        $farkSonuc = Invoke-BeyinGit -Vault $Vault -ArgumentList @('diff','HEAD','--ignore-cr-at-eol','--numstat','--','motor','kurulum') -TimeoutSeconds 15
+        if ($farkSonuc.Ok) {
+            $farkli = @($farkSonuc.Out -split "`r?`n" | Where-Object { $_ } | ForEach-Object { ($_ -split "`t", 3)[-1] })
+            $gercek = @($kirli | Where-Object { $_ -notmatch '^ M ' -or $farkli -contains $_.Substring(3) })
+            $yalnizSon = $kirli.Count - $gercek.Count
+            $kirli = $gercek
+        }
+    }
     Add-Row 'motor kodu commit edildi mi' ($gitResult.Ok -and $kirli.Count -eq 0) `
-        $(if ($gitResult.TimedOut) { 'git zaman asimi (15sn)' } elseif (-not $gitResult.Ok) { "git hatasi: $($gitResult.Err)" } elseif ($kirli.Count) { "$($kirli.Count) motor/kurulum dosyasi commit edilmemis: $((($kirli | Select-Object -First 4) | ForEach-Object { ($_ -split '\s+', 3)[-1] }) -join ', ')" } else { 'calisan kod = commit edilmis kod (motor + kurulum)' }) `
+        $(if ($gitResult.TimedOut) { 'git zaman asimi (15sn)' } elseif (-not $gitResult.Ok) { "git hatasi: $($gitResult.Err)" } elseif ($kirli.Count) { "$($kirli.Count) motor/kurulum dosyasi commit edilmemis: $((($kirli | Select-Object -First 4) | ForEach-Object { ($_ -split '\s+', 3)[-1] }) -join ', ')" } else { "calisan kod = commit edilmis kod (motor + kurulum)$(if ($yalnizSon) { "; $yalnizSon dosyada yalniz satir sonu farki" })" }) `
         'git status komutu hata verdi veya zaman asimina ugradiysa yeniden dene; kod degisikliklerini gozden gecir.'
+
+    # BEKLEYEN STASH (2026-12-16): 'git pull --autostash' geri uygulanamayinca degisiklikler
+    # stash'te kalir ve hicbir sey bunu soylemez; 34 katalog satiri boyle gorunmez olmustu.
+    $gitResult = Invoke-BeyinGit -Vault $Vault -ArgumentList @('stash','list','--format=%gd %gs') -TimeoutSeconds 15
+    $bekleyen = @($gitResult.Out -split "`r?`n" | Where-Object { $_ })
+    if ($gitResult.Ok) {
+        Add-Row 'bekleyen stash' ($bekleyen.Count -eq 0) `
+            $(if ($bekleyen.Count) { "$($bekleyen.Count) kayit: $((@($bekleyen | Select-Object -First 3)) -join ', ')" } else { 'yok' }) `
+            'git stash show --stat ile bak; icindekiler dosyalarda varsa git stash drop, yoksa eksik dosyayi geri al.'
+    }
 } catch { }
 
 # ============================================================================

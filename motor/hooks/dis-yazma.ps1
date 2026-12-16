@@ -24,7 +24,7 @@ function Get-DisYazmaDurum([string]$Vault, [string]$Anahtar) {
 function Invoke-BeyinDisYazma {
     param([Parameter(Mandatory)][string]$Vault, [Parameter(Mandatory)][string]$Ad, [Parameter(Mandatory)][string]$Anahtar,
           [Parameter(Mandatory)][scriptblock]$Isle, [scriptblock]$Uzlastir = $null)
-    if ($Anahtar -notmatch '^[A-Za-z0-9._-]{4,80}$') { return @{ Kod = 'ANAHTAR_GECERSIZ' } }
+    if ($Anahtar -cnotmatch '^[A-Za-z0-9._-]{4,80}$') { return @{ Kod = 'ANAHTAR_GECERSIZ' } }
     $durum = Get-DisYazmaDurum $Vault $Anahtar
     if ($durum -eq 'tamamlandi') { return @{ Kod = 'ZATEN_TAMAM' } }
     if ($durum -eq 'belirsiz' -or $durum -eq 'baslandi') {

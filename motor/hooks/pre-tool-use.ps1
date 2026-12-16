@@ -87,6 +87,21 @@ function Get-KgKodcozulmus([string]$Metin) {
     } catch { }
     return $s.ToString()
 }
+# Ayar/kesif dosyasini yalniz OKUYAN komut (cat, Get-Content, grep ...) engellenmez. FAIL-CLOSED: yonlendirme, alt ifade, blok,
+# arka plan ya da listede olmayan tek bir komut varsa salt okuma sayilmaz.
+$KgOkurlar = '^\s*(?:cat|head|tail|type|get-content|gc|ls|dir|get-childitem|gci|test-path|get-item|stat|wc|grep|rg|select-string|sls|findstr|sha256sum|get-filehash|convertfrom-json|select-object|format-list|out-string|cd)(?=\s|$)'
+function Test-KgSaltOkuma([string]$Metin) {
+    $x = [regex]::Replace($Metin, '2>(?:/dev/null|\$null|nul|&1)(?![\w/.\\:-])', ' ', $KgSecenek)
+    $x = $x.Replace('&&', ';').Replace('||', ';')
+    if (M $x '[<>&(){}`\u0085\u2028\u2029]|--pre\b|--pager\b|--hostname-bin\b') { return $false }
+    $var = $false
+    foreach ($seg in ($x -split '[;|\r\n]')) {
+        if ([string]::IsNullOrWhiteSpace($seg)) { continue }
+        if (-not (M $seg $KgOkurlar $false)) { return $false }
+        $var = $true
+    }
+    return $var
+}
 # JSON kacislarini (\uXXXX -> karakter, \" , \\ , \r \n \t) acar: ConvertTo-Json kesme isaretini \u0027 yazar; on filtre bunu gormeli.
 function Get-KgJsonCoz([string]$Metin) {
     $x = [regex]::Replace($Metin, '\\u([0-9a-fA-F]{4})', [Text.RegularExpressions.MatchEvaluator]{ param($m) [string][char][Convert]::ToInt32($m.Groups[1].Value, 16) })
@@ -181,22 +196,23 @@ try {
         # kendisiyle acilir (beyin takim start), ajanin kabugundan degil.
         $redId = 'ALT-AJAN-001'
         $red = 'ajan kabugundan alt ajan oturumu (claude -p / codex exec) acilamaz: bu yol insan onayini taklit edebilir. Takim isi icin beyin takim kullan; elle gerekiyorsa kullanici kendisi calistirsin.'
-    } elseif ((M $cmdKorunan '(?i)BEYIN_KILL_GUARD|[\\/]\.beyin[\\/]+(?:ayar\.json|agentchef-kok\.txt|kill-guard-on\.mjs)')) {
+    } elseif ((M $cmdKorunan 'BEYIN_KILL_GUARD') -or
+              ((M $cmdKorunan '[\\/]\.beyin[\\/]+(?:ayar\.json|agentchef-kok\.txt|kill-guard-on\.mjs)') -and ($komutsuz -or -not (Test-KgSaltOkuma $cmd)))) {
         $redId = 'KORUNAN-AYAR-001'
         $red = 'kill guard ve Beyin kesif/ayar dosyalari ajan komutuyla degistirilemez. Kapatmak ya da ayar degistirmek kullanicinin kararidir (kendi terminalinde: beyin ayar ...).'
     } elseif ((M $cmdKorunan '(?i)\.state[\\/]+approvals|korunan-pid\.json')) {
         $redId = 'KORUNAN-ONAY-001'
         $red = 'insan onayi kayitlari (.state\approvals) ve korunan PID listesi ajan komutuyla okunamaz/degistirilemez. Onay yalniz kullanicinin kendi mesajindan (onayla TASK-x) gelir.'
     } elseif ((MM $cmdK ('\btaskkill(?:\.exe)?\b[^|;&]*?/(?:im|fi)\s+["'']?(?:imagename\s+eq\s+)?["'']?' + $adW + '(?=["''\s;|&),]|$)')) -or
-              (MM $cmdK ('\b(?:stop-process|spps|kill)\b[^|;&]*?-(?:name|processname)\s+\(?\s*["'']?' + $adW + '(?=["''\s;|&),]|$)')) -or
+              (MM $cmdK ('\b(?:stop-process|spps|kill(?![\w-]))[^|;&]*?-(?:name|processname)\s+\(?\s*["'']?' + $adW + '(?=["''\s;|&),]|$)')) -or
               ((MM $cmdK '\b(?:stop-process|spps)\b[^|;&]*?-(?:name|processname)\s+\$') -and (MM $cmdK ('\$\w+\s*=\s*\(?\s*["'']?' + $adW + '["'']?'))) -or
-              (MM $cmdK ('\b(?:get-process|gps|ps)\b[^;&]*\b(?:name|processname)\b\s*-(?:eq|like|match|ieq|ilike)\s+["'']?' + $adW + '(?![\w.*?-])[^;&]*\|\s*(?:(?:%|foreach-object)\s*\{?[^};&|]*\bkill\b|stop-process\b|spps\b)')) -or
+              (MM $cmdK ('\b(?:get-process|gps|ps)\b[^;&]*\b(?:name|processname)\b\s*-(?:eq|like|match|ieq|ilike)\s+["'']?' + $adW + '(?![\w.*?-])[^;&]*\|\s*(?:(?:%|foreach-object)\s*\{?[^};&|]*\bkill(?![\w-])|stop-process\b|spps\b)')) -or
               (MM $cmdK ('\b(?:pkill|killall|tskill)\b(?:\s+-\S+)*\s+["'']?' + $adW + '(?=["''\s;|&),]|$)')) -or
-              (MM $cmdK ('\b(?:get-process|gps|ps)\s+(?:-name\s+)?["'']?' + $adW + '(?![\w.*?-])[^;&]*\|\s*(?:stop-process|spps|kill)\b')) -or
-              (MM $cmdK ('\b(?:stop-process|spps|kill)\b[^|;&]*\(\s*(?:get-process|gps|ps)\s+(?:-name\s+)?["'']?' + $adW + '(?![\w.*?-])')) -or
-              (MM $cmdK ('\b(?:get-process|gps|ps)\s+(?:-name\s+)?["'']?' + $adW + '(?![\w.*?-])[^;&]*\bkill\b')) -or
+              (MM $cmdK ('\b(?:get-process|gps|ps)\s+(?:-name\s+)?["'']?' + $adW + '(?![\w.*?-])[^;&]*\|\s*(?:stop-process|spps|kill(?![\w-]))')) -or
+              (MM $cmdK ('\b(?:stop-process|spps|kill(?![\w-]))[^|;&]*\(\s*(?:get-process|gps|ps)\s+(?:-name\s+)?["'']?' + $adW + '(?![\w.*?-])')) -or
+              (MM $cmdK ('\b(?:get-process|gps|ps)\s+(?:-name\s+)?["'']?' + $adW + '(?![\w.*?-])[^;&]*\bkill(?![\w-])')) -or
               (MM $cmdK ('getprocessesbyname\s*\(\s*["'']?' + $adW + '(?![\w.*?-])')) -or
-              (MM $cmdK ('\bkill\b[^;&|]*(?:\$\(|`)\s*(?:pgrep|pidof)\s+(?:-\S+\s+)*["'']?' + $adW)) -or
+              (MM $cmdK ('\bkill(?![\w-])[^;&|]*(?:\$\(|`)\s*(?:pgrep|pidof)\s+(?:-\S+\s+)*["'']?' + $adW)) -or
               (MM $cmdK ('\b(?:pgrep|pidof)\s+(?:-\S+\s+)*["'']?' + $adW + '(?![\w.*?-])[^;&]*\|\s*xargs\s+(?:-\S+\s+)*(?:sudo\s+)?kill\b')) -or
               ((MM $cmdK ('\b(?:get-process|gps|ps)\s+(?:-name\s+)?["'']?' + $adW + '(?![\w.*?-])')) -and (MM $cmdK '\b(?:stop-process|spps)\b|\.kill\s*\(')) -or
               ((MM $cmdK '(?<!&)&\s*(?:\(|\$|["'']\$|\$\{)') -and (MM $cmdK '\b(?:node|claude|codex|powershell|pwsh)(?:\.exe)?\b')) -or

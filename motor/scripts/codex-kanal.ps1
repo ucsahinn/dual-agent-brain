@@ -22,7 +22,7 @@ try {
     . (Join-Path $PSScriptRoot 'codex-kanal/core.ps1')
     . (Join-Path $PSScriptRoot 'codex-kanal/kopru.ps1')
     $ctx = New-KanalContext $Vault
-    if($Kart -and $Kart -notmatch '^TASK-[A-Za-z0-9-]+$'){throw 'Kart must be a TASK-x id'}
+    if($Kart -and $Kart -cnotmatch '^(?i:TASK)-[A-Za-z0-9-]+$'){throw 'Kart must be a TASK-x id'}
     $ctx.CardId=$Kart
     $ctx.Engine=$Engine;$ctx.WriteScopes=$YazmaKapsami;$ctx.TokenBudget=$JetonButce
     $ctx.WindowsSandbox=$WindowsSandbox

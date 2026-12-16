@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat } from './ortak.mjs';
+import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat } from './ortak.mjs';
 
 test('kuyrukta kapanan, degisen veya kaybolan aktarim eski haliyle baslatilmaz', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-kuyruk-'));
@@ -34,6 +34,24 @@ test('ac: sistem ve kok klasorler reddedilir, proje klasoru kabul edilir', () =>
 });
 
 const BETIK = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ortak.mjs');
+
+test('siradakiKayit: mesgul oturum baska oturumun kaydini bekletmez, kendi sirasini korur', () => {
+  const a1 = { id: 'a1', toProject: 'bir' }, a2 = { id: 'a2', toProject: 'bir' }, b1 = { id: 'b1', toProject: 'iki' };
+  const l = (bir, iki) => [{ id: 'A', cwd: 'C:\\p\\bir', durum: bir }, { id: 'B', cwd: 'C:\\p\\iki', durum: iki }];
+  const m = new Map();
+  assert.equal(siradakiKayit([a1, a2, b1], l('active', 'idle'), m, 1000).k, b1);
+  assert.equal(siradakiKayit([a1, a2], l('active', 'idle'), m, 2000), null);
+  assert.equal(m.get('A'), 1000);
+  // Tur bitince bekletmeden, ilk gelen once.
+  assert.equal(siradakiKayit([a1, a2], l('idle', 'idle'), m, 3000).k, a1);
+  assert.equal(m.size, 0);
+  // Durum takili kalirsa tavan sonunda yine denenir ve sayac sifirlanir.
+  assert.equal(siradakiKayit([a1], l('active', 'idle'), m, 5000), null);
+  assert.equal(siradakiKayit([a1], l('active', 'idle'), m, 5000 + MESGUL_TAVAN).k, a1);
+  assert.equal(m.size, 0);
+  assert.equal(siradakiKayit([{ id: 'x', toProject: 'yok' }, b1], l('idle', 'idle'), m).hedef, null);
+  assert.equal(siradakiKayit([], l('idle', 'idle'), m), null);
+});
 
 test('hedefSec: tam yol > klasor adi > adressizse en yeni; adresli ve eslesmezse null', () => {
   const l = [
@@ -86,7 +104,7 @@ test('temizId / temizKisa', () => {
 
 function bekleyici(dir, girdi, env = {}) {
   const c = spawn(process.execPath, [BETIK, 'claude-bekle'], {
-    env: { ...process.env, BEYIN_CHILD: '0', BEYIN_ORTAK_HANDOFF: path.join(dir, 'h'), BEYIN_ORTAK_DIR: path.join(dir, 'd'), ...env },
+    env: { ...process.env, BEYIN_CHILD: '0', CLAUDE_CODE_ENTRYPOINT: 'cli', BEYIN_ORTAK_HANDOFF: path.join(dir, 'h'), BEYIN_ORTAK_DIR: path.join(dir, 'd'), ...env },
     stdio: ['pipe', 'ignore', 'pipe'],
   });
   let err = ''; c.stderr.on('data', (d) => { err += d; });
@@ -109,6 +127,20 @@ test('claude-bekle: BEYIN_CHILD=1 ozetleyicisi beklemeden ve ana kilide dokunmad
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('claude-bekle: tek seferlik oturumu (claude -p, SDK) acik tutmaz', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-sdk-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'd'));
+    for (const giris of ['sdk-cli', 'sdk-ts', 'sdk-py']) {
+      const start = Date.now();
+      const result = await bekleyici(dir, { session_id: 'tek' }, { CLAUDE_CODE_ENTRYPOINT: giris, BEYIN_ORTAK_BEKLE_SN: '5' });
+      assert.deepEqual(result, { kod: 0, err: '' });
+      assert.ok(Date.now() - start < 4000, `${giris} bekleme dongusune girdi`);
+    }
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'd')), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('claude-bekle: kendi projesine yeni aktarimda exit 2, baska proje ve codex hedefi uyandirmaz', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-'));
   fs.mkdirSync(path.join(dir, 'h'));
@@ -122,6 +154,32 @@ test('claude-bekle: kendi projesine yeni aktarimda exit 2, baska proje ve codex 
   assert.equal(kod, 2);
   assert.match(err, /Yeni aktarim a3 \(codex\/x/);
   assert.doesNotMatch(err, /a1|a2/);
+});
+
+test('claude-bekle: yarim yazilmis aktarim tamamlaninca uyandirir', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-yarim-'));
+  fs.mkdirSync(path.join(dir, 'h'));
+  const p = bekleyici(dir, { session_id: 's1', cwd: 'C:\\is\\Beyin' }, { BEYIN_ORTAK_BEKLE_SN: '9' });
+  await new Promise((r) => setTimeout(r, 800));
+  fs.writeFileSync(path.join(dir, 'h', 'y1.json'), '{"id":"y1","sta');
+  await new Promise((r) => setTimeout(r, 2500));
+  kayit(dir, 'y1', { to: 'claude', toProject: 'beyin', from: 'codex' });
+  const { kod, err } = await p;
+  assert.equal(kod, 2);
+  assert.match(err, /Yeni aktarim y1/);
+});
+
+test('claude-bekle: bekleyici acilirken yazilan aktarim kacmaz, eski aktarim uyandirmaz', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-acilis-'));
+  fs.mkdirSync(path.join(dir, 'h'));
+  const eski = new Date(Date.now() - 60_000);
+  kayit(dir, 'e1', { to: 'claude', toProject: 'beyin', from: 'codex', ts: eski.toISOString() });
+  fs.utimesSync(path.join(dir, 'h', 'e1.json'), eski, eski);
+  kayit(dir, 'n1', { to: 'claude', toProject: 'beyin', from: 'codex', ts: new Date(Date.now() + 500).toISOString() });
+  const { kod, err } = await bekleyici(dir, { session_id: 's1', cwd: 'C:\\is\\Beyin' }, { BEYIN_ORTAK_BEKLE_SN: '9' });
+  assert.equal(kod, 2);
+  assert.match(err, /Yeni aktarim n1/);
+  assert.doesNotMatch(err, /e1/);
 });
 
 test('claude-bekle: hedefsiz aktarim yalniz gonderenin projesini uyandirir', async () => {

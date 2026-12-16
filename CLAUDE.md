@@ -99,6 +99,6 @@ Parametreler ve yan etkiler için `kurulum/KILAVUZ.md` dosyasına bak. Bu liste 
 
 - **Geçmiş ve kayıtlar** — `beyin ara`, `beyin gecmis`, `beyin canli`, `beyin merkez`, `beyin rapor`, `beyin makbuz`
 - **Kullanım ve kapasite** — `beyin kullanim`, `beyin maliyet`, `beyin maliyet-tara`, `beyin kota`, `beyin kapasite`, `beyin bekci`
-- **Kalite kontrolleri** — `beyin geri-getirme-olc`, `beyin ipucu-denetle`, `beyin denetle`, `beyin skill-aday`
+- **Kalite kontrolleri** — `beyin geri-getirme-olc`, `beyin ipucu-denetle`, `beyin denetle`, `beyin geribildirim`, `beyin skill-aday`
 - **Takım ve ajan kanalları** — `beyin takim`, `beyin codex`, `beyin claude`, `beyin gemini`, `beyin ortak`
 - **Bakım** — `beyin yedek`, `beyin ayar`, `beyin zamanla`, `beyin telafi`, `beyin gom`, `beyin konsolide`, `beyin ruya`, `beyin bahcivan`, `beyin copcu`

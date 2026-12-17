@@ -93,7 +93,8 @@ function Hata([string]$Metin, [int]$Kod = 2) { Yaz "HATA: $Metin" 'Red'; exit $K
 # Mesajin yazildigi klasorun git surumu: alan ajan "hangi koda bakarak yazilmis" bilsin. Repo/git yoksa bos.
 function Bul-Surum {
     try {
-        $s = [string](& git rev-parse --short=12 HEAD 2>$null | Select-Object -First 1)
+        # 'Select-Object -First 1' kullanma: git bitmeden hatti keser, LASTEXITCODE -1 olur ve surum bos kalir.
+        $s = [string]@(& git rev-parse --short=12 HEAD 2>$null)[0]
         if ($LASTEXITCODE -eq 0 -and $s.Trim() -cmatch '^[0-9a-f]{7,40}$') { return $s.Trim() }
     } catch { }
     return ''

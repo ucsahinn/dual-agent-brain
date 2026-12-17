@@ -20,6 +20,7 @@
 //     kullaniciya Windows bildirimi gider. Codex'in kendi gonderdigi (from=codex) aktarim Codex'e iletilmez.
 //   - Yalniz servis basladiktan SONRA dusen aktarimlar teslim edilir (eski birikim tasinmaz).
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -306,7 +307,36 @@ function projeDegilMi(d) {
   return '';
 }
 
-function ac(dizin) {
+// Servis kapaliysa (gorev penceresi kapatilmis, cokmus) 'ac' baglanti reddi veriyordu: once port yoklanir, gerekirse servis gizli baslatilir.
+function portAcikMi(port = PORT, sure = 1000) {
+  return new Promise((coz) => {
+    const s = net.connect({ host: '127.0.0.1', port });
+    const bitir = (v) => { s.destroy(); coz(v); };
+    s.setTimeout(sure, () => bitir(false));
+    s.once('connect', () => bitir(true));
+    s.once('error', () => bitir(false));
+  });
+}
+// fnm/nvm kabuk basina gecici node yolu verir; kalici gercek yolu kullan.
+const nodeYolu = () => { try { return fs.realpathSync.native(process.execPath); } catch { return process.execPath; } };
+function servisBaslat() {
+  // Once zamanlanmis gorev: servis, acan terminale bagli kalmaz (terminal kapaninca olmez). Gorev yoksa dogrudan.
+  try { execFileSync('schtasks.exe', ['/run', '/tn', 'Beyin Ortak'], { stdio: 'ignore', windowsHide: true }); return; } catch {}
+  spawn(nodeYolu(), [fileURLToPath(import.meta.url), 'servis'], { cwd: BURASI, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+async function servisHazirla({ port = PORT, baslat = servisBaslat, sure = 30e3 } = {}) {
+  if (await portAcikMi(port)) return true;
+  console.log('Ortak servis kapali, baslatiliyor...');
+  baslat();
+  const son = Date.now() + sure;
+  while (Date.now() < son) {
+    await new Promise((c) => setTimeout(c, 300));
+    if (await portAcikMi(port)) return true;
+  }
+  return false;
+}
+
+async function ac(dizin) {
   const d = path.resolve(dizin || process.cwd());
   const neden = projeDegilMi(d);
   if (neden) {
@@ -314,6 +344,10 @@ function ac(dizin) {
     process.exit(1);
   }
   token();
+  if (!(await servisHazirla())) {
+    console.error(`Ortak servis baslatilamadi (127.0.0.1:${PORT}). Ayrinti: ${LOG}`);
+    process.exit(1);
+  }
   const env = { ...process.env, BEYIN_ORTAK_TOKEN: token() };
   // start'a dogrudan tirnakli arguman vermek cmd'de bozuluyor: once kucuk bir baslatici yaz (token icinde YOK, env'den gelir).
   const bas = path.join(DURUM_DIR, 'ac.cmd');
@@ -323,7 +357,8 @@ function ac(dizin) {
   const model = guvenli(process.env.BEYIN_ORTAK_MODEL || 'gpt-6-luna');
   const efor = guvenli(process.env.BEYIN_ORTAK_EFOR || 'medium');
   const ek = (model && model !== '-' ? ` -m ${model}` : '') + (efor && efor !== '-' ? ` -c model_reasoning_effort=${efor}` : '');
-  fs.writeFileSync(bas, `@echo off\r\ntitle Codex ortak\r\ncd /d "${d.replace(/%/g, '%%')}"\r\ncall "${CODEX_CMD}" --remote ${URL_WS} --remote-auth-token-env BEYIN_ORTAK_TOKEN${ek}\r\n`);
+  // -C sart: uzak baglantida Codex, terminalin degil servisin klasorunu (gorevde system32) kullanir.
+  fs.writeFileSync(bas, `@echo off\r\ntitle Codex ortak\r\ncd /d "${d.replace(/%/g, '%%')}"\r\ncall "${CODEX_CMD}" --remote ${URL_WS} --remote-auth-token-env BEYIN_ORTAK_TOKEN${ek} -C "${d.replace(/%/g, '%%')}"\r\n`);
   // Calisma dizini spawn cwd ile verilir; start'a dizin argumani gecirilmez.
   spawn('cmd.exe', ['/d', '/c', `start "Codex ortak" "${bas}"`], { cwd: d, env, detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
   console.log(`Ortak Codex terminali aciliyor: ${d}`);
@@ -333,11 +368,11 @@ function ac(dizin) {
 // Oturum acilisi gorevi + Claude Stop kancasi. Ikisi de varsa dokunmaz; settings.json once yedeklenir.
 function kur() {
   const betik = fileURLToPath(import.meta.url);
-  const ps = `$a=New-ScheduledTaskAction -Execute $env:NODE_YOL -Argument ('"' + $env:BETIK + '" servis');` +
+  const ps = `$a=New-ScheduledTaskAction -Execute "$env:SystemRoot\\System32\\conhost.exe" -Argument ('--headless "' + $env:NODE_YOL + '" "' + $env:BETIK + '" servis');` +
     `$t=New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;` +
     `$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1);` +
     `Register-ScheduledTask -TaskName 'Beyin Ortak' -Action $a -Trigger $t -Settings $s -Description 'Claude-Codex ortak kanal servisi' -Force | Out-Null`;
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { env: { ...process.env, NODE_YOL: process.execPath, BETIK: betik }, stdio: 'inherit' });
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { env: { ...process.env, NODE_YOL: nodeYolu(), BETIK: betik }, stdio: 'inherit' });
   console.log("gorev: 'Beyin Ortak' (oturum acilisinda servis) kayitli");
   const ayar = path.join(os.homedir(), '.claude', 'settings.json');
   const s = oku(ayar, null);
@@ -420,7 +455,7 @@ async function claudeBekle() {
   }
 }
 
-export { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi };
+export { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, portAcikMi, servisHazirla };
 const anaMi = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const [, , komut, ...arg] = anaMi ? process.argv : [];
 const is = { servis, ac: () => ac(arg[0]), durum, kur, 'claude-bekle': claudeBekle }[komut];

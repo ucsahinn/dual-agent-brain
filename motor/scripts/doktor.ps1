@@ -160,6 +160,15 @@ function Add-Row {
 }
 
 $script:doktorMakbuz = $null
+# Once 'Beyin motoru: vX' satirina bakar: tarihce satirlari ('Motor v1.10.5: ...')
+# notta daha yukarida durabiliyor ve guncel surum sanilip yanlis alarm veriyordu.
+function Get-DoktorNotSurumu([string]$Metin) {
+    $m = [regex]::Match($Metin, '(?im)^[ \t*-]*Beyin motoru\b[^\r\n]*?\bv(\d+\.\d+\.\d+)')
+    if (-not $m.Success) { $m = [regex]::Match($Metin, '(?i)motoru?\s*\*{0,2}v(\d+\.\d+\.\d+)') }
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ''
+}
+
 function Read-DoktorMakbuz {
     # Makbuzlar sekiz ayri kontrolde okunuyor; her biri klasoru bastan ayristirinca
     # doktor sure butcesini burada harcayip sir taramasini ATLIYORDU (2026-12-16).
@@ -1371,10 +1380,10 @@ try {
     if (Test-Path -LiteralPath $ctxF) {
         $ctxC = Get-Content -LiteralPath $ctxF -Raw -Encoding UTF8
         $mv = Get-BeyinVersion -Vault $Vault
-        $mm = [regex]::Match($ctxC, '(?i)motoru?\s*\*{0,2}v(\d+\.\d+\.\d+)')
-        if ($mm.Success -and $mv) {
-            Add-Row 'surum tutarliligi' ($mm.Groups[1].Value -eq $mv) `
-                "current-context: v$($mm.Groups[1].Value) · .beyin-version: $mv" `
+        $notSurum = Get-DoktorNotSurumu $ctxC
+        if ($notSurum -and $mv) {
+            Add-Row 'surum tutarliligi' ($notSurum -eq $mv) `
+                "current-context: v$notSurum · .beyin-version: $mv" `
                 'current-context.md icindeki surumu ONIZLEME ile guncelle'
         }
     }

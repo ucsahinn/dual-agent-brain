@@ -21,6 +21,14 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.1 - 2026-12-17 - ortak ac ve doktor duzeltmeleri
+
+- `beyin doktor`: not icindeki eski surum satiri ("Motor v1.10.5: ...") guncel surum sanilmaz; surum tutarliligi yanlis alarm vermez.
+- Doktor testi yalniz powershell sureclerine bakar; ayni anda calisan baska programlar testi bozmaz.
+- Aktarim kaydindaki git surumu makine yogunken bos kalabiliyordu; artik
+  her zaman yazilir.
+- `beyin ortak ac` artik servis kapaliysa onu kendisi baslatir; "hedef makine reddetti (os error 10061)" hatasi biter. Codex, servisin klasorunde degil komutu yazdigin proje klasorunde acilir. Servis penceresiz calisir, yanlislikla kapatilamaz (eski kurulumda bir kez `beyin ortak kur`).
+
 ## 1.16.0 - 2026-12-16 - saglam koruma, az gereksiz engel, Turkce harf duzeltmeleri
 
 - Oturum basi kurallar: `80-memory/rules.md` uzunsa artik yarida kesilmez. Her kuralin ozu sirayla sigdirilir, boylece dosyanin sonundaki kurallar da oturuma girer.

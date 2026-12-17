@@ -23,7 +23,7 @@ function Invoke-Doktor {
 # test-motor.ps1 runs Pester with -Strict and counts any Skipped as a failure (and Pester 3.4 -Strict then throws
 # ConvertTo-FailureLines on the null ErrorRecord), so a skip is never "green": WAIT (up to 240 s) for the other
 # doktor to finish instead, and only skip if it is still running.
-function Test-BaskaDoktor { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*doktor.ps1*' -and $_.ProcessId -ne $PID }).Count -gt 0 }
+function Test-BaskaDoktor { @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(powershell|pwsh)' -and $_.CommandLine -like '*doktor.ps1*' -and $_.ProcessId -ne $PID }).Count -gt 0 }
 $bekleBitis = (Get-Date).AddSeconds(240)
 while ((Test-BaskaDoktor) -and (Get-Date) -lt $bekleBitis) { Start-Sleep -Seconds 5 }
 $baskaDoktor = Test-BaskaDoktor
@@ -177,6 +177,22 @@ Describe 'doktor.ps1 ucuncu durum (OLCULEMEDI) ve yeni problar' {
 
 # Iki git satiri (2026-12-16) gecici bir depoda, doktor.ps1'deki KODUN KENDISIYLE kosulur:
 # kopya bir surum degil, kaynaktan kesilen blok calisir.
+Describe 'doktor.ps1 not surumu' {
+    $agac = [System.Management.Automation.Language.Parser]::ParseFile($doktor, [ref]$null, [ref]$null)
+    $fn = $agac.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-DoktorNotSurumu' }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+    It 'yukaridaki tarihce satirini degil guncel surum satirini okur' {
+        Get-DoktorNotSurumu "**tur sonucu.** Motor v1.10.5: is`r`n- Beyin motoru: v1.16.0 (tarih). Onceki: v1.10.0`r`n" | Should Be '1.16.0'
+    }
+    It 'bayat guncel surum satirini hala yakalar' {
+        Get-DoktorNotSurumu "- Motor v1.16.0: is`n- Beyin motoru: v1.9.0" | Should Be '1.9.0'
+    }
+    It 'guncel surum satiri yoksa eski bicimi okur, surum yoksa bos doner' {
+        Get-DoktorNotSurumu 'Motor **v1.8.2' | Should Be '1.8.2'
+        Get-DoktorNotSurumu 'surum yazmiyor' | Should Be ''
+    }
+}
+
 Describe 'doktor.ps1 git satirlari: satir sonu ve bekleyen stash' {
     . (Join-Path $vault 'motor/hooks/lib.ps1')
     $kaynak = [IO.File]::ReadAllText($doktor, [Text.Encoding]::UTF8)

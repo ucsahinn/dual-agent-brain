@@ -2,11 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat } from './ortak.mjs';
+import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat, portAcikMi, servisHazirla } from './ortak.mjs';
 
 test('kuyrukta kapanan, degisen veya kaybolan aktarim eski haliyle baslatilmaz', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-kuyruk-'));
@@ -221,4 +222,20 @@ test('claude-bekle: yeni nesil gelince eskisi exit 0; omur dolunca exit 0', asyn
   const yeni = bekleyici(dir, { session_id: 's2', cwd: 'C:\\Beyin' }, { BEYIN_ORTAK_BEKLE_SN: '2' });
   assert.equal((await eski).kod, 0);
   assert.equal((await yeni).kod, 0);
+});
+
+test('ac: kapali servis baslatilir ve port acilinca devam edilir; acik servise dokunulmaz', async () => {
+  const s = net.createServer((c) => c.destroy());
+  await new Promise((c) => s.listen(0, '127.0.0.1', c));
+  const port = s.address().port;
+  await new Promise((c) => s.close(c));
+  assert.equal(await portAcikMi(port), false);
+  let kac = 0;
+  const baslat = () => { kac++; setTimeout(() => s.listen(port, '127.0.0.1'), 400); };
+  try {
+    assert.equal(await servisHazirla({ port, baslat, sure: 10e3 }), true);
+    assert.equal(await servisHazirla({ port, baslat, sure: 10e3 }), true);
+    assert.equal(kac, 1);
+  } finally { await new Promise((c) => s.close(c)); }
+  assert.equal(await servisHazirla({ port, baslat: () => {}, sure: 700 }), false);
 });

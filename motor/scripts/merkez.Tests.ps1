@@ -197,6 +197,8 @@ Describe 'merkez PANO in Isler' {
             Copy-Item (Join-Path (Split-Path $PSScriptRoot -Parent) 'hooks\gizli-desenler.json') $hooks
             $board = Join-Path $scripts '.state\board.json'; $esc = [string][char]27
             @{ schemaVersion=4; tasks=@() } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $board -Encoding UTF8
+            # gercek makinenin bellegi ekrana TAKILI satiri eklemesin (2026-12-17): taze ve sabit olcum
+            @{ ts=(Get-Date).ToString('o'); commitYuzde=40; commitGB=10; commitTavanGB=25; bosRamGB=15 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $scripts '.state\kaynak-son.json') -Encoding UTF8
             $oldEncoding = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
             try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Isler -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
             $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')

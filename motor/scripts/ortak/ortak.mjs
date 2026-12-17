@@ -111,6 +111,9 @@ export function guncelseBaslat(c, threadId, k, dir = HANDOFF) {
   return c.iste('turn/start', { threadId, input: [{ type: 'text', text: iletiMetni(k) }] });
 }
 
+// Alt ajan oturumu kullanicinin terminali degildir; Codex ona disaridan girdi de kabul etmez.
+function altAjanMi(t) { return !!(t?.parentThreadId || (t?.source && typeof t.source === 'object' && t.source.subAgent)); }
+
 async function oturumlar(c) {
   const l = await c.iste('thread/loaded/list', {});
   const ids = l.result?.data || l.result?.threadIds || l.result?.threads || [];
@@ -119,6 +122,7 @@ async function oturumlar(c) {
     const id = typeof x === 'string' ? x : x.id;
     const r = await c.iste('thread/read', { threadId: id });
     const t = r.result?.thread || {};
+    if (altAjanMi(t)) continue;
     out.push({ id, cwd: t.cwd || '', ad: t.name || t.preview || '', durum: t.status?.type || t.status || '', guncel: t.updatedAt || 0 });
   }
   return out;
@@ -133,15 +137,19 @@ function adresUygun(k, id, cwd) {
   return !!cwd && yol(k.toProjectPath) === yol(cwd);
 }
 
+// Hedef proje yazilmamissa gonderenin projesi gecerlidir (claude-bekle ile ayni kural).
+const hedefProje = (k) => String(k.toProject || (k.from && typeof k.from === 'object' && k.from.project) || '').toLowerCase();
+
+// Eslesen klasorde oturum yoksa null: kayit acik kalir, baska projenin oturumuna ASLA dusmez.
 function hedefSec(liste, kayit) {
   liste = liste.filter((o) => adresUygun(kayit, o.id, o.cwd));
   if (!liste.length) return null;
-  if (kayit.toProjectPath) return liste[0];
-  const pAd = String(kayit.toProject || '').toLowerCase();
-  const ad = liste.filter((o) => pAd && yaprak(o.cwd) === pAd);
-  if (ad.length) return ad[0];
-  if (pAd) return null;
-  return [...liste].sort((a, b) => b.guncel - a.guncel)[0];
+  if (kayit.toProjectPath || (kayit.toSession && !kayit.toProject)) return liste[0];
+  const pAd = hedefProje(kayit);
+  if (!pAd) return null;
+  const ad = liste.filter((o) => yaprak(o.cwd) === pAd);
+  // Acik adreste ilk eslesen; yalniz gonderenden cikarilan projede en son kullanilan.
+  return (kayit.toProject ? ad[0] : ad.sort((a, b) => b.guncel - a.guncel)[0]) || null;
 }
 
 const MESGUL_TAVAN = 30 * 60e3;
@@ -253,7 +261,7 @@ async function servis() {
           }
           const { k, hedef } = sira;
           if (!hedef) {
-            if (!sessiz.has(k.id)) { sessiz.add(k.id); log(`${k.id}: hedef ortak oturum yok (proje=${temizKisa(k.toProject || '-')}); o klasorde 'beyin ortak ac' acilinca teslim edilir`); }
+            if (!sessiz.has(k.id)) { sessiz.add(k.id); log(`${k.id}: hedef ortak oturum yok (proje=${temizKisa(hedefProje(k) || '-')}); o klasorde 'beyin ortak ac' acilinca teslim edilir`); }
             cikar(k); continue;
           }
           const r = await guncelseBaslat(c, hedef.id, k);
@@ -336,6 +344,50 @@ async function servisHazirla({ port = PORT, baslat = servisBaslat, sure = 30e3 }
   return false;
 }
 
+// Sunucu ajan dosyalarini yalniz acilista okur. Dosyalar sonradan degistiyse her yeni oturum eski
+// halin uyarilarini gosterir (2026-12-17: duzeltilmis ajanlara ragmen 25 uyari).
+function servisEskiMi(basla, yollar) {
+  for (const y of yollar) {
+    try {
+      const dosyalar = fs.statSync(y).isDirectory() ? fs.readdirSync(y).filter((a) => a.endsWith('.toml')).map((a) => path.join(y, a)) : [y];
+      if (dosyalar.some((d) => fs.statSync(d).mtimeMs > basla)) return true;
+    } catch {}
+  }
+  return false;
+}
+// netstat -ano ciktisindan sunucuya bagli farkli istemci surecleri. Durum sozcugu dile bagli olabilir; pid 0 = kapanmis baglanti.
+function bagliIstemci(cikti, port, haric = []) {
+  const p = new Set();
+  for (const satir of cikti.split(/\r?\n/)) {
+    const a = satir.trim().split(/\s+/); const pid = Number(a.at(-1));
+    if (a[0] === 'TCP' && a[2] === `127.0.0.1:${port}` && pid && !haric.includes(pid)) p.add(pid);
+  }
+  return p.size;
+}
+async function servisTazele() {
+  const pidDosya = path.join(DURUM_DIR, 'servis.pid');
+  let pid = 0, basla = 0;
+  try { pid = Number(fs.readFileSync(pidDosya, 'utf8')); basla = fs.statSync(pidDosya).mtimeMs; } catch { return; }
+  const codexEv = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  if (!pid || !servisEskiMi(basla, [path.join(codexEv, 'agents'), fileURLToPath(import.meta.url)])) return;
+  // Yuklu oturum listesi olcu degil: pencere kapansa da oturum bellekte kalabilir. Bagli pencere ve suren is sayilir.
+  let pencere, suren;
+  try {
+    pencere = bagliIstemci(execFileSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8', windowsHide: true }), PORT, [pid, process.pid]);
+    const c = await new Istemci().baglan();
+    try {
+      const l = await c.iste('thread/loaded/list', {});
+      if (!Array.isArray(l.result?.data)) return;
+      suren = (await oturumlar(c)).filter((t) => t.durum === 'active').length;
+    } finally { c.kapat(); }
+  } catch { return; }
+  if (pencere || suren) { console.log(`Ortak servis eski ayarla calisiyor; ${pencere} pencere acik, ${suren} is suruyor, bu yuzden yenilenmedi. Pencereleri kapatip tekrar 'beyin ortak ac' yaz.`); return; }
+  if (!nodeMu(pid)) return;
+  console.log('Ortak servis eski ayarla calisiyordu, yenileniyor...');
+  try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch {}
+  for (let i = 0; i < 30 && await portAcikMi(); i++) await new Promise((c) => setTimeout(c, 300));
+}
+
 async function ac(dizin) {
   const d = path.resolve(dizin || process.cwd());
   const neden = projeDegilMi(d);
@@ -344,6 +396,7 @@ async function ac(dizin) {
     process.exit(1);
   }
   token();
+  await servisTazele();
   if (!(await servisHazirla())) {
     console.error(`Ortak servis baslatilamadi (127.0.0.1:${PORT}). Ayrinti: ${LOG}`);
     process.exit(1);
@@ -430,7 +483,6 @@ async function claudeBekle() {
   // Hedefsiz aktarim yalniz gonderenin projesindeki oturumu uyandirir; digerleri onu bir sonraki
   // mesajda/acilista zaten alir. (2026-12-13: 24 saatte 217 aktarimin 216'si hedefsizdi ve
   // ilgisiz tum bos Claude oturumlarini uyandiriyordu: 556 uyanma, ~45M onbellek okuma.)
-  const hedefProje = (k) => String(k.toProject || (k.from && typeof k.from === 'object' && k.from.project) || '').toLowerCase();
   const uygun = (k) => k && k.to === 'claude' && k.status === 'acik' && Date.parse(k.ts) >= basla - 2000 &&
     adresUygun(k, girdi.session_id, girdi.cwd) &&
     (k.toProjectPath || (k.toSession && !k.toProject) || hedefProje(k) === proje);
@@ -455,7 +507,7 @@ async function claudeBekle() {
   }
 }
 
-export { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, portAcikMi, servisHazirla };
+export { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, portAcikMi, servisHazirla, altAjanMi, servisEskiMi, bagliIstemci };
 const anaMi = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const [, , komut, ...arg] = anaMi ? process.argv : [];
 const is = { servis, ac: () => ac(arg[0]), durum, kur, 'claude-bekle': claudeBekle }[komut];

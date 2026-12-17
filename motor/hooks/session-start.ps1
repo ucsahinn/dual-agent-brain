@@ -40,6 +40,7 @@ $devam = ($hook.source -eq 'resume' -or $hook.source -eq 'compact')
 $ssDevam = $devam
 $ssCwd   = $cwd
 $ssAgent = Get-BeyinAgent
+$ssBeyin = Get-BeyinKomutAdi $ssAgent
 $ssPane  = [string]$env:HERDR_PANE_ID
 # KANONIK PROJE ADI (1.10.7): Resolve-BeyinProjectName kurallariyla (takma ad, jenerik,
 # worktree, kisaltma) bir kez hesaplanir ve oturum durumuna yazilir; istem yolu (Node/PS)
@@ -715,12 +716,12 @@ try {
                 if ($satir.Length + $akEk.Length -gt $akYer) { $satir = $satir.Substring(0, [math]::Min($satir.Length, $akYer - $akEk.Length)) + '...' }
                 $satir += $akEk
             } else { $satir += $akEk }
-            if ($akGosterilen.Count -gt 0 -and ($akSb.Length + $satir.Length) -gt 820) { [void]$akSb.Append("(+$($akYeni.Count - $akGosterilen.Count) tane daha: beyin aktar) "); break }
+            if ($akGosterilen.Count -gt 0 -and ($akSb.Length + $satir.Length) -gt 820) { [void]$akSb.Append("(+$($akYeni.Count - $akGosterilen.Count) tane daha: $ssBeyin aktar) "); break }
             if (-not (Request-BeyinTeslimHakki -Paths $p -SessionKey $st.key -Id ([string]$h.id))) { continue }
             [void]$akSb.Append($satir + ' ')
             $akGosterilen.Add($h)
         }
-        [void]$akSb.Append('(yanit: beyin aktar "..." -Yanit <id>; bitince: beyin aktar -Tamam <id>)')
+        [void]$akSb.Append("(yanit: $ssBeyin aktar `"...`" -Yanit <id>; bitince: $ssBeyin aktar -Tamam <id>)")
         $akMetin = $(if ($akGosterilen.Count -gt 0) { Protect-BeyinBlok -Text $akSb.ToString() -Vault $vault -Ad 'aktarim' } else { $null })
         # SESSIZ KAYIP YOK (1.10.7): maske blogu dusurduyse alinan teslim isaretleri geri birakilir
         # ve goruldu sayilmaz; aktarim sonraki yolda yeniden denenir.
@@ -768,7 +769,7 @@ try {
         $esAyni.Add("$oAjan$(if ($oPane) { " pane $oPane" }) ($([int]((Get-Date) - $sf.LastWriteTime).TotalMinutes) dk once)")
     }
     if ($esAyni.Count -gt 0) {
-        $parts.Add("[Hafiza] UYARI: bu klasorde son 2 saatte $($esAyni.Count) baska oturum aktif: $(($esAyni | Select-Object -First 5) -join '; '). Ayni dosyaya iki ajan ayni anda yazmaz - yazma kapsamini once paylas (pano karti / beyin aktar).")
+        $parts.Add("[Hafiza] UYARI: bu klasorde son 2 saatte $($esAyni.Count) baska oturum aktif: $(($esAyni | Select-Object -First 5) -join '; '). Ayni dosyaya iki ajan ayni anda yazmaz - yazma kapsamini once paylas (pano karti / $ssBeyin aktar).")
     }
     if ($esProje) {
         $esPano = Get-BeyinPanoDurum -Paths $p -Proje $esProje
@@ -779,7 +780,7 @@ try {
                 $kira = $(if ($k.leaseUntil) { try { 'kira ' + ([datetime]::Parse([string]$k.leaseUntil, $inv)).ToLocalTime().ToString('HH:mm', $inv) } catch { 'kira ?' } } else { 'kira yok' })
                 "$($k.id) ($(if ($k.owner) { $k.owner.agent } else { '-' })/$($k.status)) su yollari yaziyor: $(@($k.writeScope.paths) -join ', ') · $kira"
             }
-            $parts.Add("[Hafiza] UYARI pano: $($esSatir -join ' | '). Bu yollara dokunmadan once kartin sahibiyle konus (beyin aktar) ya da kart bitsin.")
+            $parts.Add("[Hafiza] UYARI pano: $($esSatir -join ' | '). Bu yollara dokunmadan once kartin sahibiyle konus ($ssBeyin aktar) ya da kart bitsin.")
         }
         # YOL CAKISMASI (2026-10-06): ayni repoda iki acik kartin yazma kapsami kesisiyorsa.
         $esCak = @(Get-BeyinPanoCakisma -Kartlar $esPano.BuProje)
@@ -834,7 +835,7 @@ try {
         # kendi 'motor logu' kontrolu bunlari zaten disariyor. Uyari yalniz
         # motorun kendi hatalarini gostermeli, yoksa okunmayan bir gosterge olur.
         $fails = @($tail | Where-Object { (Test-BeyinMatch -Text $_ -Pattern 'BASARISIZ|istisna|bulunamadi|UYGULANAMADI|YAZILAMADI|MASKELENMEDI|BOZUK') -and
-                                          -not (Test-BeyinMatch -Text $_ -Pattern 'KOTA/LIMIT|KIMLIK|session limit|usage limit|hit your [\w-]*\s?limit') })
+                                          -not (Test-BeyinMatch -Text $_ -Pattern 'reddedilen\(sir/yazilamadi\)=0\b|KOTA/LIMIT|KIMLIK|session limit|usage limit|hit your [\w-]*\s?limit') })
         if ($fails.Count -ge 2) {
             # DIKKAT: cift tirnak icinde backtick KACIS karakteridir.
             # Onceki surumde metin `beyin doktor` yazilmisti ve PowerShell
@@ -957,7 +958,7 @@ if ($isciMod) {
                    "Calisma agaci: $tkWt - YALNIZ bu agacta ve brief'teki yazma kapsaminda yaz; git commit/push/checkout/worktree/branch YAPMA (motor commit eder); " +
                    "baska kartin dosyasina dokunma; ajan/alt-ajan acma (gerekirse 'needs: <rol> - <neden>' yaz); kurulum ve global ayar degistirme; sureci oldurme." +
                    $(if ($tkBaslik) { " Kart: $tkBaslik." } else { '' }) +
-                   " Soru: beyin aktar `"...`" -Kime claude -VeBekle. beyin pano KULLANMA (vault panosu sefindir; kartin kaydi motorun kendi panosundadir ve kaniti motor toplar). Bitince SON mesajin yalniz handoff JSON olsun.")
+                   " Soru: $ssBeyin aktar `"...`" -Kime claude -VeBekle. beyin pano KULLANMA (vault panosu sefindir; kartin kaydi motorun kendi panosundadir ve kaniti motor toplar). Bitince SON mesajin yalniz handoff JSON olsun.")
     } catch { }
 } elseif ($inVault) {
     # ------------------------------ TAM MOD ------------------------------

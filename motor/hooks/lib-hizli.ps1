@@ -314,6 +314,14 @@ function Find-BeyinRelevantConceptsVec {
     return $r
 }
 
+function Get-BeyinKomutAdi {
+    # Ajana gosterilen komut adi. Codex'in korumali alani baska kullanici altinda calisir; orada PowerShell
+    # beyin.ps1'i "running scripts is disabled" diye reddeder (olculdu 2026-12-17). beyin.cmd ilkeye takilmaz.
+    param([string]$Agent = (Get-BeyinAgent))
+    if ($Agent -eq 'codex') { return 'beyin.cmd' }
+    return 'beyin'
+}
+
 function Get-BeyinAgent {
     # Hangi ajan bu kancayi calistirdi. Launcher BEYIN_AGENT'i ayarlar.
     # Vault TEK BEYIN: Claude Code ve Codex ayni motoru cagiriyor, gunluk log
@@ -706,7 +714,7 @@ function Add-BeyinGenelSayiSatiri {
     foreach ($k in @($Kayitlar)) { if (Request-BeyinTeslimHakki -Paths $Paths -SessionKey $SessionKey -Id ([string]$k.id)) { $yeni.Add([string]$k.id) } }
     if ($yeni.Count -eq 0) { return '' }
     Write-BeyinMakbuz -Paths $Paths -Script 'aktar' -Outcome 'SAYI' -Agent $Agent -Key $SessionKey -Reason $Reason -Note "genel ids=$($yeni -join ',')"
-    return "[Hafiza: Aktarim | genel | yeni $($yeni.Count) hedefsiz aktarim - tam metin: beyin aktar]"
+    return "[Hafiza: Aktarim | genel | yeni $($yeni.Count) hedefsiz aktarim - tam metin: $(Get-BeyinKomutAdi) aktar]"
 }
 
 function Undo-BeyinTeslimHakki {
@@ -1935,7 +1943,7 @@ function Get-BeyinBaglamIpucu {
         if ($seviye -le $eski) { return '' }
         try { New-Item -ItemType Directory -Force -Path $Paths.Sessions | Out-Null; [IO.File]::WriteAllText($isaret, [string]$seviye) } catch { }
         $yuzde = [int][Math]::Round($oran * 100, [MidpointRounding]::AwayFromZero)
-        if ($seviye -eq 2) { return "[Hafiza: baglam ~%$yuzde dolu. Is yarida kalacaksa simdi beyin aktar ile devir yaz (yeni oturum kaldigi yerden alir).]" }
+        if ($seviye -eq 2) { return "[Hafiza: baglam ~%$yuzde dolu. Is yarida kalacaksa simdi $(Get-BeyinKomutAdi) aktar ile devir yaz (yeni oturum kaldigi yerden alir).]" }
         return "[Hafiza: baglam ~%$yuzde dolu. Onemli kararlari kaydetmeyi dusun (beyin niyet / not); sikistirma yaklasiyor.]"
     } catch { return '' }
 }

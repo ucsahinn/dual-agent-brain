@@ -21,6 +21,15 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.2 - 2026-12-17 - doktor yanlis alarmi ve Codex ipuclari
+
+- `beyin doktor`: icinde sifir hata olan karantina ozeti artik "motor logu" uyarisi vermez; ayni duzeltme oturum acilisindaki uyarida da gecerli.
+- Codex oturumlarindaki ipuclari `beyin` yerine `beyin.cmd` yazar; PowerShell betik engeline takilmaz.
+- Ortak Codex: adressiz aktarim artik yalniz gonderenin proje klasorundeki oturuma gider. O klasorde acik oturum
+  yoksa baska projeye dusmez, oturum acilana kadar bekler. Alt ajan oturumlari hedef sayilmaz.
+- `beyin ortak ac`: servis acildiktan sonra ajan dosyalari degistiyse servis kendini yeniler; eski uyarilar kalmaz.
+  Acik pencere ya da suren is varsa yenilemez, ne yapilacagini yazar.
+
 ## 1.16.1 - 2026-12-17 - ortak ac ve doktor duzeltmeleri
 
 - `beyin doktor`: not icindeki eski surum satiri ("Motor v1.10.5: ...") guncel surum sanilmaz; surum tutarliligi yanlis alarm vermez.

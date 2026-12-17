@@ -271,12 +271,13 @@ try {
                     $satir = "- $($h.id) [$tur] ($kimden): $soru"
                     if ($h.occurrences -gt 1) { $satir += " [x$($h.occurrences)]" }
                     if ($h.next) { $nx = [string](Protect-BeyinSecrets -Text ([string]$h.next) -Vault $vault).Text; if ($nx.Length -gt 120) { $nx = $nx.Substring(0, 117) + '...' }; $satir += " | sonraki: $nx" }
-                    if ($gosterilenId.Count -gt 0 -and ($hsb.Length + $satir.Length) -gt 560) { [void]$hsb.Append("(+$($pcYeni.Count - $gosterilenId.Count) tane daha: beyin aktar) "); break }
+                    if ($gosterilenId.Count -gt 0 -and ($hsb.Length + $satir.Length) -gt 560) { [void]$hsb.Append("(+$($pcYeni.Count - $gosterilenId.Count) tane daha: $(Get-BeyinKomutAdi $pcAjan) aktar) "); break }
                     if (-not (Request-BeyinTeslimHakki -Paths $p -SessionKey $pcKey -Id ([string]$h.id))) { continue }
                     [void]$hsb.Append($satir + ' ')
                     $gosterilenId.Add([string]$h.id)
                 }
-                [void]$hsb.Append('(yanit: beyin aktar "..." -Yanit <id>; bitince: beyin aktar -Tamam <id>)')
+                $pcBeyin = Get-BeyinKomutAdi $pcAjan
+                [void]$hsb.Append("(yanit: $pcBeyin aktar `"...`" -Yanit <id>; bitince: $pcBeyin aktar -Tamam <id>)")
                 $hMetin = Protect-BeyinBlok -Text $hsb.ToString() -Vault $vault -Ad 'aktarim-prompt'
                 # SESSIZ KAYIP YOK (1.10.7): maske dustuyse isaretler geri birakilir, goruldu yazilmaz.
                 if (-not $hMetin -and $gosterilenId.Count -gt 0) { Undo-BeyinTeslimHakki -Paths $p -SessionKey $pcKey -Id @($gosterilenId); $gosterilenId.Clear(); $pcHdDamga = '' }   # F3: damga ilerlemez, sonraki istem yeniden dener

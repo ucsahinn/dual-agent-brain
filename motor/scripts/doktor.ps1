@@ -1185,7 +1185,7 @@ if (Test-Path -LiteralPath $eng) {
     # kuyrukta. 'butce doldu' zaten haricti; ayni sinif. Olculdu: gece oturum
     # limiti 8 satir yazdi ve 'motor logu' satirini kirmiziya cevirdi.
     # session-start saglik uyarisi ayni istisnayi kullanir (tek kural, iki yer).
-    $fails     = @(@($fails24 + $failsSon) | Where-Object { -not (Test-BeyinMatch -Text $_ -Pattern 'butce-dolu|butce doldu|slot yok|\b0 basarisiz\b|KOTA/LIMIT|\[KIMLIK\]|session limit|usage limit|hit your [\w-]*\s?limit') } | Select-Object -Unique)
+    $fails     = @(@($fails24 + $failsSon) | Where-Object { -not (Test-BeyinMatch -Text $_ -Pattern 'reddedilen\(sir/yazilamadi\)=0\b|butce-dolu|butce doldu|slot yok|\b0 basarisiz\b|KOTA/LIMIT|\[KIMLIK\]|session limit|usage limit|hit your [\w-]*\s?limit') } | Select-Object -Unique)
     $tavan  = @($tail | Where-Object { Test-BeyinMatch -Text $_ -Pattern 'butce doldu|slot yok' })
     $lastFlush = @($tail | Where-Object { Test-BeyinMatch -Text $_ -Pattern 'flush: yazildi' } | Select-Object -Last 1)
     $detay = $(if ($lastFlush.Count) { "son flush: $(($lastFlush[0] -split '  ')[0])" } else { 'son 60 satirda basarili flush yok' })

@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { contextHint, lastUsageTokens, TAIL_BYTES } from './prompt-counter-native.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { contextHint, komutAdi, lastUsageTokens, TAIL_BYTES } from './prompt-counter-native.mjs';
 
 function transcript(lines) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'beyin-ctx-'));
@@ -50,4 +52,17 @@ test('okunamayan/yok transkript: bos ipucu, hata firlatmaz', () => {
   const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'beyin-ctxs-'));
   assert.equal(contextHint({ transcript_path: 'Z:\\yok\\t.jsonl' }, sd, 'q', 200000), '');
   assert.equal(contextHint({}, sd, 'q', 200000), '');
+});
+
+test('Codex icin komut adi beyin.cmd; Claude icin beyin (PowerShell ve Node ayni)', () => {
+  const eski = process.env.BEYIN_AGENT;
+  try {
+    for (const [ajan, ad] of [['codex', 'beyin.cmd'], ['claude', 'beyin']]) {
+      process.env.BEYIN_AGENT = ajan;
+      assert.equal(komutAdi(), ad);
+      const lib = fileURLToPath(new URL('./lib-hizli.ps1', import.meta.url)).replace(/'/g, "''");
+      const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${lib}'; Get-BeyinKomutAdi`], { encoding: 'utf8', env: process.env });
+      assert.equal(r.stdout.trim(), ad, r.stderr);
+    }
+  } finally { if (eski === undefined) delete process.env.BEYIN_AGENT; else process.env.BEYIN_AGENT = eski; }
 });

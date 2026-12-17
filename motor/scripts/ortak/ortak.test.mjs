@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat, portAcikMi, servisHazirla } from './ortak.mjs';
+import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat, portAcikMi, servisHazirla, altAjanMi, servisEskiMi, bagliIstemci } from './ortak.mjs';
 
 test('kuyrukta kapanan, degisen veya kaybolan aktarim eski haliyle baslatilmaz', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-kuyruk-'));
@@ -54,16 +54,42 @@ test('siradakiKayit: mesgul oturum baska oturumun kaydini bekletmez, kendi siras
   assert.equal(siradakiKayit([], l('idle', 'idle'), m), null);
 });
 
-test('hedefSec: tam yol > klasor adi > adressizse en yeni; adresli ve eslesmezse null', () => {
+test('hedefSec: tam yol > klasor adi > adressizse gonderenin projesi; adresli ve eslesmezse null', () => {
   const l = [
     { id: 'a', cwd: 'C:\\x\\Beyin', guncel: 1 },
     { id: 'b', cwd: 'C:\\y\\Oyun\\', guncel: 5 },
   ];
   assert.equal(hedefSec(l, { toProjectPath: 'c:\\y\\oyun' }).id, 'b');
   assert.equal(hedefSec(l, { toProject: 'beyin' }).id, 'a');
-  assert.equal(hedefSec(l, {}).id, 'b');
+  assert.equal(hedefSec(l, { from: { agent: 'claude', project: 'Beyin' } }).id, 'a');
+  assert.equal(hedefSec(l, {}), null);
   assert.equal(hedefSec(l, { toProject: 'baska' }), null);
   assert.equal(hedefSec([], {}), null);
+});
+
+test('hedefSec: adressiz aktarim baska klasordeki oturuma dusmez (2026-12-17 regresyonu)', () => {
+  const k = { from: { agent: 'claude', project: 'ornek-a' }, toProject: null, toProjectPath: null, toSession: null };
+  const l = [{ id: 'yt', cwd: 'C:/d/yt', guncel: 9 }, { id: 'ornek-b', cwd: 'C:/d/ornek-b', guncel: 8 }];
+  assert.equal(hedefSec(l, k), null);
+  assert.equal(hedefSec([...l, { id: 'mv', cwd: 'C:/d/ornek-a', guncel: 1 }], k)?.id, 'mv');
+  assert.equal(hedefSec(l, { ...k, toSession: 'yt' })?.id, 'yt');
+});
+
+test('altAjanMi: alt ajan oturumu teslim hedefi sayilmaz', () => {
+  assert.equal(altAjanMi({ parentThreadId: 'x' }), true);
+  assert.equal(altAjanMi({ source: { subAgent: 'review' } }), true);
+  assert.equal(altAjanMi({ source: 'cli', parentThreadId: null }), false);
+});
+
+test('servisEskiMi: yalniz servisten sonra degisen ajan dosyasi eski sayilir', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-eski-'));
+  try {
+    const f = path.join(dir, 'a.toml');
+    fs.writeFileSync(f, ''); fs.utimesSync(f, 1000, 1000);
+    assert.equal(servisEskiMi(2000e3, [dir, path.join(dir, 'yok')]), false);
+    assert.equal(servisEskiMi(500e3, [dir]), true);
+    assert.equal(servisEskiMi(500e3, [f]), true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('hedefSec: oturum adresi en yeni oturuma veya baska projeye dusmez', () => {
@@ -238,4 +264,18 @@ test('ac: kapali servis baslatilir ve port acilinca devam edilir; acik servise d
     assert.equal(kac, 1);
   } finally { await new Promise((c) => s.close(c)); }
   assert.equal(await servisHazirla({ port, baslat: () => {}, sure: 700 }), false);
+});
+
+test('bagliIstemci: yalniz sunucuya bagli farkli pencereler sayilir', () => {
+  const n = [
+    '  TCP    127.0.0.1:47616        0.0.0.0:0              LISTENING       10',
+    '  TCP    127.0.0.1:47616        127.0.0.1:50001        ESTABLISHED     10',
+    '  TCP    127.0.0.1:50001        127.0.0.1:47616        ESTABLISHED     21',
+    '  TCP    127.0.0.1:50002        127.0.0.1:47616        ESTABLISHED     21',
+    '  TCP    127.0.0.1:50003        127.0.0.1:47616        ESTABLISHED     11',
+    '  TCP    127.0.0.1:50004        127.0.0.1:47616        TIME_WAIT       0',
+    '  TCP    127.0.0.1:50005        127.0.0.1:476          ESTABLISHED     30',
+  ].join('\r\n');
+  assert.equal(bagliIstemci(n, 47616, [11]), 1);
+  assert.equal(bagliIstemci('', 47616), 0);
 });

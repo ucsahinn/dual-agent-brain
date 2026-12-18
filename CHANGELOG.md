@@ -21,6 +21,10 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.3 - 2026-12-18 - test duzeltmesi
+
+- Codex kanal testindeki zamanlama yarisi giderildi; "takilma denetimi" testi makine yogunken artik rastgele kirmizi vermez. Davranis degismedi.
+
 ## 1.16.2 - 2026-12-17 - doktor yanlis alarmi ve Codex ipuclari
 
 - `beyin doktor`: icinde sifir hata olan karantina ozeti artik "motor logu" uyarisi vermez; ayni duzeltme oturum acilisindaki uyarida da gecerli.

@@ -47,7 +47,7 @@ test('silence nudge, stalled termination and pending-limit idle exemption run th
  const host=new ChannelHost({state:root,id,owner:'owner',command:process.execPath,args:[fixture],supervisor:{nudgeMs:100,stallMs:200},idleMs:100});
  try{await host.start();host.limitQueue.plan(host.record.SessionId,0,Date.now()+3600000);await host.supervise(host.idleSince+101);assert.equal(host.stopping,false);host.limitQueue.value=null;
   const pending=host.dispatch({owner:'owner',method:'sor',text:'wait'});for(let i=0;i<100&&!host.active?.id;i++)await new Promise(r=>setTimeout(r,10));assert.ok(host.active?.id);
-  const last=host.lastEvent;await host.supervise(last+101);assert.equal(host.ledger.events.filter(e=>e.state==='nudged').length,1);await host.supervise(last+102);assert.equal(host.ledger.events.filter(e=>e.state==='nudged').length,1);await host.supervise(last+201);assert.equal((await pending).Status,'stalled');assert.equal(host.record.Status,'stalled');
+  await host.supervise(host.lastEvent+101);assert.equal(host.ledger.events.filter(e=>e.state==='nudged').length,1);await host.supervise(host.lastEvent+102);assert.equal(host.ledger.events.filter(e=>e.state==='nudged').length,1);await host.supervise(host.lastEvent+201);assert.equal((await pending).Status,'stalled');assert.equal(host.record.Status,'stalled');
  }finally{await host.close();fs.rmSync(root,{recursive:true,force:true});}
 });
 test('host enforces scoped automatic approvals and the token budget brake',async()=>{

@@ -19,3 +19,20 @@ Describe 'motor logu karantina ozeti' {
         }
     }
 }
+
+Describe 'hesap ve kota yanlis alarmlari (2026-12-18)' {
+    It 'abonelik/odeme mesaji KIMLIK sinifinda' {
+        Get-BeyinFailDetail -Result @{ Err = ''; Out = "Claude Code can't use your Claude subscription because payment is past due" } | Should Match '\[KIMLIK\]'
+    }
+    It 'siradan hata KIMLIK sayilmaz' {
+        Get-BeyinFailDetail -Result @{ Err = 'boom'; Out = '' } | Should Not Match 'KIMLIK'
+    }
+    $zk = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'zamanli-kos.ps1'))
+    It 'zamanlayici kosu icindeki limiti LIMIT_ERTELE yazar' {
+        $zk | Should Match "elseif \(\`$limitKosuda\) \{ 'LIMIT_ERTELE' \}"
+        $zk | Should Match '\[KOTA/LIMIT\] ertelendi'
+    }
+    It 'doktor sonradan basarili derlemeyi telafi sayar' {
+        [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'doktor.ps1')) | Should Match "\`$zgDerleOk -gt \`$zgMkZaman"
+    }
+}

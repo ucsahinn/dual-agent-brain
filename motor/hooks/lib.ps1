@@ -2921,9 +2921,12 @@ function Get-BeyinFailDetail {
     # Sonuc: kuyruk 23 ogeye ciktigi halde kimse sebebini goremiyordu.
     # [KIMLIK] (2026-09-15, Faz 0.5): oturum yoksa cagri hizmet ALMADI - butce
     # geri verilir (Restore-BeyinBudget) ve zamanlayici "kimlik gecersiz" der.
+    # ABONELIK (2026-12-18, olculdu 00:16 uc flush): 'Claude Code can't use your Claude
+    # subscription ... payment is past due' hesap durumudur, motor arizasi degil; kimlik
+    # sinifina girer (butce iade, deneme sayilmaz, doktor kirmizi saymaz).
     param([hashtable]$Result, [int]$MaxLen = 300)
     $__metin = (([string]$Result.Err) + ' ' + ([string]$Result.Out))
-    if ([regex]::IsMatch($__metin, 'not logged in|please run /login|please log in|authentication|unauthori[sz]ed|invalid api key|login status', $script:BeyinRxCI)) {
+    if ([regex]::IsMatch($__metin, 'not logged in|please run /login|please log in|authentication|unauthori[sz]ed|invalid api key|login status|can.t use your Claude subscription|payment is past due|plan has ended', $script:BeyinRxCI)) {
         return ' [KIMLIK] oturum yok / kimlik gecersiz - yeniden denemekle gecmez, giris yap'
     }
 

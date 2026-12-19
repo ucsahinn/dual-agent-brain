@@ -115,8 +115,19 @@ if ($Komut -eq 'topla-uygula') {
           Write-BeyinLog -Vault $Vault -Message "[zamanlayici] aktarim topla: kapandi=$($ak.Kapandi) kalan=$($ak.Kalan)" } catch { Write-BeyinLog -Vault $Vault -Message "[zamanlayici] UYARI - aktarim topla: $($_.Exception.Message)" }
 }
 $sn = [math]::Round($sw.ElapsedMilliseconds / 1000.0, 1)
-Write-BeyinLog -Vault $Vault -Message "[zamanlayici] bitti: $komutTam (kod=$kod, $sn sn) $son"
-Write-BeyinMakbuz -Paths $p -Script 'zamanli' -Outcome $(if ($kod -eq 0) { 'ZAMANLI_OK' } else { 'ZAMANLI_HATA' }) -Reason $Komut -DurationMs $sw.ElapsedMilliseconds -Note "$komutTam kod=${kod}: $son"
+# KOSU ICI LIMIT (2026-12-18, olculdu 03:00 derle): is model limitine carpip ertelemeyi
+# KENDISI yazdiysa (Set-BeyinLimitErtele) bu bir ariza degil, ertelemedir. Eskiden
+# 'bitti: derle (kod=1' satiri ve ZAMANLI_HATA makbuzu doktorda iki kirmizi satir
+# birakiyordu; derleme 05:39'da basariyla tamamlandigi halde. On-kontrol yolundaki
+# LIMIT_ERTELE ile ayni sinif. Cikis kodu degismez.
+$limitKosuda = $false
+if ($kod -ne 0 -and $modelGerekir -contains $Komut.ToLowerInvariant()) {
+    try { $limitKosuda = [bool](Test-BeyinLimitErtele -Paths $p).Aktif } catch { $limitKosuda = $false }
+}
+$bittiNot = if ($limitKosuda) { "$son [KOTA/LIMIT] ertelendi" } else { $son }
+Write-BeyinLog -Vault $Vault -Message "[zamanlayici] bitti: $komutTam (kod=$kod, $sn sn) $bittiNot"
+$zkSonuc = if ($kod -eq 0) { 'ZAMANLI_OK' } elseif ($limitKosuda) { 'LIMIT_ERTELE' } else { 'ZAMANLI_HATA' }
+Write-BeyinMakbuz -Paths $p -Script 'zamanli' -Outcome $zkSonuc -Reason $Komut -DurationMs $sw.ElapsedMilliseconds -Note "$komutTam kod=${kod}: $bittiNot"
 # GECE GERI GETIRME OLCUMU (1.10.8): gom basariyla bittiyse holdout olculur; gerileme
 # doktor uyarisi + engine.log satiri birakir. gom'un kodunu ve diger isleri DEGISTIRMEZ.
 # gom'un log satiri ve makbuzu ONCE yazilir: olcum asilir/duserse gom'un kaydi kaybolmaz

@@ -2369,12 +2369,24 @@ try {
         }
 
         $zgSonMk = @{}
+        # TELAFI EDILDI (2026-12-18): gece 'derle' dustukten sonra gunduz derleme basariyla
+        # bittiyse (COMPILE_OK/COMPILE_BOS) gece hatasi artik acik sorun degildir. Olculdu:
+        # 03:00 limit, 05:41 COMPILE_OK; satir yine de 3 gun kirmizi kaliyordu.
+        $zgDerleOk = [datetime]::MinValue
         foreach ($m in @(Read-DoktorMakbuz -Gun 3)) {
+            if ($m.script -eq 'compile' -and ([string]$m.outcome) -in @('COMPILE_OK', 'COMPILE_BOS')) {
+                try { $t0 = [datetime]$m.ts; if ($t0 -gt $zgDerleOk) { $zgDerleOk = $t0 } } catch { }
+            }
             if ($m.script -ne 'zamanli' -or -not $m.reason) { continue }
             $zgSonMk[[string]$m.reason] = $m   # dosya+satir sirasi kronolojik: sonuncu kalir
         }
         foreach ($zgAd in @($zgSonMk.Keys | Sort-Object)) {
             $m = $zgSonMk[$zgAd]
+            if ($zgAd -in @('derle', 'derle-zorla', 'compile') -and $m.outcome -eq 'ZAMANLI_HATA') {
+                $zgMkZaman = [datetime]::MaxValue
+                try { $zgMkZaman = [datetime]$m.ts } catch { }
+                if ($zgDerleOk -gt $zgMkZaman) { continue }
+            }
             if ($m.outcome -eq 'KIMLIK_YOK' -or $m.outcome -eq 'ZAMANLI_HATA') {
                 $zgNot = [string]$m.note
                 if ($zgNot.Length -gt 80) { $zgNot = $zgNot.Substring(0, 80) + '...' }

@@ -21,6 +21,12 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.4 - 2026-12-19 - hesap durumu ve kota hata sayilmaz
+
+- Abonelik/odeme uyarisi ("payment is past due" gibi) artik motor arizasi sayilmaz; giris sorunu gibi ele alinir, butce iade edilir, `beyin doktor` kirmizi vermez.
+- Zamanli kosu kota limitine takilip ertelendiginde bunu ayri bir KOTA/LIMIT satiri olarak yazar; hata gibi gorunmez.
+- `beyin doktor`: gece dusen derleme ayni gun sonradan basariyla bittiyse eski hata kirmizi kalmaz.
+
 ## 1.16.3 - 2026-12-18 - test duzeltmesi
 
 - Codex kanal testindeki zamanlama yarisi giderildi; "takilma denetimi" testi makine yogunken artik rastgele kirmizi vermez. Davranis degismedi.

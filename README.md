@@ -68,7 +68,7 @@ Git istemiyorsan [güncel arşivi (main)](https://github.com/ucsahinn/dual-agent
 
 Tam liste: `beyin yardim` · Ayrıntılı anlatım: [kurulum/KILAVUZ.md](kurulum/KILAVUZ.md)
 
-🌙 **Gece görevleri** (`beyin zamanla` ile opt-in): 8 iş — derleme, gömme, çapraz bağlama, toparlama, yedek, disk raporu, kullanım raporu, anlamsal denetim.
+🌙 **Gece görevleri** (`beyin zamanla` ile opt-in): 12 iş — derleme, gömme, çapraz bağlama, toparlama, yedek, disk raporu, maliyet, kullanım raporu ve ölçümü, anlamsal denetim, geri getirme testi, skill adayları.
 
 ---
 
@@ -116,7 +116,7 @@ Bu bir tercih değil, mekanizma: yayın adımı **izin verilenler listesi** kull
 
 ## 🤝 AgentChef ile takım modu
 
-[AgentChef](https://github.com/ucsahinn/agentchef) da kuruluysa Claude Code oturumun **şef** olur: işi 1–4 Codex işçiye böler, her işçi kendi git worktree'sinde çalışır, sen yalnız iki satırla onay verirsin (`baslat <runId>`, `birlestir <runId>`). Canlı koşu panosu ve işçi panelleri Windows Terminal'de açılır.
+[AgentChef](https://github.com/ucsahinn/agentchef) da kuruluysa Claude Code oturumun **şef** olur: işi boş belleğe göre en fazla 8 Codex işçiye böler, her işçi kendi git worktree'sinde çalışır, sen yalnız iki satırla onay verirsin (`baslat <runId>`, `birlestir <runId>`). Canlı koşu panosu ve işçi panelleri Windows Terminal'de açılır.
 
 ```powershell
 git clone https://github.com/ucsahinn/agentchef.git

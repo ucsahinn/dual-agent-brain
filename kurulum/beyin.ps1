@@ -786,7 +786,7 @@ switch ($KomutN) {
         # beyin aktar "soru" -Kime claude|codex [-Kanit ..] [-Kapsam ..] [-Risk ..] [-Sonraki ..] [-Elenen ..] [-Yarim ..] [-Proje x]
         # beyin aktar [-Hepsi]  |  beyin aktar -Tamam <id>
         # niyet rotasiyla ayni kural: adli degerler disindaki TUM konumsal parcalar metindir.
-        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-metin', '-kanit', '-kapsam', '-risk', '-sonraki', '-kime', '-proje', '-tamam', '-tur', '-yanit', '-bekle', '-sure', '-hedef', '-isci', '-oturum', '-gor', '-durum', '-kayit', '-olay', '-bayat') -Bayrak @('-hepsi', '-vebekle', '-uygula', '-topla') -SinirsizSlot
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-metin', '-kanit', '-kapsam', '-risk', '-sonraki', '-kime', '-proje', '-tamam', '-tur', '-yanit', '-bekle', '-sure', '-hedef', '-isci', '-oturum', '-gor', '-durum', '-kayit', '-olay', '-bayat', '-elenen', '-yarim', '-dosya', '-teslimtoken') -Bayrak @('-hepsi', '-vebekle', '-uygula', '-topla', '-stdin') -SinirsizSlot
         $hArgs = @($a.Gecen)
         $hMetin = ((@($a.Konum)) -join ' ').Trim()
         $hMetinVar = $false
@@ -956,7 +956,7 @@ switch ($KomutN) {
         # ayri bir powershell surecinde `-File` ile baslatir; PowerShell
         # betigi bastan sonuna okuyup dosyayi kapatir, dolayisiyla kopyalama
         # kilitlenmez (kurulumdan sonra dogrulandi).
-        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-depo', '-dal') -Bayrak @('-kurucalisma', '-zorla', '-json', '-gerial') -Slot 0
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault', '-depo', '-dal', '-kaynak') -Bayrak @('-kurucalisma', '-zorla', '-json', '-gerial') -Slot 0
         Cagir 'guncelle.ps1' @($a.Gecen)
     }
 
@@ -1006,7 +1006,7 @@ switch ($KomutN) {
     }
 
     { $_ -in @('kur', 'install') } {
-        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault') -Bayrak @('-kurucalisma', '-zamanla', '-codexzorla', '-yalnizvault', '-pathatla', '-izinlerisikilastir') -Slot 0
+        $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault') -Bayrak @('-kurucalisma', '-zamanla', '-codexzorla', '-killguard', '-yalnizvault', '-pathatla', '-izinlerisikilastir') -Slot 0
         $kur = Join-Path $vault 'kurulum\kur.ps1'
         if (-not (Test-Path -LiteralPath $kur)) { Write-Host "HATA: $kur yok" -ForegroundColor Red; exit 2 }
         $kArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $kur, '-Vault', $vault)

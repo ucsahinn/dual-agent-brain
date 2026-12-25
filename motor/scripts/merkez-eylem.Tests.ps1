@@ -189,7 +189,7 @@ Describe 'merkez: derleme tavani teshisi (2026-11-07)' {
     It 'final olmayan ve tavana carpan gunu bulur, final olani ve tavan altini atlar' {
         $f = Join-Path $env:TEMP ("tavan-" + [guid]::NewGuid().ToString('N') + '.txt')
         try {
-            [IO.File]::WriteAllText($f, "2026-11-01.md|partial|3`n2026-11-02.md|partial|3`n2026-11-02.md|final|3|100`n2026-11-03.md|partial|2`n2026-11-04.md|partial|1`n2026-11-04.md|partial|4`n")
+            [IO.File]::WriteAllText($f, "2026-11-01.md|partial|3`n2026-11-02.md|partial|3`n2026-11-02.md|final|3|100`n2026-11-03.md|partial|2`n2026-11-04.md|partial|1`n2026-11-04.md|partial|4`n2026-11-05.md|partial|3`n2026-11-05.md|ilerledi|0`n")
             $g = @(Get-MerkezDerlemeTavani $f)
             ($g -join ',') | Should Be '2026-11-01,2026-11-04'
         } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
@@ -225,6 +225,9 @@ Describe 'merkez: bakim turu B (2026-11-07)' {
         foreach ($s in $e.Adimlar) { Test-MerkezEylemArgv @($s.Argv) | Should Be $true }
     }
     It 'yalniz tavan varsa tek adim' {
+        # canli panelde Teshis New-Object List[object]'tir (merkez-veri.ps1); @() ile sarmak PS 5.1'de patlar
+        $tl = New-Object System.Collections.Generic.List[object]; $tl.Add(@{ Anahtar = 'derleme-tavan' })
+        (Get-MerkezBakimEylemi @{ Aktarimlar = @(); Teshis = $tl }) | Should Not BeNullOrEmpty
         $e = Get-MerkezBakimEylemi @{ Aktarimlar = @(); Teshis = @(@{ Anahtar = 'derleme-tavan' }) }
         @($e.Adimlar).Count | Should Be 1
         $e.Aciklama | Should Be 'beyin derle-zorla'

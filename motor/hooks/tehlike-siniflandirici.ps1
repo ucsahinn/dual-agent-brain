@@ -34,6 +34,39 @@ $script:TehHassasDesen = '(?:^|/)\.(?:ssh|aws|azure)(?:/|$)|(?:^|/)\.env(?:\.(?!
 $script:TehGevsekIpucu = '\.ssh|\.aws|\.azure|(?<![\w])\.env(?!\.(?:example|sample|template)(?:$|[^\w]))|id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)|\.pem'
 $script:TehOkuFiili = '(?<![\w.-])(?:cat|type|gc|get-content|copy|cp|copy-item|cpi|xcopy|robocopy|more|less|head|tail|grep|egrep|fgrep|rg|findstr|select-string|sls|strings|base64|certutil|scp|rsync|tar|zip|compress-archive|od|xxd|bat|nl|tac|source|import-clixml|curl|wget|invoke-restmethod|irm|invoke-webrequest|iwr)(?:\.exe)?(?![\w.-])|\[(?:system\.)?io\.file\]::|readall|\bget-item\s+[^|;&]*\|\s*get-content'
 
+# SSH anahtarini BAGLANMAK icin kullanmak okuma degildir: ssh/scp/sftp'nin ilk islenenden ONCEKI '-i <yol>' degeri
+# ve rsync'in -e "ssh -i <yol>" degeri okuma taramasindan cikar. Secenekler programin KENDI listesine gore cozulur:
+# degersiz bir bayraktan sonra gelen sozcuk islenendir ('scp -O a -i anahtar h:' anahtari KOPYALAR), degerli bir
+# secenegin degeri '-' ile baslayamaz ('scp -F -i anahtar h:' da kopyalar). Kabuklar ayni metni farkli boler
+# (PowerShell '-P22.a' yazimini ikiye ayirir, bash '$X' degerini yok edebilir); bu yuzden yalniz duz ASCII degerler
+# ve bosluk/sekme taninir. Taninmayan her bicim engelli kalir: burayi genisletmeden once kabuk bolmesini dusun.
+$script:TehSshYalin = '[A-Za-z0-9_~/.][A-Za-z0-9_~/.:=@+\\-]*(?<!\\)'
+$script:TehSshBitisik = '[A-Za-z0-9=]+'
+$script:TehSshTirnakli = '"[A-Za-z0-9_~/.:=@+ -]+"|''[A-Za-z0-9_~/.:=@+ -]+'''
+$script:TehSshYol = '(?:(?:\$env:USERPROFILE\\)?' + $script:TehSshYalin + '|"(?:\$HOME|\$\{HOME\}|\$env:USERPROFILE)?[A-Za-z0-9_~/.:=@+\\ -]+(?<!\\)"|''[A-Za-z0-9_~/.:=@+\\ -]+(?<!\\)'')(?=[ \t])'
+$script:TehSshSecenekler = @{
+    ssh  = @('46AaCfGgKkMNnqsTtVvXxYy', 'BbcDEeFIJLlmOoPpQRSWw')
+    scp  = @('346ABCOpqRrsTv', 'cDFJloPSX')
+    sftp = @('46AaCfNpqrv', 'BbcDFJloPRSsX')
+}
+function script:Teh-SshSecenek([string]$Program, [string]$Deger) {
+    $s = $script:TehSshSecenekler[$Program]
+    return '(?-i:(?>[ \t]+-(?:[' + $s[0] + ']+(?=[ \t])|[' + $s[1] + '](?:[ \t]+(?:' + $Deger + ')|' + $script:TehSshBitisik + ')(?=[ \t])))*[ \t]+-i[ \t]+)'
+}
+$script:TehSshOnek = '^([ \t]*(?:(?:do|then|sudo)[ \t]+)?(?:\$[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*|[A-Za-z_][A-Za-z0-9_]*=\$\([ \t]*|\$\([ \t]*)?(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_]*[ \t]+)?(?:timeout[ \t]+[0-9]+[ \t]+)?'
+$script:TehSshDesenler = @(
+    foreach ($p in 'ssh', 'scp', 'sftp') { $script:TehSshOnek + $p + '(?:\.exe)?' + (Teh-SshSecenek $p ($script:TehSshTirnakli + '|' + $script:TehSshYalin)) + ')' + $script:TehSshYol }
+    '^([ \t]*rsync(?:\.exe)?[ \t](?:[^"''`()<>]*[ \t])?(?:-[A-Za-z]*e|--rsh)[ \t=]*["'']ssh' + (Teh-SshSecenek 'ssh' $script:TehSshYalin) + ')' + $script:TehSshYalin + '(?=[ \t"''])'
+)
+function script:Teh-SshAnahtarsiz([string]$Parca) {
+    # Desen hata verirse ya da sure asarsa parca AYNEN doner: gizli yol taramasi atlanmaz.
+    $x = $Parca
+    foreach ($d in $script:TehSshDesenler) {
+        try { $x = [regex]::Replace($x, $d, '$1', $script:TehOpt, [TimeSpan]::FromMilliseconds(250)) } catch { return $Parca }
+    }
+    return $x
+}
+
 function Get-TehlikeKurallari { return $script:TehlikeKurallari }
 
 # Bir jetonu cozer. Donus: @{ Yol; Cozulmedi }
@@ -86,7 +119,10 @@ function Get-TehlikeSirOkuma([string]$Komut) {
     if (-not $Komut) { return $bulgu }
     # Komutta hassas klasor geciyorsa (ornek: once o klasore cd, sonra *.json) muafiyet yok.
     $muaf = -not (Script:Teh-Esles $Komut '\.ssh|\.aws|\.azure')
+    # Kacisli ayrac ('\;', satir devami) parcalamayi yaniltir; o komutta SSH istisnasi yok.
+    $sshIstisna = $Komut -notmatch '[\\`][;|&\r\n]'
     foreach ($parca in [regex]::Split($Komut, '[;|&\r\n]+')) {
+        if ($sshIstisna) { $parca = Script:Teh-SshAnahtarsiz $parca }
         $okuma = (Script:Teh-Esles $parca $script:TehOkuFiili) -or ($parca -match '<\s*\S')
         if (-not $okuma) { continue }
         foreach ($m in [regex]::Matches($parca, '[^\s;|&()]+')) {

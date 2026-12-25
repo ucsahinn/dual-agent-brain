@@ -201,7 +201,7 @@ function Get-MerkezBakimEylemi($Anlik) {
     #   aktar -Topla -Uygula : acik aktarim varsa (kurallar yeni/gorulmemisi zaten birakir)
     #   derle-zorla          : deneme tavanina carpmis gun varsa
     #   maliyet              : bugunku maliyet 6+ saat eskiyse
-    $tes = @(); if ($Anlik -and $Anlik.Teshis) { $tes = @($Anlik.Teshis) }
+    $tes = @(); if ($Anlik -and $Anlik.Teshis) { $tes = @($Anlik.Teshis | ForEach-Object { $_ }) }
     $anahtar = @{}; foreach ($t in $tes) { if ($t.Anahtar) { $anahtar[[string]$t.Anahtar] = $true } }
     $ad = @()
     if ($Anlik -and @($Anlik.Aktarimlar | Where-Object { $_ }).Count) { $ad += , (New-MerkezKomutAdim @('aktar', '-Topla', '-Uygula')) }

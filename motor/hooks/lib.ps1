@@ -583,9 +583,21 @@ function Get-BeyinSeenDetail {
         if ($parts.Count -gt 3) { [void][long]::TryParse($parts[3].Trim(), [ref]$bayt) }
         if ($map.ContainsKey($name)) {
             # final -> partial gerilemesi yok; final -> final ise SONRAKI satir kazanir (yeni boyut)
-            if ($map[$name].State -eq 'final' -and $state -ne 'final') { continue }
-            if ($att -lt $map[$name].Attempts) { $att = $map[$name].Attempts }
+            if ($map[$name].State -eq 'final' -and $state -ne 'final') {
+                # Buyuyen final gunun bir araligi islendi: durum final kalir, sayac sifirlanir.
+                if ($state -eq 'ilerledi') { $map[$name].Attempts = 0 }
+                continue
+            }
+            if ($state -eq 'partial' -and $att -lt $map[$name].Attempts) { $att = $map[$name].Attempts }
         }
+        # 'final' sayaci yalniz BUYUYEN gunun basarisiz denemelerini tutar: ayni baytla gelen satir
+        # denemedir, yeni bayt basaridir ve sayaci sifirlar.
+        if ($state -eq 'final') {
+            $o = $map[$name]
+            if ($o -and $o.State -eq 'final' -and $o.Bayt -eq $bayt) { $att = [math]::Max($att, $o.Attempts) } else { $att = 0 }
+        }
+        # 'ilerledi': parcali gunun bir araligi basariyla islendi, sayac sifirdan baslar
+        if ($state -eq 'ilerledi') { $state = 'partial'; $att = 0 }
         $map[$name] = @{ State = $state; Attempts = $att; Bayt = $bayt }
     }
     return $map
@@ -605,7 +617,7 @@ function Get-BeyinPendingDaylogs {
             # FINAL AMA BUYUMUS (2026-09-16): final damgasindan sonra blok eklendiyse
             # (yetim toplama, kuyruk drenaji) gun yeniden derlenir. Boyut bilinmiyorsa
             # (eski 3 alanli kayit) eski davranis: bitti say.
-            if ($d.Bayt -gt 0 -and $_.Length -gt $d.Bayt) { return $true }
+            if ($d.Bayt -gt 0 -and $_.Length -gt $d.Bayt) { return ($d.Attempts -lt $script:BeyinMaxCompileAttempts) }
             return $false
         }
         # DENEME TAVANI - '-First' (kronolojik) siralamanin zorunlu esi.
@@ -615,6 +627,31 @@ function Get-BeyinPendingDaylogs {
         if ($d.Attempts -ge $script:BeyinMaxCompileAttempts) { return $false }
         return ($_.BaseName -lt $today)                          # partial + gun kapandi -> tekrar derle
     })
+}
+
+function Set-BeyinDerlemeBasari {
+    # Yalniz BASARIDA dokunulur. compiled_daylogs.txt denemede de yazildigi icin onun tarihi basari sayilamaz.
+    param([hashtable]$Paths)
+    try { Write-BeyinText -Path (Join-Path $Paths.ScrState 'derleme-basari.txt') -Text ((Get-Date).ToString('o', [Globalization.CultureInfo]::InvariantCulture)) } catch { }
+}
+
+function Test-BeyinGunTakili {
+    # compile -Force hangi gunleri geri alir: kapanmamis gunler ve deneme tavanina carpmis BUYUYEN
+    # final gunler. Tam derlenmis gun asla secilmez (yoksa -Force her seyi bastan derlerdi).
+    param($Detay, [long]$Uzunluk)
+    if (-not $Detay) { return $false }
+    if ($Detay.State -ne 'final') { return $true }
+    return ($Detay.Bayt -gt 0 -and $Uzunluk -gt $Detay.Bayt -and $Detay.Attempts -ge $script:BeyinMaxCompileAttempts)
+}
+
+function Reset-BeyinCompileAttempt {
+    # Deneme tavani TAKILAN gun icindir. Korpus tavanini asan gun aralik aralik islenir ve
+    # her BASARILI aralik da deneme yaziyordu: 2026-12-17 (551K karakter) 360K'da tavana
+    # carpti, kalani hic derlenmedi (olculdu 2026-12-25). Ilerleyen gunun sayaci sifirlanir.
+    param([hashtable]$Paths, [string[]]$Names)
+    $txt = ''
+    foreach ($n in @($Names)) { if ($n) { $txt += "$n|ilerledi|0`n" } }
+    if ($txt) { Add-BeyinText -Path (Join-Path $Paths.ScrState 'compiled_daylogs.txt') -Text $txt; Set-BeyinDerlemeBasari -Paths $Paths }
 }
 
 function Add-BeyinCompileAttempt {
@@ -641,7 +678,12 @@ function Add-BeyinCompileAttempt {
         $durum = 'partial'
         $att = 1
         if ($onceki.ContainsKey($n)) {
-            if ($onceki[$n].State -eq 'final') { continue }   # zaten kapanmis
+            if ($onceki[$n].State -eq 'final') {
+                # Buyudugu icin yeniden secilen gun: sayilmazsa kalici yazma hatasinda her derleme
+                # model cagirirdi. Eski boyut korunur ki gun hala 'buyumus' gorunsun.
+                if ($onceki[$n].Bayt -gt 0) { $txt += "$n|final|$([int]$onceki[$n].Attempts + 1)|$($onceki[$n].Bayt)`n" }
+                continue
+            }
             $durum = $onceki[$n].State
             $att = [int]$onceki[$n].Attempts + 1
         }
@@ -658,7 +700,56 @@ function Test-BeyinCompileAltyapi {
     # gunun iceriginden bagimsizdir ve tekrar denemek dogrudur.
     param([string]$Detay)
     if ([string]::IsNullOrWhiteSpace($Detay)) { return $false }
-    return (Test-BeyinMatch -Text $Detay -Pattern 'KOTA/LIMIT|KIMLIK|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|reach the API|unable to connect|getaddrinfo|fetch failed|socket hang up|network error')
+    return (Test-BeyinMatch -Text $Detay -Pattern 'KOTA/LIMIT|KIMLIK|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|reach the API|connection error|unable to connect|getaddrinfo|fetch failed|socket hang up|network error')
+}
+
+function Get-BeyinKapanisIzi {
+    # [Bas, Son) araligi atilirken icinde (ya da sinirinda) kalan </private> etiketinin isareti.
+    param([string]$Text, [int]$Bas, [int]$Son)
+    foreach ($k in [regex]::Matches($Text, '</private\s*>', $script:BeyinRxCI)) {
+        if ($k.Index -lt $Son -and ($k.Index + $k.Length) -gt $Bas) { return '</private>' }
+    }
+    return ''
+}
+
+function Limit-BeyinTurnText {
+    # Uzun turun BASI ve SONU kalir: kullanici uzun metin yapistirip asil istegini sona yazar, raporun
+    # karari da sondadir. Eskiden yalniz ilk $Max karakter gidiyordu (2026-12-25 olcumu: kullanici
+    # turlarinin %29'u tavani asiyor). Kesim bir sirri bolup maskeden kacirmasin diye once tam metin
+    # maskelenir; maskelenemiyorsa ya da metin cok buyukse eski davranis (yalniz bas) korunur.
+    param([string]$Text, [int]$Max = 1500)
+    if ($Text.Length -le $Max -and $Text.IndexOf('private', [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $Text }
+    # <private> ONCE ve TAM metinde cikarilir: etiket atilan ortada acilip sonda kapanirsa sahipsiz
+    # kapanis kalir ve ozel metnin sonu modele giderdi. Kapanmamis etiket sonraki turlari da
+    # kapsar; nobetci kaybolduysa acilis etiketi geri eklenir, kalanini flush temizler.
+    $nobetci = [string][char]1
+    try { $ozel = [string](Remove-BeyinPrivate -Text ($Text + $nobetci)).Text } catch { return '[ozel icerik ayiklanamadi, tur atlandi]' }
+    $ek = $(if ($ozel.Length -gt 0 -and [int]$ozel[$ozel.Length - 1] -eq 1) { $ozel = $ozel.Substring(0, $ozel.Length - 1); '' } else { ' <private>' })
+    $Text = $ozel
+    if ($Text.Length -le $Max) { return $Text + $ek }
+    # Onceki turda acilan bolumun kapanisi atilan kisimda kaldiysa isareti korunur; yoksa
+    # sonraki turlar da ozel sayilip atilirdi.
+    $bas = $Text.Substring(0, $Max) + ' ... ' + (Get-BeyinKapanisIzi -Text $Text -Bas $Max -Son $Text.Length) + $ek
+    if ($Text.Length -gt 200000) { return $bas }
+    try { $m = Protect-BeyinSecrets -Text $Text } catch { return $bas }
+    if ([int]$m.Failed -gt 0) { return $bas }
+    $t = [string]$m.Text
+    # Sonu olmayan anahtar blogu maskelenmez; govdesi kuyruga dusmesin. Yalniz baslik sozu gecen
+    # (govdesiz) metin kesilmez.
+    $pem = [regex]::Match($t, '-----BEGIN [A-Z ]*PRIVATE KEY[\s\S]{0,300}?[A-Za-z0-9+/=]{24}')
+    if ($pem.Success) {
+        $yer = [math]::Min($Max, $pem.Index)
+        return $t.Substring(0, $yer) + ' ... [anahtar blogu kesildi] ' + (Get-BeyinKapanisIzi -Text $t -Bas $yer -Son $t.Length) + $ek
+    }
+    if ($t.Length -le $Max) { return $t + $ek }
+    $son = [int][math]::Floor($Max / 3)
+    $kuyruk = $t.Substring($t.Length - $son)
+    # Yarim sozcukle baslama; bosluksuz dev kuyruk (base64 vb.) hic alinmaz.
+    $b = [regex]::Match($kuyruk, '\s')
+    if (-not $b.Success) { return $t.Substring(0, $Max) + ' ... ' + (Get-BeyinKapanisIzi -Text $t -Bas $Max -Son $t.Length) + $ek }
+    $basUzun = $Max - $son
+    $iz = Get-BeyinKapanisIzi -Text $t -Bas $basUzun -Son ($t.Length - $son + $b.Index + 1)
+    return $t.Substring(0, $basUzun) + ' ... [orta kisim kesildi] ... ' + $iz + ' ' + $kuyruk.Substring($b.Index + 1) + $ek
 }
 
 function Add-BeyinSeenDaylogs {
@@ -671,7 +762,9 @@ function Add-BeyinSeenDaylogs {
     #
     # Deneme sayacini ARTIRMAZ - o Add-BeyinCompileAttempt'in isi. Burada
     # yalnizca mevcut sayac korunur.
-    param([hashtable]$Paths, [string[]]$Names)
+    # -Boylar: ad -> OKUMA anindaki bayt. Model dakikalarca calisirken gune eklenen blok, simdiki
+    # boyut yazilirsa derlenmeden 'final' sayilirdi (2026-12-25).
+    param([hashtable]$Paths, [string[]]$Names, [hashtable]$Boylar = @{})
     $today = ((Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture))
     $onceki = Get-BeyinSeenDetail -Paths $Paths
     $f = Join-Path $Paths.ScrState 'compiled_daylogs.txt'
@@ -684,10 +777,12 @@ function Add-BeyinSeenDaylogs {
         if ($onceki.ContainsKey($n)) { $att = [int]$onceki[$n].Attempts }
         # final ise o anki boyutu da yaz: sonradan buyurse Get-BeyinPendingDaylogs yeniden secer
         $bayt = [long]0
-        if ($state -eq 'final') { try { $bayt = [long](Get-Item -LiteralPath (Join-Path $Paths.Daylogs $n) -ErrorAction Stop).Length } catch { $bayt = 0 } }
+        if ($state -eq 'final' -and $Boylar.ContainsKey($n)) { $bayt = [long]$Boylar[$n] }
+        elseif ($state -eq 'final') { try { $bayt = [long](Get-Item -LiteralPath (Join-Path $Paths.Daylogs $n) -ErrorAction Stop).Length } catch { $bayt = 0 } }
         $txt += "$n|$state|$att|$bayt`n"
     }
     if ($txt) { Add-BeyinText -Path $f -Text $txt }
+    Set-BeyinDerlemeBasari -Paths $Paths
 }
 
 # ============================================================================
@@ -703,7 +798,7 @@ function ConvertTo-BeyinKuralOzeti {
     foreach ($ln in ($Metin -split "`r?`n")) {
         if ($ln.TrimStart().StartsWith('```')) { $kod = -not $kod; continue }
         if ($kod) { continue }
-        if ($ln -match '^- \*\*kural:\*\*\s*(.*)$') {
+        if ($ln -match '^- \*\*kural(?:\s*\([^)]*\))?:\*\*\s*(.*)$') {   # 'kural (etiket):' de kuraldir
             if ($cur) { $liste.Add($cur) }
             $cur = $Matches[1].Trim()
         } elseif ($null -ne $cur) {
@@ -1267,7 +1362,8 @@ function Convert-BeyinLinesToTurnsCore {
 
         $text = (ConvertTo-BeyinTurnText -Content $content).Trim()
         if (-not $text) { continue }
-        if ($text.Length -gt $MaxTurnChars) { $text = $text.Substring(0, $MaxTurnChars) + ' ...' }
+        # Kisa turda da cagrilir: <private> hem Turns hem UserText'e girmeden cikar.
+        $text = Limit-BeyinTurnText -Text $text -Max $MaxTurnChars
         $satir = "{0}: {1}" -f $role.ToUpperInvariant(), $text
 
         # KARAKTER BUTCESI. En az bir tur her zaman alinir; aksi halde tek
@@ -1285,7 +1381,12 @@ function Convert-BeyinLinesToTurnsCore {
         $toplamKarakter += $satir.Length + 2
     }
 
-    return @{ Turns = @($turns); UserText = $userSb.ToString(); ConsumedIndex = $consumed; Partial = $partial }
+    # Bir turda acik kalan bolum sonraki kullanici turlarini da kapsar; UserText kural adaylarina yazilir.
+    $kulMetin = $userSb.ToString()
+    if ($kulMetin.IndexOf('private', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        try { $kulMetin = [string](Remove-BeyinPrivate -Text $kulMetin).Text } catch { $kulMetin = '' }
+    }
+    return @{ Turns = @($turns); UserText = $kulMetin; ConsumedIndex = $consumed; Partial = $partial }
 }
 
 function Read-BeyinTranscript {
@@ -2537,6 +2638,7 @@ function Get-BeyinQueue {
                 Cwd        = [string]$o.cwd
                 Reason     = [string]$o.reason
                 Agent      = $ag
+                Baslatma   = $(if ($o.PSObject.Properties['baslatma']) { [int]$o.baslatma } else { 0 })
             })
         } catch { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
     }
@@ -2545,6 +2647,18 @@ function Get-BeyinQueue {
     # firlatiyor (List[string] ve List[psobject] sorunsuz, List[object] degil).
     # Olculdu: toparlama her SessionStart'ta bu yuzden sessizce dusuyordu.
     return $items.ToArray()
+}
+
+function Set-BeyinQueueBaslatma {
+    # Kuyruk ogesi ozetleyici BASLAYINCA degil SONUCLANINCA silinir (flush kendi siler/yeniler);
+    # surec arada olurse is kaybolmaz. Surekli olen is slotu isgal etmesin diye baslatma sayilir.
+    param([string]$File, [int]$Sayi)
+    try {
+        $o = Get-Content -LiteralPath $File -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+        $o | Add-Member -NotePropertyName baslatma -NotePropertyValue $Sayi -Force
+        Write-BeyinText -Path $File -Text ($o | ConvertTo-Json -Compress)
+        return $true
+    } catch { return $false }
 }
 
 function Remove-BeyinQueueItem {
@@ -3722,11 +3836,18 @@ function Read-BeyinDaylogForProject {
     # ornek-proje icin 2026-08-28 bloklari varken 2026-08-27 donuyordu.
     # Kronolojik gez, sondan al.
     $hepsi = New-Object System.Collections.Generic.List[object]
-    foreach ($g in @($gunler | Sort-Object Name)) {
+    # EN YENI GUNDEN geriye okunur; istenen sayida AYRI blok bulununca durulur. Siralama anahtari
+    # gunle basladigi icin daha eski gunler son $Blok'a giremez. Eskiden 10 gunun tamami her
+    # acilista ayristiriliyordu (~0,7 sn). Kronolojik sira asagida kurulur.
+    $yeter = @{}
+    foreach ($g in $gunler) {
+        if ($yeter.Count -ge $Blok) { break }
         foreach ($b in @(Split-BeyinDaylogBlocks -Path $g.FullName)) {
             $b | Add-Member -NotePropertyName Gun -NotePropertyValue $g.BaseName -Force
             $b | Add-Member -NotePropertyName Anahtar -NotePropertyValue (Get-BeyinBlokAnahtar -Gun $g.BaseName -Saat $b.Saat) -Force
+            $b | Add-Member -NotePropertyName Sira -NotePropertyValue $hepsi.Count -Force   # ayni dakikada dosya sirasi (PS 5.1 Sort-Object kararli degil)
             $hepsi.Add($b)
+            if (-not $ProjectLeaf -or $b.Proje -eq $ProjectLeaf) { $yeter[('{0}|{1}|{2}' -f $b.Anahtar, $b.Proje, $b.Ajan)] = 1 }
         }
     }
     if ($hepsi.Count -eq 0) { return $r }
@@ -3735,7 +3856,7 @@ function Read-BeyinDaylogForProject {
     # olculduğu kadariyla 15 gunun 45 slotunda 28 kez YANLIS blogu seciyordu
     # (or. 09-08'de 14:17/08:40/08:47 secildi, gunun gercek son ucu
     # 23:37/23:34/22:24). Saat 'H:mm' olabildigi icin anahtar sifir dolgulu.
-    $hepsiArr = @($hepsi.ToArray() | Sort-Object Anahtar)
+    $hepsiArr = @($hepsi.ToArray() | Sort-Object Anahtar, Sira)
 
     $secili = @()
     if ($ProjectLeaf) {
@@ -3754,7 +3875,7 @@ function Read-BeyinDaylogForProject {
             $benzersiz[$k] = $b
         }
     }
-    $secili = @($benzersiz.Values | Sort-Object Anahtar)
+    $secili = @($benzersiz.Values | Sort-Object Anahtar, Sira)
 
     # En yeniler: liste kronolojik siralandi, sondan al.
     $secili = @($secili | Select-Object -Last $Blok)
@@ -5395,7 +5516,8 @@ function Test-BeyinDerlemeYedekGerekli {
     # BEYIN_DERLE_KANCA=her-zaman eski davranisi geri getirir.
     param([hashtable]$Paths, [datetime]$Simdi = (Get-Date))
     try { if ([string](Get-BeyinAyar 'BEYIN_DERLE_KANCA' '') -eq 'her-zaman') { return $true } } catch { }
-    $cf = Join-Path $Paths.ScrState 'compiled_daylogs.txt'
+    $cf = Join-Path $Paths.ScrState 'derleme-basari.txt'
+    if (-not (Test-Path -LiteralPath $cf)) { $cf = Join-Path $Paths.ScrState 'compiled_daylogs.txt' }   # 1.16.5 oncesi kayit
     if (-not (Test-Path -LiteralPath $cf)) { return $true }
     return (($Simdi - (Get-Item -LiteralPath $cf).LastWriteTime).TotalHours -ge 24)
 }

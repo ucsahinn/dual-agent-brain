@@ -161,8 +161,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.beyin\bey
 `beyin durum` agir kontroller icin **20 saniyelik sure butcesi** kullanir
 (`-SureSiniri <sn>` ya da `BEYIN_DOKTOR_SURE`; `0` = sinirsiz). Butce dolunca
 kalan agir kontroller `ATLANDI` olarak gorunur; `beyin doktor` (tam tarama)
-onlari her zaman kosar. Ayni vault icin ikinci bir doktor baslatilirsa bekleme
-yapmadan "ZATEN CALISIYOR" der ve 3 ile cikar; onu baslatan surec olmusse doktor
+onlari her zaman kosar. Ayni vault icin ikinci bir doktor baslatilirsa
+varsayilan 30 sn bekler (`-BeklemeSiniri`), sure dolarsa 3 ile cikar; onu baslatan surec olmusse doktor
 kendini kapatir (cikis 4) - boylece arac zaman asimlari yetim doktor birakmaz.
 
 ### 3.6 Kurulumdan sonra ne nerede olusur
@@ -369,7 +369,7 @@ Asagidaki liste `kurulum\beyin.ps1` icindeki `Yaz-Yardim` fonksiyonunun tamamidi
 | `kullanim [gun]` | Enjekte edilen kavram notlari kullanici/asistan duz metninde anildi mi? Arac girdisi/ciktisi, reasoning ve sistem metni okunmaz; `acildi` alani eski raporlarla uyum icin korunur, yeni olcum arac kullanimini kanitlamaz. Retrieval makbuzlarini Claude transkriptiyle eslestirir; Codex oturumlari 'transkript yok' sayilir. Varsayilan 7 gun; `-Json`. Rapor `.state/kullanim-son.json`. | Yalniz `.state` ve makbuz |
 | `ortak ac|durum|servis` | **Claude-Codex ortak kanal** (1.13.0). `servis`: yerel (127.0.0.1:47616, jetonlu) Codex app-server + dagitici; oturum acilisinda "Beyin Ortak" zamanlanmis gorevi calistirir. `ac [dizin]`: o klasorde servise bagli Codex terminali acar (masaustu uygulamasi disaridan uyandirilamaz). `-Kime codex -Proje <klasor>` acik aktarimi o klasordeki ortak Codex'te kendiliginden tur acar; Codex `-Yanit <id>` ile doner, Claude oturumu Stop kancasi (`ortak.mjs claude-bekle`, asyncRewake) ile uyanir. Koruma: her aktarim bir kez, saatte en cok 12 (`BEYIN_ORTAK_TAVAN`), from=codex Codex'e donmez, servis oncesi birikim tasinmaz; commit/push/yayin/silme/kurulum icin aktarim onay sayilmaz. Durum: `~/.beyin/ortak/` (token yalniz kullanicida). 1.14.0: hedefsiz aktarim yalniz gonderenin projesindeki Claude oturumunu uyandirir; `ac` sistem klasoru, kullanici koku ve surucu kokunde reddeder; Codex `-m gpt-6-luna` orta eforla acilir (`BEYIN_ORTAK_MODEL`/`BEYIN_ORTAK_EFOR`, `-` bayragi kaldirir). 1.16.1: `ac` kapali servisi kendisi baslatir ve Codex'i verilen proje klasorunde acar; servis penceresiz calisir (`ortak kur`). | Yalniz `~/.beyin/ortak` |
 | `gemini <alt>` (`agy`) | **Gemini ile medya okuma** (1.12.0). Antigravity CLI (`agy`) ve kulak-goz skill'i uzerinden video, ses, gorsel ve PDF okutur. `kontrol` (kota, harcamaz), `istekler`, `izle <video> [--istek ...]`, `dinle <ses>`, `sor <dosya> "soru"` (gorsel/PDF dogrudan agy, ses/mp4 kulak-goz), `md <pdf|gorsel|ses> [-Cikti x.md]` (Ozet/Kararlar/Yapilacaklar/Sayilar/Acik sorular notu, sirlar maskeli; sonra `beyin al x.md`), `kare <video> <an>` (yerel, gonderim yok). **Gizlilik kapisi:** kasa, `.ssh/.claude/.codex/.agents/.beyin/.aws/.config` ve sir adli dosyalar asla gonderilmez (cikis 3); izinli klasor (`Desktop\yt`, ek: `BEYIN_GEMINI_IZINLI`) disi dosya `-Onay` ister (cikis 4). Kuyruk/yeniden deneme/arka plan yok (Antigravity kosullari). Her bulgu iddiadir: `kare` ile dogrula. Makbuz: `gemini`. Kota bitti: cikis 2. | yok (md: kasa disi dosya) |
-| `ruya [-Proje <ad>]` | **Onayli hafiza bakimi** (1.11.0). Argumansiz: projeleri listeler (dokum okumaz). `-Proje <ad>`: o projenin son kostan beri (ilk kosu 7 gun, `-Gun`) acilan Claude + Codex oturumlarindan kullanici/asistan metnini, sirlar maskeli ve model cagirmadan, gecici klasore ozetler; `00-inbox/ruya/<tarih>-<proje>.md` inceleme notunu acar. Analizi `ruya` skill'i yapar: kural adayi (en az iki oturum), eskiyen bilgi, birlestirme, kayda gecmemis karar, baglanti, unutulmus acik is. Kabul edilmeyen hicbir not degismez. `-Kapat <kosu>` izi (`.stateuya\<proje>.json`) ilerletir ve yalniz o kosunun gecici dosyalarini siler; `-Temizle <kosu>` vazgecer (iz ilerlemez). 300 bin karakter ustu ozet `buyuk: true` doner: devam etmeden sor. `-Json`. | `00-inbox/ruya` (yalniz not) |
+| `ruya [-Proje <ad>]` | **Onayli hafiza bakimi** (1.11.0). Argumansiz: projeleri listeler (dokum okumaz). `-Proje <ad>`: o projenin son kostan beri (ilk kosu 7 gun, `-Gun`) acilan Claude + Codex oturumlarindan kullanici/asistan metnini, sirlar maskeli ve model cagirmadan, gecici klasore ozetler; `00-inbox/ruya/<tarih>-<proje>.md` inceleme notunu acar. Analizi `ruya` skill'i yapar: kural adayi (en az iki oturum), eskiyen bilgi, birlestirme, kayda gecmemis karar, baglanti, unutulmus acik is. Kabul edilmeyen hicbir not degismez. `-Kapat <kosu>` izi (`.state\ruya\<proje>.json`) ilerletir ve yalniz o kosunun gecici dosyalarini siler; `-Temizle <kosu>` vazgecer (iz ilerlemez). 300 bin karakter ustu ozet `buyuk: true` doner: devam etmeden sor. `-Json`. | `00-inbox/ruya` (yalniz not) |
 | `geribildirim <not> yanlis|eskimis|dogru` | Kavram notunu isaretler (1.14.0); yanlis/eskimis notlar geri getirmede geri duser. `-Liste` isaretlileri gosterir. | Yalniz `.state` |
 | `geri-getirme-olc` | Geri getirme regresyon kapisi: kavram notlarindan uretilen sorgularla vektor (bge-m3) ve kelime yolunun rank-1 / ilk-2 / bos donus oranlari. `-Dondur` fixture'i (`motor/scripts/fixtures/geri-getirme-holdout.json`, SHA-256'li) yeniden uretir - bilerek yapilir; `-Esik 0.8` altinda cikis 5. Doktor tam taramada son sonucu gosterir. | Yalniz `.state` ve -Dondur ile fixture |
 | `ara "sorgu"` | Hafizada istek uzerine arama: kavram notlari, aktarim gecmisi ve gunluk bloklari. Once kisa indeks sonucu, `-Id <slug|aktarim-id>` ile secilen kaydin tam metni. `-Bolum kavram|aktarim|gunluk`, `-EnFazla 1-50`, `-Json`. Salt okunur; yeni indeks veya makbuz yazmaz. | Hayir |
@@ -377,10 +377,10 @@ Asagidaki liste `kurulum\beyin.ps1` icindeki `Yaz-Yardim` fonksiyonunun tamamidi
 | `motor/scripts/test-motor.ps1 -AtlaKanitliysa` | Tam Pester basarisindan uretilen agac/Pester/PowerShell kaniti eslesirse calistirmadan dogrulanmis tarihini yazar. Varsayilan davranis tam testtir. | Yalniz test kaniti |
 | `pano tara` | Suresi gecen kira, uzun sure review ve etkinliksiz in_progress kartlarini salt okunur raporlar; onerilen sonraki komutlari gosterir. | Hayir |
 | `codex gonder|ac -Kart TASK-x` | Worker kaydina pano karti baglar. | Kanal kaydi |
-
-Paralel worker sayisi icin canli kaynak `.state/kapasite.json` (`beyin kapasite`); tavsiye edilen siniri asma, hicbir durumda 8'i gecme. Gorev basina varsayilan 2 worker'dir; kullanici paralel calisma istemedikce paralel is baslatma.
 | `canli [dk]` | Su an ne oluyor: aktif oturumlar, kuyruk, calisan is, butce, niyet. Varsayilan pencere 30 dakika. | Hayir |
 | `merkez [-Sekme]` | **Tum sistemin canli izleme ekrani** (1.4.0; 1.5.0 sekmeli): liderler (Claude/Codex oturumlari), takim kosulari ve iscileri, onay bekleyen satirlar, pano, aktarimlar, kaynak, maliyet, bugun/dun ve teshis. Dort sekme (Genel, Ajanlar, Kosular, Olaylar), ajan ayrintisi, `c` ile secili satirin komutunu panoya kopyalama; 1.6.0: `?` yardim, `f` filtre, `g` ilk soruna atla, istege bagli ses (`BEYIN_MERKEZ_SES`, `BEYIN_MERKEZ_SESSIZ`). `-Sekme` yeni Windows Terminal sekmesinde acar. Ayrinti: 13.4. | Hayir |
+
+Paralel isci sayisinin tek kaynagi `beyin kapasite` (`.state/kapasite.json`) onerisidir; sabit sayi yoktur, tavan 8. Paralel is yalniz bagimsiz isler ya da ayri dogrulama varsa acilir.
 
 ```powershell
 beyin durum
@@ -410,8 +410,8 @@ BEYIN DURUMU  (2026-01-15 09:12)  ·  motor v1.0.0
 | `pano <komut>` | Ortak gorev panosu: AgentChef `coordination-board.mjs` (sema v3/v4: sahip, yazma kapsami, kira, brief, kanit; 1.3.3 ile `blocked`/`cancelled` durumlari, `assign`, `resolve-handoff`, `handoff-check`, `show --status open --owner x`, done icin `--verified-by` sahipten farkli biri, geri hareketlerde `--reason`) icin sarmalayici. Tek ortak state `motor\scripts\.state\board.json`; komut ve `--bayraklar` AgentChef'inkiyle birebir, `--state` ve `--json` otomatik eklenir. Komutlar: `init`, `create --id TASK-012 --title ... [--owner-agent codex --owner-session x] [--write-repo Beyin --write-paths a,b]` (koordinator zorunlu: `--owner-coordinator` verilmezse `-Koordinator qa` ya da ayar `BEYIN_PANO_KOORDINATOR`, varsayilan `leadership_coordinator`), `brief --task id --brief-file brief.md` (7 alan: Hedef, Kanit, Yazma kapsami, Sinirlar, Bitti kriteri, Donus bicimi, Kullanicinin ozgun cumlesi), `brief-check --brief-file ...`, `renew-lease --task id --minutes 90`, `transition --task id --status in_progress` (brief + canli kira yoksa reddedilir), `add-evidence`, `handoff`, `attach-report`, `show`. Her degisiklikte `10-command-center\pano.md` yeniden yazilir; oturum acilisinda isletim satirina `Pano: N acik, M bu projede (...)` ve bu repoya yazan acik kartlar icin `[Hafiza] UYARI pano:` satiri eklenir (node baslatilmaz). Ayar: `BEYIN_AGENTCHEF_KOK`. |
 | `takim <komut>` | **Takim kosusu** (2026-10-12; AgentChef 1.5.0+ `scripts/team-run.mjs` gerekir): sef = kullanicinin konustugu Claude oturumu, isciler = Codex (`codex exec`, abonelik); isci sayisi sabit 4 degil, `beyin kapasite` onerisini izler (bos RAM + commit esigi, tavan 8; AgentChef `maxWorkers` bu sayiyi `.state\kapasite.json`'dan okur), her isci kendi git worktree'sinde (`takim/<runId>-<TASK>` dali), kendi pano kartiyla, gorunur Windows Terminal sekmesinde. Komut ve `--bayraklar` motorla birebir, `--state` (board.json) ve `--json` otomatik: `plan --repo <yol> --plan-file <plan.json>` (kartlari acar, kosu `planned`), `start --run <id>`, `status`, `collect` (isci ciktisi + gercek mutasyon -> kart `review`), `integrate` (ara dal `takim/<runId>`, checks), `verify` (salt-okunur `test_verifier` iscisi), `merge --run <id>` (ara dal senin daline), `pause`, `resume`, `abort`, `cleanup`, `doctor`. Beyin fiilleri: `durum [id]`, `baslat <id>` / `birlestir <id>` (etkilesimli terminal onayi), `durdur <id>` (= abort; isci surecleri yalniz motor durdurur, taskkill ASLA), `maliyet <id>` (kart basina jeton). **Iki insan onayi** sohbete tek satir: `baslat <runId>` (`start` oncesi) ve `birlestir <runId>` (`merge` oncesi); `onayla TASK-x` kurallari aynen (gercek kullanici satiri, 7 gun, tek kullanimlik; ajan mesaji, sentetik tur ve isci oturumu saymaz; onaysiz exit 5, node cagrilmaz). Kosu kaydi `motor\scripts\.state\team-runs\<runId>.json` (motor yazar), onay `.state\approvals\<runId>.baslat|birlestir.json` (motor okur, uretmez). Isci oturumu acilista `[Hafiza: Takim]` blogu alir (vault baglami yuklenmez, toparlama atlanir), kapanista sefe tek "isci bitti" brifingi yazar; `beyin aktar "..." -Isci TASK-x` yalniz o isciye gider. Turetilmis gorunum `10-command-center\takim.md`; doktor `takim` satiri; bekci iscileri kosu/kart ile listeler. Push/PR ve kart `done` (`onayla TASK-x`) ayri adimlardir. | `.state` (kosu, onay, takim.md) **Isci paneli (1.3.1, v15; kosu panosunda [d] butunlestirme ayrintisi):** `start` basarili olunca her isci icin premium panel (stat kartlari: sure, jeton, komut, dosya, test, son olay; kosu panosunda asama ilerleme cubugu + isci/jeton/sure/kontrol/dogrulama/dosya kartlari) (`motor/scripts/takim-izle.ps1`; motor kaydi + `events.jsonl`, yalniz okur) Windows Terminal sekmesinde acilir, motorun ham `watch` sekmesi kapatilir; `izle <id> [TASK ...|pano]` panelleri yeniden acar (`pano` = yalniz kosu panosu: tum isciler, asama cizgisi, SIRADA komutu); ayar `BEYIN_TAKIM_PANEL` `on` (varsayilan) / `motor` / `off`. Acilista acik kosu yoksa sef `Takim modu hazir` ipucunu gorur (1.3.1). AgentChef 1.6.0+ ile takim modu herkese aciktir (bayrak gerekmez); kapatmak icin `AGENTCHEF_TEAM_MODE=off`. 1.5.x motorlarda sarmalayici deneysel bayragi kendi surecinde verir; ortamdaki farkli degere dokunmaz. |
 | `kota [-Esik 80] [-Json]` | **Kota kapisi** (G06, 2026-12-10): yonlendirmeden once Claude kotasini (`motor\scripts\.state\kota.json`, merkez kota karti yazar; 6 saatten eskiyse `ESKI OLCUM`) ve en yeni Codex rollout'undaki `rate_limits` yuzdesini okur. Codex >= esik ise `oneri: claude` (is Claude alan uzmanina, ADR-013); Claude da >= %90 ise `bekle`. Sifirlanma zamani gecmis pencere 0 sayilir. Salt okur, ag cagrisi yok. | - |
-| `kapasite [-Json]` | **Canli es zamanli ajan onerisi** (2026-10-19): bos RAM ve commit esiginden tek formulle (commit esigi asildiysa 0-1, aksi halde (bos RAM - 2 GB) / 1,5 GB, tavan 8). `beyin merkez` kartindaki "N ajana yer var", `beyin bekci` ve AgentChef takim kosusu ayni sayiyi kullanir. Her kaynak olcumu `motor\scripts\.state\kapasite.json` dosyasini tazeler: `{"v":1,"ts","onerilen","tavan","bosRamGB","commitYuzde","neden"}`. Salt olcer, hicbir sureci kapatmaz. |
-| `bekci` | Kaynak bekcisi (tam katman). Commit/RAM yuzdesi, son 14 gunun oturum dosyalari (ajan, proje, kac dakikadir sessiz, Herdr pane), ebeveyni olmus yetim `doktor.ps1` surecleri, Codex MCP birikimi (AgentChef `codex-process-hygiene.mjs --json`; `BEYIN_AGENTCHEF_KOK` altinda once `plugins\agentchef`, sonra `plugins\agentchef-workflows`; ikisi de yoksa ATLANDI) ve yalniz-rapor disk ozeti (Claude transkriptleri, Codex oturumlari, Codex sqlite). **Hicbir sureci kapatmaz**: `taskkill ... /T /F` ve `herdr pane close <pane>` satirlarini panoya kopyalar, karar sende. `-BostaDk n`, `-Json`, `-PanoyaKopyalama` (panoya yazma). Oturum acilisindaki tek satirlik uyari (`[Hafiza] UYARI kaynak:`) ucuz katmandir: esikler `BEYIN_BEKCI_COMMIT` (vars. 85) ve `BEYIN_BEKCI_BOSTA_DK` (vars. 120). |
+| `kapasite [-Json]` | (Sikistirma sonrasi acilis `kapasite.json` dosyasini yenilemez; oturum acilisi yeniler.) **Canli es zamanli ajan onerisi** (2026-10-19): bos RAM ve commit esiginden tek formulle (commit esigi asildiysa ya da bos RAM 4 GB altindaysa 0, aksi halde (bos RAM - 2 GB) / 1,5 GB, tavan 8). `beyin merkez` kartindaki "N ajana yer var", `beyin bekci` ve AgentChef takim kosusu ayni sayiyi kullanir. Her kaynak olcumu `motor\scripts\.state\kapasite.json` dosyasini tazeler: `{"v":1,"ts","onerilen","tavan","bosRamGB","commitYuzde","neden"}`. Salt olcer, hicbir sureci kapatmaz. |
+| `bekci` | Kaynak bekcisi (tam katman). Commit/RAM yuzdesi, son 14 gunun oturum dosyalari (ajan, proje, kac dakikadir sessiz, Herdr pane), ebeveyni olmus yetim `doktor.ps1` surecleri, Codex MCP birikimi (AgentChef `codex-process-hygiene.mjs --json`; `BEYIN_AGENTCHEF_KOK` altinda once `plugins\agentchef`, sonra `plugins\agentchef-workflows`; ikisi de yoksa ATLANDI) ve yalniz-rapor disk ozeti (Claude transkriptleri, Codex oturumlari, Codex sqlite). **Hicbir sureci kapatmaz**: `taskkill ... /T /F` ve `herdr pane close <pane>` satirlarini panoya kopyalar, karar sende. `-BostaDk n`, `-Json`, `-PanoyaKopyalama` (panoya yazma). Oturum acilisindaki tek satirlik uyari (`[Hafiza] UYARI kaynak:`) ucuz katmandir: esikler `BEYIN_BEKCI_COMMIT` (vars. 95) ve `BEYIN_BEKCI_BOSTA_DK` (vars. 120). |
 | `geri-getirme-olc` deney bayraklari | `-Fusion hibrit|rrf5|rrf60`, `-TopK N`, `-SonmeYok` (2026-10-06): varsayilan disi her ayar DENEY sayilir; rapor `.state\geri-getirme-deney.json`, makbuz `OLC_DENEY` (haftalik kapiyi kirletmez). 2026-10-06 olcumu: RRF iyilestirme getirmedi (sonmeyle 0,844, sonmesiz 0,969); varsayilan hibrit kaldi. | Hayir |
 | Devir blogu | Flush ozetinin son bolumu `**Devir:**` (nerede kalindi / siradaki adim / dokunulmayacak dosya). Sikistirma oncesi ve oturum sonu flush'inda aktarim olarak kaydedilir (`kind=devir`); ayni ajanin AYNI projedeki bir sonraki acilisinda bir kez gosterilir ve kapanir; oturum icinde gosterilmez. Ayni oturumun yeni devri eskisini kapatir. | Aktarim kaydi |
 | `pano onayla TASK-x` | **Insan onayi** (2026-10-06): pano kartini `done` yapmak icin gerekir (ayar `BEYIN_PANO_ONAY`, varsayilan `zorunlu`). Iki kanal: (1) sohbete **yalniz onay komutundan olusan bir satir** yaz: `onayla TASK-012` (birden fazla: `onayla TASK-012, TASK-013`); cumle icinde gecen ifade ya da ajan/oturumlar arasi mesaj sayilmaz; (2) etkilesimli terminalde `beyin pano onayla TASK-012` ekrandaki kodu ister (ajan kabugu etkilesimsiz oldugu icin orada reddedilir). Onay 7 gun gecerli ve tek kullanimlik; kayit `motor\scripts\.state\approvals\`. Ayrica pano karti `review` ya da `blocked` durumuna gecince karsi ajana (koordinatore) tek bir **brifing** aktarimi yazilir; kart ilerleyince brifing kendiliginden kapanir. | `.state` (onay kaydi) |
@@ -474,9 +474,9 @@ Ayrinti icin bkz. [7. bolum](#7-ayarlar).
 
 | Komut | Ne yapar | Yazar mi? |
 | --- | --- | --- |
-| `guncelle` (`update`) | Motoru GitHub deposundan tazeler ve ardindan `kur.ps1` + `doktor` kosar. **Notlara dokunmaz.** `-KuruCalisma`, `-Zorla`, `-GeriAl`, `-Json`, `-Depo`, `-Dal`, `-Kaynak <klasor>` (yerel paket). **Cakisma (1.11.0):** elle duzenledigin yonetilen dosya `.statekurulum-manifest.json` ozetinden farkliysa guncelleme hicbir sey yazmaz, dosyalari listeler, cikis 3 (`GUNCELLE_CAKISMA`); `-Zorla` yedekleyip ezer. `-Json` her zaman `cakismalar` tasir. | **Evet** (yalniz motor yuzeyi) |
+| `guncelle` (`update`) | Motoru GitHub deposundan tazeler ve ardindan `kur.ps1` + `doktor` kosar. **Notlara dokunmaz.** `-KuruCalisma`, `-Zorla`, `-GeriAl`, `-Json`, `-Depo`, `-Dal`, `-Kaynak <klasor>` (yerel paket). **Cakisma (1.11.0):** elle duzenledigin yonetilen dosya `.state\kurulum-manifest.json` ozetinden farkliysa guncelleme hicbir sey yazmaz, dosyalari listeler, cikis 3 (`GUNCELLE_CAKISMA`); `-Zorla` yedekleyip ezer. `-Json` her zaman `cakismalar` tasir. | **Evet** (yalniz motor yuzeyi) |
 | `kur` (`install`) | Kurulumu yeniden calistirir. `kur.ps1`'in tum parametrelerini kabul eder. | **Evet** |
-| `yayinla` (`publish`) | Motoru + kurulumu bir GitHub deposuna gonderir. **Notlari gondermez** (izin listesi + sizinti taramasi). Varsayilan kuru; `-Uygula`, `-Gonder`. | Kuru (varsayilan) **Paket (1.11.0):** her yayin `<hedef>-paketbeyin-motor-<surum>.zip` + `.sha256` uretir ve `v<surum>` etiketi koyar; ayni surumun farkli paketi ezilmez, etiket tasinmaz (cikis 3). `-Gonder` sonrasi uzak `main` = yerel HEAD dogrulanir. |
+| `yayinla` (`publish`) | Motoru + kurulumu bir GitHub deposuna gonderir. **Notlari gondermez** (izin listesi + sizinti taramasi). Varsayilan kuru; `-Uygula`, `-Gonder`. | Kuru (varsayilan) **Paket (1.11.0):** her yayin `<hedef>-paket\beyin-motor-<surum>.zip` + `.sha256` uretir ve `v<surum>` etiketi koyar; ayni surumun farkli paketi ezilmez, etiket tasinmaz (cikis 3). `-Gonder` sonrasi uzak `main` = yerel HEAD dogrulanir. |
 | `nerede` (`where`, `bilgi`) | Cozulen vault yolunu, cozum kaynagini, betik sayisini, launcher/sim/ayar dosyalarinin varligini ve motor surumunu basar. Kurulum tanisinin ilk adimi. | Hayir |
 
 ### 5.5 Duzeltme (nadiren gerekir)
@@ -643,9 +643,23 @@ soyler - "ayari degistirdim ama bir sey degismedi" durumunun tanisi budur
 | `BEYIN_MERKEZ_ZEMIN` | Merkez zemini: `osc`, `boya` ya da `kapali`. Ayrinti: 13.4. | `osc` |
 | `BEYIN_PANO_ONAY` | Pano karti `done` icin insan onayi: `zorunlu` ya da `kapali` (eski davranis). | `zorunlu` |
 | `BEYIN_BRIFING_KIME` | Sahipsiz pano kartinin brifingi kime gider (`claude` ya da `codex`). Sahipli kartta karsi ajan secilir. | `claude` |
-| `BEYIN_CLAUDE_TAVAN` | Claude Code acilis baglami toplam tavani, karakter (4000-9800). Claude Code 10.000 karakteri asan kanca ciktisini dosyaya atip modele yalniz ~2 KB onizleme verir ve dosyayi okumasini istemez (resmi belge; 2026-10-05'te 58 KB'lik acilis boyle kayboldu). Codex tavani sabit 7000. Resmi kanca belgesi: https://code.claude.com/docs/en/hooks. | `9500` |
-| `BEYIN_CODEX_TAVAN` | Codex SessionStart/UserPromptSubmit baglam tavani, karakter (4000-7000); 6500 varsayilan yaklasik 2500 tokenlik kanca butcesinin altinda kalacak sekilde secilmistir. Resmi belge: https://learn.chatgpt.com/docs/hooks. | `6500` |
+| `BEYIN_CLAUDE_TAVAN` | Claude Code acilis baglami toplam tavani, karakter (4000-9800). Claude Code 10.000 karakteri asan kanca ciktisini dosyaya atip modele yalniz ~2 KB onizleme verir ve dosyayi okumasini istemez (resmi belge; 2026-10-05'te 58 KB'lik acilis boyle kayboldu). Codex tavani ayridir (`BEYIN_CODEX_TAVAN`). Resmi kanca belgesi: https://code.claude.com/docs/en/hooks. | `9500` |
+| `BEYIN_CODEX_TAVAN` | Yalniz ortam degiskeni (`beyin ayar` listesinde yok). Codex SessionStart/UserPromptSubmit baglam tavani, karakter (4000-7000); 6500 varsayilan yaklasik 2500 tokenlik kanca butcesinin altinda kalacak sekilde secilmistir. Resmi belge: https://learn.chatgpt.com/docs/hooks. | `6500` |
 | `BEYIN_FLUSH_BUTCE` | Gunluk model cagrisi tavani (1-1000). Derleyici rezervi her zaman bunun 10 ustudur. | `200` |
+| `BEYIN_GETIRME_RRF` | Kavram onerisinde siralama yontemi: `0` karma puan, `1` RRF birlestirme (deney). | `0` |
+| `BEYIN_BEKCI_COMMIT` | Kaynak bekcisi: acilista uyari veren bellek (commit) yuzdesi. | `95` |
+| `BEYIN_BEKCI_BOSTA_DK` | Kaynak bekcisi: bir oturumun bosta sayilacagi sure, dakika (10-1440). | `120` |
+| `BEYIN_AGENTCHEF_KOK` | AgentChef klasoru. Bos ise bilinen yerlerde aranir. | (bos) |
+| `BEYIN_PANO_KOORDINATOR` | Sahibi belirtilmeyen pano kartinin koordinatoru. | `leadership_coordinator` |
+| `BEYIN_MERKEZ_ONAY` | Merkez eylem onayi: `tus`, `kod` ya da `kapali`. | `tus` |
+| `BEYIN_MERKEZ_OTO` | Merkez oto-duzeltmesi acilista acik mi: `acik` ya da `kapali`. | `kapali` |
+| `BEYIN_CODEX_JETON_BUTCE` | Codex kanalinda bir isin jeton butcesi. `beyin ayar` listesinde yok; ortam degiskeni ya da `ayar.json`. | `2000000` |
+| `BEYIN_KAVRAM_SOGUMA_SAAT` | Ayni kavram notunun yeniden onerilmesi icin gecmesi gereken saat. `beyin ayar` listesinde yok. | `6` |
+| `BEYIN_INDEKS_TAVAN` | `86-compiled/index.md` icinde kalan en yeni satir sayisi; eskiler `index-arsiv.md`'ye tasinir. `beyin ayar` listesinde yok. | `300` |
+| `BEYIN_DERLE_KANCA` | `her-zaman`: son 24 saatte derleme olsa da kanca derleme baslatabilir. `beyin ayar` listesinde yok. | (bos) |
+| `BEYIN_CONTEXT_PENCERE` | Yalniz ortam degiskeni. Baglam dolulugu uyarisinin hesapladigi pencere, jeton. | `200000` |
+| `BEYIN_AKTAR_ANLIK` | Yalniz ortam degiskeni. `kapali`: aktarimlar arac cagrisi sirasinda teslim edilmez. | (acik) |
+| `BEYIN_TAKIM_PANEL` | Yalniz ortam degiskeni. `on` disindaki deger takim panellerini acmaz. | `on` |
 | `BEYIN_BRAIN_CLI` | `brain-cli.mjs` yolu (istege bagli harici arac). Verilirse `beyin yedek` motorun kendi yedegi yerine onu kullanir; doktor'un `-Derin` sema kontrolu de bunu arar. Yol o an cozulemiyorsa motor bunu **belirsiz** sayar ve zamanlanmis yedek gorevine dokunmaz. | (otomatik arama) |
 | `BEYIN_DEPO` | Motor guncelleme deposu. Motoru fork ettiysen kendi adresini yaz. Hem `beyin guncelle` hem doktor'un `motor guncelligi` satiri bunu okur. Sondaki `/` ve `.git` kirpilir. GitHub disi bir adres **uyari verir ama kabul edilir** (o durumda surum karsilastirmasi yapilamaz, guncelleme yine calisir). Oncelik: `beyin guncelle -Depo <adres>` **>** bu ayar **>** varsayilan. | `https://github.com/ucsahinn/dual-agent-brain` |
 | `BEYIN_VAULT` | Vault yolu. Cozum sirasi: bu deger -> `%USERPROFILE%\.beyin\vault.txt` -> `%USERPROFILE%\Documents\Beyin`. | `%USERPROFILE%\Documents\Beyin` |
@@ -699,9 +713,12 @@ Windows Gorev Zamanlayici'ya `\Beyin\` yolu altinda su gorevleri kaydeder:
 | 03:20 | her gun | `topla-uygula` | Son 3 gunun yetim oturumlarini isler (model gerekir) |
 | 03:40 | Pazar | `yedek` | Tam vault yedegi (bagimliliksiz; her zaman kaydedilir) |
 | 04:00 | her gun | `copcu` | Disk copcusu **raporu** - hicbir sey silmez |
+| 04:10 | her gun | `maliyet` | Jeton/maliyet artimli taramasi (model cagirmaz) |
 | 04:30 | Pazar | `bahcivan` | Kavram/skill/betik kullanim raporu (kuru; hicbir sey arsivlenmez) |
 | 05:00 | Pazar | `denetle` | Kavram notu semantik denetimi (hizli yol; model cagirmaz, butce harcamaz) |
+| 05:10 | Pazar | `kullanim` | Kavram kullanim olcumu ve kullanim sonmesi, 14 gun (model cagirmaz) |
 | 05:20 | Pazar | `geri-getirme-olc` | Geri getirme regresyon kapisi: dondurulmus holdout, vektor/kelime rank-1; dusunce cikis 5 ve doktor kirmizi (model cagirmaz) |
+| 05:30 | Pazar | `skill-aday` | Skill adayi listesi (model cagirmaz) |
 
 Komutlar:
 
@@ -1043,6 +1060,7 @@ beyin guncelle -KuruCalisma
 2. **Depo OZEL (private).** Guncelleme kimlik dogrulamayan bir indirme kullanir,
    yani **ozel depoda calismaz**. Depoyu public yap ya da motoru elle guncelle
    (bkz. [12. bolum](#12-guncelleme), "Elle guncelleme").
+   Varsayilan depo (`ucsahinn/dual-agent-brain`) herkese aciktir; bu neden kendi fork'un icindir.
 
 3. **Dal adi yanlis.** Varsayilan `main`. Deponun dali baska bir adsa:
    `beyin guncelle -Dal <dal>`.
@@ -1105,7 +1123,11 @@ oturumu kapaliyken bile calisirlar.
 
 ## 10. Gizlilik ve guvenlik
 
-Ozel kalmasini istedigin metni `<private>...</private>` icine al. Etiketler
+Ozel kalmasini istedigin metni `<private>...</private>` icine al. Acilis ve kapanisi ayni mesajda
+tut: cok uzun oturumlar parca parca ozetlenir ve bolum iki parcaya yayilirsa sonraki parcada
+korunmaz. Kapatilmamis tek bir `<private>` sozu o parcanin kalanini ozetten dusurur ve bu kisim
+yeniden denenmez; etiketi tartisan oturumlarin ozeti bu yuzden kisa kalabilir. Ozetlendikten
+sonra buyuyen bir gun yeniden derlenince ayni bilgi iki kavram notuna yazilabilir. Etiketler
 buyuk/kucuk harfe duyarsizdir ve cok satirli icerikte calisir. Ic ice veya
 tekrarlanan etiketler tek ozel bolum sayilir; kapanis etiketi eksikse mesajin
 kalaninin tamami cikarilir. Kod bloklarindaki etiketler de uygulanir. Icerik
@@ -1114,6 +1136,8 @@ ozetleme, `beyin al`, sohbet gecmisi ice aktarma veya aktarim kaydindan once
 sayisini kaydeder, metni kaydetmez. Etiket disindaki metin normal gizlilik ve
 sir redaksiyonu kurallarina tabidir.
 
+- **Komut korumasi kazayi azaltir, kararli bir ajani durdurmaz.** Tirnak ya da
+  yonlendirme icindeki `;` ve `&` komutun parcalara ayrilmasini yaniltabilir.
 - **Notlarin makinede kalir.** Vault duz Markdown'dir ve hicbir yere gonderilmez.
   Disariya cikan tek sey ozetleme sirasinda ajan CLI'ina giden metindir - yani
   zaten o ajanla konusurken gonderdigin icerik.
@@ -1336,7 +1360,7 @@ Beyin AgentChef'i kendisi bulur: ev klasoru, Belgeler, Masaustu ve `source\repos
 altinda `agentchef` adli checkout'u arar. Baska bir yerdeyse yerini bir kez soyle:
 
 ```powershell
-beyin ayar BEYIN_AGENTCHEF_KOK D:\yolgentchef
+beyin ayar BEYIN_AGENTCHEF_KOK D:\yol\agentchef
 ```
 
 Kontrol: `beyin takim doctor` - her satir `pass` olmali (`last-run` ilk kosudan

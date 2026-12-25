@@ -197,7 +197,7 @@ try {
         $redId = 'ALT-AJAN-001'
         $red = 'ajan kabugundan alt ajan oturumu (claude -p / codex exec) acilamaz: bu yol insan onayini taklit edebilir. Takim isi icin beyin takim kullan; elle gerekiyorsa kullanici kendisi calistirsin.'
     } elseif ((M $cmdKorunan 'BEYIN_KILL_GUARD') -or
-              ((M $cmdKorunan '[\\/]\.beyin[\\/]+(?:ayar\.json|agentchef-kok\.txt|kill-guard-on\.mjs)') -and ($komutsuz -or -not (Test-KgSaltOkuma $cmd)))) {
+              ((M $cmdKorunan '[\\/]\.beyin[\\/]+(?:ayar\.json|agentchef-kok\.txt|vault\.txt|kill-guard-on\.mjs|beyin-launcher\.ps1)') -and ($komutsuz -or -not (Test-KgSaltOkuma $cmd)))) {
         $redId = 'KORUNAN-AYAR-001'
         $red = 'kill guard ve Beyin kesif/ayar dosyalari ajan komutuyla degistirilemez. Kapatmak ya da ayar degistirmek kullanicinin kararidir (kendi terminalinde: beyin ayar ...).'
     } elseif ((M $cmdKorunan '(?i)\.state[\\/]+approvals|korunan-pid\.json')) {

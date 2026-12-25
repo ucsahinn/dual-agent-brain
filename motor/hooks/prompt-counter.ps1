@@ -71,7 +71,7 @@ $parcalar = New-Object System.Collections.Generic.List[string]
 
 # --- 1) Periyodik protokol hatirlatmasi ---
 if ($st.prompts % 15 -eq 0) {
-    $parcalar.Add("[Hafiza] $($st.prompts). mesaj. Oturumda kalici bir karar veya ogrenme olustuysa: 80-memory/current-context.md ve active-threads.md icin ONIZLEME hazirla, kullanici onaylarsa yaz. Kullanici seni duzelttiyse 80-memory/rules.md'ye kural + neden olarak eklemeyi oner.")
+    $parcalar.Add("[Hafiza] $($st.prompts). mesaj. Oturumda kalici bir karar veya ogrenme olustuysa: 80-memory/current-context.md ve active-threads.md dosyasini guncelle, tek satirla bildir. Ayni duzeltme ikinci kez geldiyse 80-memory/rules.md icin kural + neden ONIZLEMESI oner.")
 }
 
 # --- 1b) B1: baglam doluluk ipucu (Node yolunun PowerShell yedegi; ayni isaret dosyasi, seviye basina bir kez) ---

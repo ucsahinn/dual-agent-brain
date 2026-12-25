@@ -23,7 +23,8 @@ sozlesmeyi bozmaz.
 | `85-daylogs/` | makine | Kanca otomatik yazar. Elle duzenleme. |
 | `86-compiled/` | makine | Gece derleyicisi yazar. Elle duzenleme. |
 | `86-compiled/son-durum.md` | makine | Tamamen **turetilmis**: proje bazinda gruplanmis son oturumlar. Model cagirmaz. Silinebilir — kendini yeniden kurar. |
-| `80-memory/` | kurator | **Once onizleme goster, onay al.** |
+| `80-memory/current-context.md`, `active-threads.md` | kurator | Rutin: sormadan yaz, tek satirla bildir. |
+| `80-memory/` digerleri (`rules.md`, `decisions.md`, `profile.md`) | kurator | **Once onizleme goster, onay al.** |
 | `40-knowledge/`, `60-decisions/`, `30-projects/` | kurator | **Once onizleme goster, onay al.** |
 
 Makine-sahipli bolgeler ham/otomatik uretimdir; kanit degeri tasir ama kanonik
@@ -47,11 +48,10 @@ tasinmasi gerekir.
 Makine `85-daylogs/` ve `86-compiled/` klasorlerini kendi yazar. Sen **iliski
 katmanini** yazarsin:
 
-- Anlamli bir oturumun sonunda `80-memory/current-context.md` icin guncelleme
-  **onizlemesi** hazirla; kullanici onaylarsa yaz.
-- Acik hatlar degistiyse `80-memory/active-threads.md` icin ayni sekilde oner.
-- Kullanici seni duzelttiginde ("bunu boyle yapma", "soyle istiyorum") bunu
-  `80-memory/rules.md` icine **kural + neden** olarak eklemeyi oner.
+- Anlamli bir oturumun sonunda `80-memory/current-context.md`, acik hatlar degistiyse
+  `80-memory/active-threads.md` dosyasini sormadan guncelle ve tek satirla bildir.
+- Kullanicinin duzeltmesini ilk seferde yalniz o ise uygula. Ayni duzeltme ikinci kez
+  gelirse `80-memory/rules.md` icin **kural + neden** onizlemesi oner.
 
 Her anlamli oturum iz birakir: ya bir not, ya bir karar, ya guncellenmis bir dosya.
 
@@ -89,7 +89,7 @@ Her anlamli oturum iz birakir: ya bir not, ya bir karar, ya guncellenmis bir dos
 - Kullanici bir niyet soylerse `beyin niyet` ile kaydetmeyi ONER (cumlesi oldugu gibi).
   Makale/rapor verirse metni yapistirma, `beyin al <yol>` oner. Varsayilan kuru calisan
   komutlarda (`topla`, `kirp`, `ice-aktar`, `guncelle -KuruCalisma`) yazma kullanicinin karari.
-- Komutlar (iki ajanda ayni): `beyin doktor|durum|aktar|ara|niyet|pano|takim|codex|claude|ortak|al|yedek|ayar|guncelle|makbuz|maliyet|kapasite|bekci|merkez|kullanim|topla|gecmis|rapor|ipucu-denetle`.
+- Komutlar iki ajanda aynidir; adlar asagida "Ortak komut rehberi"nde.
   Tam komut: `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.beyin\beyin.ps1" <komut>`.
   Ayrinti ve bayraklar: `kurulum/KILAVUZ.md` (bayrak saymak yerine oraya yonlendir).
 
@@ -97,6 +97,7 @@ Her anlamli oturum iz birakir: ya bir not, ya bir karar, ya guncellenmis bir dos
 
 Parametreler ve yan etkiler için `kurulum/KILAVUZ.md` dosyasına bak. Bu liste yazma, ajan başlatma veya veri gönderme izni vermez.
 
+- **Günlük kullanım** — `beyin doktor`, `beyin durum`, `beyin aktar`, `beyin niyet`, `beyin pano`, `beyin al`, `beyin topla`, `beyin guncelle`
 - **Geçmiş ve kayıtlar** — `beyin ara`, `beyin gecmis`, `beyin canli`, `beyin merkez`, `beyin rapor`, `beyin makbuz`
 - **Kullanım ve kapasite** — `beyin kullanim`, `beyin maliyet`, `beyin maliyet-tara`, `beyin kota`, `beyin kapasite`, `beyin bekci`
 - **Kalite kontrolleri** — `beyin geri-getirme-olc`, `beyin ipucu-denetle`, `beyin denetle`, `beyin geribildirim`, `beyin skill-aday`

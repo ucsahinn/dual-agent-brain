@@ -70,6 +70,15 @@ Describe 'ConvertTo-BeyinKuralOzeti: butun kurallar kisa haliyle girer' {
         }
         It "tavan ${tavan}: neden satirlari ve sablon girmez" { $o | Should Not Match 'GEREKCE|SABLON' }
     }
+    It 'etiketli kural basligi (kural (etiket):) ozete girer, onceki kurala karismaz' {
+        $et = "- **kural:** ILK kural.`n  **neden:** G1`n`n- **kural (2026-12-09, ETIKET):**`n  IKINCI govde.`n  (1) alt madde`n  **neden:** G2`n`n- **kural (kapilar):** UCUNCU kural.`n  **neden:** G3"
+        $o = ConvertTo-BeyinKuralOzeti -Metin $et -Tavan 2400
+        $o | Should Match '3 kural'
+        $o.Contains('- ILK kural.') | Should Be $true
+        $o.Contains('- IKINCI govde. (1) alt madde') | Should Be $true
+        $o.Contains('- UCUNCU kural.') | Should Be $true
+        $o | Should Not Match 'G1|G2|G3'
+    }
     It 'bicim taninmazsa ya da yer yetmezse metin aynen doner (eski kirpma calisir)' {
         (ConvertTo-BeyinKuralOzeti -Metin $uzun -Tavan 100) | Should Be $uzun
         (ConvertTo-BeyinKuralOzeti -Metin $metin -Tavan 500) | Should Be $metin
@@ -935,6 +944,53 @@ Describe 'derleyici deneme sayaci ve kopuk baslatma (2026-11-07)' {
         $iSay   = $src.IndexOf('if (-not $altyapi) { Add-BeyinCompileAttempt')
         $iCagri | Should BeGreaterThan 0
         $iSay | Should BeGreaterThan $iCagri
+    }
+    It 'parcali islenen gun ilerledikce deneme tavanina carpmaz; ilerlemeyen gun carpar' {
+        $tv = Join-Path $TestDrive 'ilerleme'
+        $tp = @{ Daylogs = (Join-Path $tv 'log'); ScrState = (Join-Path $tv 'st') }
+        New-Item -ItemType Directory -Force $tp.Daylogs, $tp.ScrState | Out-Null
+        foreach ($g in '2026-01-01.md', '2026-01-02.md') { [IO.File]::WriteAllText((Join-Path $tp.Daylogs $g), 'x') }
+        foreach ($i in 1..5) {
+            Add-BeyinCompileAttempt -Paths $tp -Names @('2026-01-01.md', '2026-01-02.md')
+            Reset-BeyinCompileAttempt -Paths $tp -Names @('2026-01-01.md')
+        }
+        $bekleyen = @(Get-BeyinPendingDaylogs -Paths $tp | Select-Object -ExpandProperty Name)
+        ($bekleyen -contains '2026-01-01.md') | Should Be $true
+        ($bekleyen -contains '2026-01-02.md') | Should Be $false
+        Add-BeyinSeenDaylogs -Paths $tp -Names @('2026-01-01.md')
+        Reset-BeyinCompileAttempt -Paths $tp -Names @('2026-01-01.md')
+        (Get-BeyinSeenDetail -Paths $tp)['2026-01-01.md'].State | Should Be 'final'
+        # ilk satir 'ilerledi' olsa da durum 'partial'dir ve sonraki gercek hatalar tam sayilir
+        Reset-BeyinCompileAttempt -Paths $tp -Names @('2026-01-03.md')
+        (Get-BeyinSeenDetail -Paths $tp)['2026-01-03.md'].State | Should Be 'partial'
+        foreach ($i in 1..3) { Add-BeyinCompileAttempt -Paths $tp -Names @('2026-01-03.md') }
+        (Get-BeyinSeenDetail -Paths $tp)['2026-01-03.md'].Attempts | Should Be 3
+        $cs = [IO.File]::ReadAllText((Join-Path $vault 'motor\scripts\compile.ps1'))
+        $cs.IndexOf('Reset-BeyinCompileAttempt -Paths $p') | Should BeGreaterThan $cs.IndexOf('Write-BeyinText -Path $script:CompileAralikDosya')
+        [IO.File]::ReadAllText((Join-Path $vault 'motor\scripts\compile.ps1')) | Should Match 'Reset-BeyinCompileAttempt -Paths \$p -Names @\(\$script:CompileAralikIlerle\.Keys\)'
+    }
+    It 'korpusa sigmayan gun okunmus sayilmaz (PS 5.1 List[object] sarma tuzagi)' {
+        $src = [IO.File]::ReadAllText((Join-Path $vault 'motor\scripts\compile.ps1'))
+        $satir = [regex]::Match($src, '(?m)^\$logs = .*korpusaGiren.*$').Value.Trim()
+        $satir | Should Not BeNullOrEmpty
+        $korpusaGiren = New-Object System.Collections.Generic.List[object]
+        $korpusaGiren.Add((Get-Item -LiteralPath $here))
+        $logs = @(1, 2, 3)
+        . ([scriptblock]::Create($satir))
+        @($logs).Count | Should Be 1
+    }
+    It 'motor betikleri New-Object List[object] degiskenini @() ile sarmaz' {
+        $kotu = @()
+        foreach ($f in Get-ChildItem -LiteralPath (Join-Path $vault 'motor\scripts'), (Join-Path $vault 'motor\hooks') -Filter '*.ps1' -File | Where-Object { $_.Name -notlike '*.Tests.ps1' }) {
+            $kod = [regex]::Replace([IO.File]::ReadAllText($f.FullName), '(?m)^\s*#.*$', '')
+            foreach ($m in [regex]::Matches($kod, '\$((?:script:)?\w+)\s*=\s*New-Object System\.Collections\.Generic\.List\[object\]')) {
+                $ad = $m.Groups[1].Value
+                if ($kod -match ('(?<!\+ )@\(\$' + [regex]::Escape($ad) + '\)')) { $kotu += "$($f.Name):$ad" }
+            }
+        }
+        # compile.ps1:bekleyen iki ayri kapsamda ayni ad; sarilan sey List degil, dizi
+        $kotu = @($kotu | Where-Object { $_ -ne 'compile.ps1:bekleyen' })
+        (@($kotu | Select-Object -Unique) -join ', ') | Should Be ''
     }
     It 'uc kanca derleyiciyi kopuk baslatir' {
         foreach ($k in 'session-start.ps1','session-end.ps1','pre-compact.ps1') {

@@ -109,7 +109,7 @@ $makbuz = @(Read-BeyinMakbuz -Paths $p -Gun 2 | Sort-Object ts -Descending | Sel
 })
 
 if ($Json) {
-    [pscustomobject]@{ zaman = $simdi.ToString('o', $inv); oturumlar = @($oturumlar); kuyruk = @($kuyruk); calisan = @($calisan); butce = $butce; niyet = $niyet; makbuz = $makbuz } |
+    [pscustomobject]@{ zaman = $simdi.ToString('o', $inv); oturumlar = $oturumlar.ToArray(); kuyruk = $kuyruk.ToArray(); calisan = $calisan.ToArray(); butce = $butce; niyet = $niyet; makbuz = $makbuz } |
         ConvertTo-Json -Depth 6
     exit 0
 }

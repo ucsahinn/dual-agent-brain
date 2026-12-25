@@ -294,6 +294,7 @@ function Update-CompileKavramNotu {
         [string]$Material,
         [string]$Today,
         [string[]]$DaylogDays = @(),  # bu malzemeyi ureten gunler: baslikta ve idempotence anahtarinda
+        [string]$KaynakIz = '',       # okunan korpusun kisa ozeti: ayni gunun YENI araligi/eki ayni kaynak sayilmaz
         [hashtable]$SlugSet = $null,  # normallestirilmis slug -> gercek dosya adi (ikiz cozumu)
         [string[]]$SourceRefs = @(),
         [string]$Ozet = '',
@@ -410,6 +411,7 @@ function Update-CompileKavramNotu {
     # soyler hem de asagidaki KAYNAK DUZEYINDE idempotence anahtaridir.
     $gunler = @(@($DaylogDays) | Where-Object { $_ })
     $gunAnahtar = ($gunler -join ', ')
+    if ($gunAnahtar -and $KaynakIz) { $gunAnahtar += "; iz $KaynakIz" }
     $bas = "## Guncelleme $Today"
     if ($gunler.Count -gt 0) { $bas += " (kaynak: $gunAnahtar)" }
 
@@ -511,6 +513,7 @@ function Invoke-CompileCiktiUygula {
     $updated    = New-Object System.Collections.Generic.List[object]
     $skipped    = New-Object System.Collections.Generic.List[string]
     $reddedilen = New-Object System.Collections.Generic.List[string]
+    $yazimHatasi = 0
     $yakinKorpus = $null
 
     $mevcutAd = @($ExistingNames)
@@ -620,6 +623,7 @@ function Invoke-CompileCiktiUygula {
             # 'Korunan (mevcut, ezilmedi)' satirinda var olmayan bir not
             # listeleniyor ve engine.log'daki 'korundu' sayisi sisiyordu.
             Write-BeyinLog -Vault $Vault -Message "compile: yeni kavram yazilamadi ($name): $($y.Reason)"
+            $yazimHatasi++
             $reddedilen.Add($name)
             continue
         }
@@ -683,7 +687,7 @@ function Invoke-CompileCiktiUygula {
         }
         $mal = Repair-CompileLinkler -Text ([string]$g.Material) -ExistingNames $mevcutAd
         $u = Update-CompileKavramNotu -Paths $Paths -ConceptDir $ConceptDir -Name ([string]$g.Name) `
-                 -Material $mal -Today $Today -DaylogDays $gunListesi -SlugSet $slugSet `
+                 -Material $mal -Today $Today -DaylogDays $gunListesi -KaynakIz ([string]$script:CompileKaynakIz) -SlugSet $slugSet `
                  -SourceRefs $refDizi -Ozet ([string]$g.Ozet)
 
         if ($u.Ok) {
@@ -721,6 +725,7 @@ function Invoke-CompileCiktiUygula {
             Write-BeyinLog -Vault $Vault -Message "compile: guncelleme atlandi, mevcut not korundu: $($u.Name) - $($u.Reason)"
             $skipped.Add([string]$u.Name)
         } else {
+            if ($u.Kod -in @('YAZILAMADI', 'OKUNAMADI')) { $yazimHatasi++ }
             Write-BeyinLog -Vault $Vault -Message "compile: guncelleme uygulanmadi, mevcut not korundu ($($u.Name)): $($u.Reason)"
             $skipped.Add([string]$u.Name)
         }
@@ -731,6 +736,7 @@ function Invoke-CompileCiktiUygula {
         Updated  = @($updated.ToArray())
         Skipped  = @($skipped.ToArray())
         Rejected = @($reddedilen.ToArray())
+        YazimHatasi = $yazimHatasi
     }
 }
 
@@ -761,23 +767,18 @@ if ($Force) {
     $bekleyen = @(Get-BeyinPendingDaylogs -Paths $p)
     $bekleyenAd = @{}
     foreach ($b in $bekleyen) { $bekleyenAd[$b.Name] = $true }
-    $gorulen = Get-BeyinSeenMap -Paths $p
+    $gorulen = Get-BeyinSeenDetail -Paths $p
     $takili = @(Get-ChildItem -LiteralPath $p.Daylogs -Filter '*.md' -File -ErrorAction SilentlyContinue |
                 Where-Object {
-                    # DUZELTME (2026-09-10, bagimsiz denetim): burada
-                    # '$gorulen[$_.Name].State' yaziyordu. Get-BeyinSeenMap
-                    # ad -> DURUM DIZESI dondurur ('final' / 'attempt'),
-                    # nesne degil. Bir dizede .State okumak $null verir ve
-                    # '$null -ne "final"' HER ZAMAN dogrudur.
-                    #
-                    # Sonuc: -Force yalnizca 'deneme tavanina carpmis' gunleri
+                    # DUZELTME (2026-09-10, bagimsiz denetim): durum yanlis okununca
+                    # -Force yalnizca 'deneme tavanina carpmis' gunleri
                     # degil, TAM OLARAK DERLENMIS her gunu de topluyordu. Yani
                     # 'beyin derle-zorla' her seyi bastan derliyor, gunluk
                     # butceyi yakiyor ve ayni derslerden yinelenen kavram notu
                     # uretiyordu - '-Force her seyi bastan derlemez' diye
                     # belgelenmis davranisin tam tersi.
                     $_.Name -cmatch '^\d{4}-\d{2}-\d{2}\.md$' -and -not $bekleyenAd.ContainsKey($_.Name) -and
-                    $gorulen.ContainsKey($_.Name) -and $gorulen[$_.Name] -ne 'final'
+                    (Test-BeyinGunTakili -Detay $gorulen[$_.Name] -Uzunluk $_.Length)
                 })
     $logs = @(@($bekleyen) + @($takili) | Sort-Object Name -Unique)
     Write-BeyinLog -Vault $Vault -Message "compile -Force: $($bekleyen.Count) bekleyen + $($takili.Count) deneme-tavanina-carpmis gun"
@@ -845,15 +846,21 @@ function Complete-CompileGunleri {
     # Basarili kosu: araligi bitmemis gunler isaretlenmez, ofsetleri ilerler; digerleri isaretlenir.
     param([object[]]$Gunler)
     $tamam = @($Gunler | Where-Object { -not $script:CompileAralikIlerle.ContainsKey($_.Name) } | Select-Object -ExpandProperty Name)
-    if ($tamam.Count) { Add-BeyinSeenDaylogs -Paths $p -Names $tamam }
+    if ($tamam.Count) { Add-BeyinSeenDaylogs -Paths $p -Names $tamam -Boylar $script:CompileOkunanBoy }
     $yeni = @{}
     foreach ($k in $script:CompileAralik.Keys) { if ($tamam -notcontains $k) { $yeni[$k] = $script:CompileAralik[$k] } }
     foreach ($k in $script:CompileAralikIlerle.Keys) { $yeni[$k] = $script:CompileAralikIlerle[$k] }
-    try { Write-BeyinText -Path $script:CompileAralikDosya -Text ($yeni | ConvertTo-Json -Compress -Depth 3) } catch { }
+    # Sayac yalniz ilerleme diske YAZILDIKTAN sonra sifirlanir; yoksa ayni aralik tavansiz yinelenirdi.
+    try {
+        Write-BeyinText -Path $script:CompileAralikDosya -Text ($yeni | ConvertTo-Json -Compress -Depth 3)
+        if ($script:CompileAralikIlerle.Count) { Reset-BeyinCompileAttempt -Paths $p -Names @($script:CompileAralikIlerle.Keys) }
+    } catch { Write-BeyinLog -Vault $Vault -Message "compile: aralik kaydi yazilamadi, deneme sayaci sifirlanmadi: $($_.Exception.Message)" }
 }$corpus = ''
 $korpusaGiren = New-Object System.Collections.Generic.List[object]
 $sigmayan = New-Object System.Collections.Generic.List[string]
+$script:CompileOkunanBoy = @{}
 foreach ($l in $logs) {
+    try { $script:CompileOkunanBoy[$l.Name] = [long](Get-Item -LiteralPath $l.FullName -ErrorAction Stop).Length } catch { }
     # G12: guven: dusuk bloklar kalici hafizaya TERFI ETMEZ; karantinaya (trust: unreviewed) gider, korpustan cikar.
     $gunMetni = Get-Content -LiteralPath $l.FullName -Raw -Encoding UTF8
     if (Get-Command Move-BeyinGuvensizBloklarKarantina -ErrorAction SilentlyContinue) {
@@ -892,11 +899,15 @@ if ($sigmayan.Count -gt 0) {
     # isaretlenmedigi icin bir sonraki derlemede sira onlarda.
     Write-BeyinLog -Vault $Vault -Message "compile: korpus tavani doldu, bu derlemeye girmeyen gun: $($sigmayan -join ', ')"
 }
-$logs = @($korpusaGiren)
+# PS 5.1: New-Object ile acilan List[object] '@($liste)' icinde ArgumentException atar, atama
+# yapilmaz ve $logs SECILEN tum gunlerde kalir; sigmayan gunler okunmadan 'final' oluyordu (2026-12-25).
+$logs = $korpusaGiren.ToArray()
 
 # SINIR KACISI (2026-09-16): gunluk log icindeki '<<<'/'>>>' istemin LOGLAR sinirini
 # taklit edemesin (flush'taki TRANSKRIPT sinirlariyla ayni onlem).
 $corpus = $corpus.Replace('<<<', '<< <').Replace('>>>', '>> >')
+$izSha = [Security.Cryptography.SHA256]::Create()
+try { $script:CompileKaynakIz = ([BitConverter]::ToString($izSha.ComputeHash([Text.Encoding]::UTF8.GetBytes($corpus))) -replace '-', '').Substring(0, 8).ToLowerInvariant() } finally { $izSha.Dispose() }
 if ($corpus.Trim().Length -lt 200) {
     # Bos/neredeyse bos loglar: modele gitmeye gerek yok, ama gunleri de
     # 'derlendi' isaretleme - icerik sonra gelebilir.
@@ -1075,7 +1086,7 @@ $corpus
         # flush.ps1 ile ayni sebep: stderr bos olabilir, mesaj stdout'ta olur.
         if ($altyapi) { $errKisa += ' - altyapi hatasi, deneme SAYILMADI' }
         # KOTA/KIMLIK: cagri hizmet almadi, derleyici butcesini iade et (Faz 5D).
-        if ($errKisa -and (Test-BeyinMatch -Text $errKisa -Pattern 'KOTA/LIMIT|KIMLIK')) { Restore-BeyinBudget -Paths $p; $script:mkBudget = 0 }
+        if ($altyapi) { Restore-BeyinBudget -Paths $p; $script:mkBudget = 0 }
         if ($errKisa -and (Test-BeyinMatch -Text $errKisa -Pattern 'KOTA/LIMIT')) {
             $lr = Get-BeyinLimitReset -Text (([string]$res.Err) + ' ' + ([string]$res.Out))
             if (Set-BeyinLimitErtele -Paths $p -Until $lr.Until -Kaynak $lr.Kaynak -Backend ([string]$res.Backend) -Ornek $errKisa) {
@@ -1312,7 +1323,11 @@ Her derleme calismasi buraya bir blok ekler. Denetim izidir.
     # kavram notuna GIRMEDEN kapaniyordu; bu betigin kendi doktrinine aykiri.
     # 'korundu' SAYILIR: idempotent bir atlama gercekten 'yeni bir sey yok'
     # demektir, o gun islenmistir.
-    if ($written.Count -gt 0 -or $updated.Count -gt 0 -or $skipped.Count -gt 0) {
+    if ([int]$uygula.YazimHatasi -gt 0) {
+        # Kilitli/okunamayan not: malzeme hicbir yere girmedi. Yazilabilenler iz ile taninir, yinelenmez;
+        # yeniden deneme Add-BeyinCompileAttempt tavaniyla sinirlidir.
+        Write-BeyinLog -Vault $Vault -Message "compile: $($uygula.YazimHatasi) not yazilamadi, gunler isaretlenMEDI - yeniden denenir"
+    } elseif ($written.Count -gt 0 -or $updated.Count -gt 0 -or $skipped.Count -gt 0) {
         Complete-CompileGunleri -Gunler @($logs)
     } else {
         Write-BeyinLog -Vault $Vault -Message "compile: uretilen her blok reddedildi ($($reddedilen.Count)), gunler isaretlenMEDI - sonraki gece yeniden denenir"

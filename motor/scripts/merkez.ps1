@@ -1389,7 +1389,7 @@ function IlkSoruna {
 }
 function IlkSoruBul {
     # oncelik (2026-11-30): hata teshisi > engelli ajan > onay > inceleme ajan > uyari teshisi
-    $s = @($script:secilebilir)
+    $s = $script:secilebilir.ToArray()   # PS 5.1: @($List[object]) ArgumentException atar
     # dis @(): ogeler hashtable; sarmazsa .Count anahtar sayisi, [0] $null olur (inceleme 2026-11-30)
     $h = @(@(
         @($s | Where-Object { $_.Tur -eq 'teshis' -and $_.Nesne.Seviye -eq 'err' })

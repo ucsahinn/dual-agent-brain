@@ -1502,9 +1502,9 @@ function Start-BeyinEmbedWarmup {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $curl
         $psi.Arguments = '-s -m 180 -o NUL -H "Content-Type: application/json" -d "@' + $govde + '" "' + $script:BeyinOllamaUrl + '/api/embed"'
-        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-        $psi.EnvironmentVariables['BEYIN_CHILD'] = '1'
-        $psi.EnvironmentVariables['AGENTCHEF_ROUTING_HINT'] = 'off'   # AgentChef yonlendirme satiri motorun kendi model cagrilarinda gereksiz
+        # UseShellExecute = $true ZORUNLU: false iken curl kancanin stdout borusunu miras alir ve
+        # Claude Code model yuklenene kadar (3-10 sn) kancayi bitmis saymaz (2026-12-25).
+        $psi.UseShellExecute = $true; $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
         [void][System.Diagnostics.Process]::Start($psi)
     } catch { }
 }

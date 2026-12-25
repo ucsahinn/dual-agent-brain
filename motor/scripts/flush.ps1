@@ -195,6 +195,7 @@ try {
     if (($kucMark.ByteOffset -gt 0 -and $kucLen -lt $kucMark.ByteOffset) -or ($kucMark.Lines -gt 0 -and $kucMark.LastSize -gt 0 -and $kucLen -lt $kucMark.LastSize)) {
         Write-BeyinLog -Vault $Vault -Message "flush: transkript kuculmus (isaret satir=$($kucMark.Lines)/bayt=$($kucMark.ByteOffset) > boyut $kucLen), isaret sifirlandi, bastan okunuyor -> $(Split-Path -Leaf $TranscriptPath)"
         Set-BeyinByteMark -Paths $p -TranscriptPath $TranscriptPath -Offset 0 -Size 0
+        $mark = 0   # okuma bu degiskeni kullanir; eski deger kalirsa yeni dosyanin basi atlanir
     }
 } catch { }
 # DEGISMEMIS DOSYA ON KONTROLU (1.10.7): isaretin islenmis bayti (lastSize) dosya boyuna esitse
@@ -494,7 +495,7 @@ FLUSH_BOS
         # ZAMAN ASIMI + bos cikti (2026-12-13): cagri hizmet uretmedi, butce iade
         # (207 zaman asimi butceyi bosa yakiyordu).
         $zaBos = ($res.ExitCode -eq -2 -and $null -ne $res.PartialChars -and $res.PartialChars -eq 0)
-        if ($zaBos -or ($errKisa -and (Test-BeyinMatch -Text $errKisa -Pattern 'KOTA/LIMIT|KIMLIK'))) {
+        if ($zaBos -or ($errKisa -and (Test-BeyinCompileAltyapi -Detay $errKisa))) {   # ag kesintisi de hizmet almadi
             Restore-BeyinBudget -Paths $p
             $script:mkBudget = 0
         }
@@ -506,8 +507,9 @@ FLUSH_BOS
             }
         }
         # Tekrar firtinasi kapagi: ayni is 3 basarisizliktan sonra kuyruktan duser.
+        # Ag/kota/kimlik hatasi isin iceriginden bagimsizdir, tavana sayilmaz.
         $durum = 'is kuyruga alindi'
-        if (-not (Add-FlushQueue -Sonuc -MaxDeneme $(if ($errKisa -and (Test-BeyinMatch -Text $errKisa -Pattern 'KOTA/LIMIT|KIMLIK')) { 0 } else { 3 }))) {
+        if (-not (Add-FlushQueue -Sonuc -MaxDeneme $(if ($errKisa -and (Test-BeyinCompileAltyapi -Detay $errKisa)) { 0 } else { 3 }))) {
             $durum = 'deneme tavani, is yeniden kuyruga alinmadi'
         }
         Stop-Flush -Code "FLUSH_HATA_$($res.Reason)" `

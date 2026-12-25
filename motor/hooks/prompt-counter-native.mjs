@@ -9,7 +9,7 @@ function mtimeTicks(file) {
   const stat = fs.statSync(file, { bigint: true });
   return 621355968000000000n + stat.mtimeNs / 100n;
 }
-export const REMINDER = n => `[Hafiza] ${n}. mesaj. Oturumda kalici bir karar veya ogrenme olustuysa: 80-memory/current-context.md ve active-threads.md icin ONIZLEME hazirla, kullanici onaylarsa yaz. Kullanici seni duzelttiyse 80-memory/rules.md'ye kural + neden olarak eklemeyi oner.`;
+export const REMINDER = n => `[Hafiza] ${n}. mesaj. Oturumda kalici bir karar veya ogrenme olustuysa: 80-memory/current-context.md ve active-threads.md dosyasini guncelle, tek satirla bildir. Ayni duzeltme ikinci kez geldiyse 80-memory/rules.md icin kural + neden ONIZLEMESI oner.`;
 export function terms(s) {
   const words = String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(/\s+/u);
   const out = new Set();

@@ -721,7 +721,7 @@ Add-Row 'derleme kuyrugu' ($pending.Count -le 7) `
 # DENEME TAVANI - tavana carpip 'final' sayilan gunler SESSIZ kalmamali:
 # o gunun icerigi bir daha derlemeye girmeyecek, kullanici bilmeli.
 $sd = Get-BeyinSeenDetail -Paths $p
-$tavanaCarpan = @($sd.GetEnumerator() | Where-Object { $_.Value.State -ne 'final' -and $_.Value.Attempts -ge $script:BeyinMaxCompileAttempts } |
+$tavanaCarpan = @($sd.GetEnumerator() | Where-Object { $_.Value.Attempts -ge $script:BeyinMaxCompileAttempts } |
                   ForEach-Object { "$($_.Key) ($($_.Value.Attempts)x)" })
 Add-Row 'derleme deneme tavani' ($tavanaCarpan.Count -eq 0) `
     "$($tavanaCarpan.Count) gun tavana carpti$(if ($tavanaCarpan.Count) { ': ' + ($tavanaCarpan -join ', ') })" `
@@ -1370,7 +1370,7 @@ if (Test-Path -LiteralPath $ctxFile) {
 }
 Add-Row 'kuratorlu katman' ($geride -le 40) `
     "current-context.md guncellemesinden beri $geride oturum blogu yazildi" `
-    '80-memory/current-context.md ve active-threads.md icin ONIZLEME hazirla; 86-compiled kavramlarindan kalici olanlari 40-knowledge altina tasi'
+    '80-memory/current-context.md ve active-threads.md dosyasini guncelle; 86-compiled kavramlarindan kalici olanlari 40-knowledge altina tasi'
 
 # Kuratorlu metindeki motor surumu ile gercek surum ayni mi? current-context
 # her oturumda enjekte edildigi icin bayat surum modele guvenle yanlis cevap

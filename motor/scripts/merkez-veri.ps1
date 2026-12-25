@@ -354,11 +354,12 @@ function Get-MerkezDerlemeTavani([string]$Dosya, [int]$Tavan = 3) {
     if (-not $Dosya -or -not (Test-Path -LiteralPath $Dosya)) { return @() }
     foreach ($s in @(Get-Content -LiteralPath $Dosya -Encoding UTF8 -ErrorAction SilentlyContinue)) {
         if (-not $s) { continue }; $p = $s.Split('|'); $ad = $p[0].Trim(); if (-not $ad) { continue }
-        $d = $(if ($p.Count -gt 1) { $p[1].Trim() } else { 'final' }); $n = 0; if ($p.Count -gt 2) { [void][int]::TryParse($p[2].Trim(), [ref]$n) }
-        if ($m.ContainsKey($ad)) { if ($m[$ad].D -eq 'final' -and $d -ne 'final') { continue }; if ($n -lt $m[$ad].N) { $n = $m[$ad].N } }
-        $m[$ad] = @{ D = $d; N = $n }
+        $d = $(if ($p.Count -gt 1) { $p[1].Trim() } else { 'final' }); $n = 0; if ($p.Count -gt 2) { [void][int]::TryParse($p[2].Trim(), [ref]$n) }; $by = $(if ($p.Count -gt 3) { $p[3].Trim() } else { '0' })
+        if ($m.ContainsKey($ad)) { if ($m[$ad].D -eq 'final' -and $d -ne 'final') { if ($d -eq 'ilerledi') { $m[$ad].N = 0 }; continue }; if ($d -eq 'partial' -and $n -lt $m[$ad].N) { $n = $m[$ad].N } }
+        if ($d -eq 'final') { $e = $m[$ad]; $n = $(if ($e -and $e.D -eq 'final' -and $e.B -eq $by) { [math]::Max($n, $e.N) } else { 0 }) }   # lib.ps1 Get-BeyinSeenDetail ile ayni kural
+        $m[$ad] = @{ D = $d; N = $n; B = $by }
     }
-    return @($m.Keys | Where-Object { $m[$_].D -ne 'final' -and $m[$_].N -ge $Tavan } | Sort-Object | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    return @($m.Keys | Where-Object { $m[$_].N -ge $Tavan } | Sort-Object | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
 }
 function Get-MerkezTavanTeshis($Gunler) {
     $g = @($Gunler | Where-Object { $_ }); if (-not $g.Count) { return $null }

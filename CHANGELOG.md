@@ -21,6 +21,19 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.5 - 2026-12-25 - veri kaybi, gizlilik ve hiz duzeltmeleri
+
+- Cok uzun gunlerin gunlugu yarida kalmaz: islenen her bolum deneme sayacini sifirlar, sonradan buyuyen gun yeniden derlenir. Tavana takilan gunu `beyin derle-zorla` geri alir.
+- Bekleyen oturum ozeti, ozetleyici yarida kapanirsa kaybolmaz; en cok 5 kez yeniden baslatilir.
+- Uzun mesajlarin yalniz basi degil sonu da ozete girer. `<private>` bolumler ve sirlar kesimden once temizlenir; kisa mesajlardaki `<private>` metni kural adaylarina da yazilmaz.
+- Ag kesintisinde yapilamayan cagri gunluk butceden dusmez.
+- Sikistirma sonrasi acilis kancasi daha az is yapar: atilacak bloklar hic hesaplanmaz.
+- Koruma: SSH anahtariyla baglanmak (yaygin yazimlar: `ssh -i <yol>`, `scp -i <yol>`, `rsync -e "ssh -i <yol>"`) artik gizli dosya okuma sayilmaz; bitisik `-i<yol>` ve `-o IdentityFile=` hala engelli; anahtari okumak ya da kopyalamak engelli kalir. `vault.txt` ve `beyin-launcher.ps1` kabuktan da degistirilemez.
+- `beyin` komutu belgelenmis ama reddedilen bayraklari kabul eder: `aktar -elenen/-yarim/-dosya/-teslimtoken/-stdin`, `guncelle -kaynak`, `kur -killguard`.
+- Kilavuz: eksik 14 ayar tabloya eklendi, kalan riskler yazildi.
+- Basarisiz gece derlemesi gun ici yedek derlemeyi artik 24 saat susturmaz.
+- Ayni dakikada yazilan kayitlar proje ozetinde yazilma sirasini korur.
+
 ## 1.16.4 - 2026-12-19 - hesap durumu ve kota hata sayilmaz
 
 - Abonelik/odeme uyarisi ("payment is past due" gibi) artik motor arizasi sayilmaz; giris sorunu gibi ele alinir, butce iade edilir, `beyin doktor` kirmizi vermez.

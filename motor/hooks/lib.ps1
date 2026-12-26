@@ -1877,6 +1877,24 @@ function Get-BeyinMark {
     return $r
 }
 
+# Yeniden denenen hata turleri: 3 denemeden sonra is birakilir. TEK LISTE (deneme kaydi, kuyruk drenaji, doktor).
+$script:BeyinYenidenDenenir = @('istisna', 'redaksiyon-hatasi', 'bayt-gecis-hatasi', 'model-hatasi', 'ozet-bicimi')
+
+function Get-BeyinVazgecilen {
+    # Uc denemede ozetlenemeyip birakilan oturumlar. Onceki parcasi ozetlenmis (lines>0) oturumun
+    # SONRAKI parcasi da burada gorunur; doktor eskiden 'lines>0 = islenmis' deyip atliyordu.
+    param([hashtable]$Paths, [int]$Gun = 30)
+    $r = New-Object System.Collections.Generic.List[object]
+    $sinir = (Get-Date).AddDays(-$Gun)
+    foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Marks -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+        if ($f.LastWriteTime -lt $sinir) { continue }
+        try { $m = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { continue }
+        if (-not $m -or [int]$m.skips -lt 3 -or [string]$m.reason -notin $script:BeyinYenidenDenenir) { continue }
+        $r.Add([pscustomobject]@{ Yol = [string]$m.path; Sebep = [string]$m.reason; Deneme = [int]$m.skips; Ts = $f.LastWriteTime; Diskte = [bool]($m.path -and (Test-Path -LiteralPath ([string]$m.path))) })
+    }
+    return $r.ToArray()
+}
+
 function Set-BeyinAttempt {
     # Basarisiz/atlanmis bir denemeyi kaydeder. Watermark'a (lines) DOKUNMAZ.
     param([hashtable]$Paths, [string]$TranscriptPath, [string]$Reason, [ref]$KaydedilenDeneme)
@@ -1931,7 +1949,7 @@ function Set-BeyinAttempt {
         $f = Join-Path $Paths.Marks ((Get-BeyinKey -Text $TranscriptPath) + '.json')
         $skips = $cur.Skips + 1
         # Ayni veri icin hata turu degisse de tek deneme tavani uygula.
-        $retryReasons = @('istisna', 'redaksiyon-hatasi', 'bayt-gecis-hatasi', 'model-hatasi', 'ozet-bicimi')
+        $retryReasons = $script:BeyinYenidenDenenir
         if ($Reason -in $retryReasons -and ($cur.Reason -notin $retryReasons -or $cur.AttemptSize -ne $attemptSize)) { $skips = 1 }
         $json = @{
             v = 2; lines = $cur.Lines; path = $TranscriptPath
@@ -2601,6 +2619,7 @@ function Add-BeyinQueue {
             if ($deneme -le 0) { $neden = 'deneme-kaydi'; throw $neden }
             if ($deneme -ge $MaxDeneme) {
                 if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop }
+                Remove-Item -LiteralPath "$f.baslatma" -Force -ErrorAction SilentlyContinue
                 if ($null -ne $TavanaUlasti) { $TavanaUlasti.Value = $true }
                 return $false
             }
@@ -2625,22 +2644,42 @@ function Get-BeyinQueue {
     if (-not (Test-Path -LiteralPath $Paths.Queue)) { return @() }
     $items = New-Object System.Collections.Generic.List[object]
     foreach ($f in @(Get-ChildItem -LiteralPath $Paths.Queue -Filter '*.json' -File -ErrorAction SilentlyContinue |
-                     Sort-Object LastWriteTime | Select-Object -First $Max)) {
+                     Sort-Object LastWriteTime)) {
+        if ($items.Count -ge $Max) { break }
+        # Okunamayan kayit SILINMEZ: gecici kilitte yerinde kalir, bozuksa '.bozuk' adiyla saklanir. Ikisi de siradakileri tikamaz.
+        try { $ham = [System.IO.File]::ReadAllText($f.FullName) } catch {
+            # Surekli kilitli kayit her acilista makbuz yazmasin: ayni kayit icin gunde bir.
+            if (-not @(Read-BeyinMakbuz -Paths $Paths -Gun 1 | Where-Object { $_.outcome -eq 'KUYRUK_HATA' -and $_.key -eq $f.BaseName }).Count) {
+                Write-BeyinMakbuz -Paths $Paths -Script 'kuyruk' -Outcome 'KUYRUK_HATA' -Key $f.BaseName -Note 'okunamadi, kuyrukta kaldi'
+            }
+            continue
+        }
         try {
-            $o = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            $o = $ham | ConvertFrom-Json
+            if (-not $o -or [string]::IsNullOrWhiteSpace([string]$o.transcript)) { throw 'transcript alani yok' }
             # v1 kuyruk dosyalarinda 'agent' alani yok -> bos kalir, cagiran
             # biciminden turetir (geriye uyumlu).
             $ag = ''
             if ($o.PSObject.Properties['agent'] -and $o.agent) { $ag = [string]$o.agent }
+            $sayi = $(if ($o.PSObject.Properties['baslatma']) { [int]$o.baslatma } else { 0 })   # 1.16.6 ve oncesi kayit
+            try {
+                $sy = [System.IO.File]::ReadAllText("$($f.FullName).baslatma") | ConvertFrom-Json
+                if ([string]$sy.ts -eq [string]$o.ts) { $sayi = [int]$sy.sayi }
+            } catch { }
             $items.Add([pscustomobject]@{
                 File       = $f.FullName
                 Transcript = [string]$o.transcript
                 Cwd        = [string]$o.cwd
                 Reason     = [string]$o.reason
                 Agent      = $ag
-                Baslatma   = $(if ($o.PSObject.Properties['baslatma']) { [int]$o.baslatma } else { 0 })
+                Ts         = [string]$o.ts
+                Baslatma   = $sayi
             })
-        } catch { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+        } catch {
+            $not = 'bozuk kayit, .bozuk olarak saklandi'
+            try { Move-Item -LiteralPath $f.FullName -Destination "$($f.FullName).$([guid]::NewGuid().ToString('N').Substring(0, 8)).bozuk" -ErrorAction Stop } catch { $not = 'bozuk kayit tasinamadi, kuyrukta kaldi' }
+            Write-BeyinMakbuz -Paths $Paths -Script 'kuyruk' -Outcome 'KUYRUK_HATA' -Key $f.BaseName -Note $not
+        }
     }
     # DIKKAT: @($items) KULLANMA. Bu PowerShell 5.1 derlemesinde
     # List[object] uzerinde array-subexpression "Argument types do not match"
@@ -2652,18 +2691,20 @@ function Get-BeyinQueue {
 function Set-BeyinQueueBaslatma {
     # Kuyruk ogesi ozetleyici BASLAYINCA degil SONUCLANINCA silinir (flush kendi siler/yeniler);
     # surec arada olurse is kaybolmaz. Surekli olen is slotu isgal etmesin diye baslatma sayilir.
-    param([string]$File, [int]$Sayi)
+    # Sayac AYRI dosyada ('<kayit>.baslatma'), kaydin ts'iyle: kuyruk kaydini yalniz Add-BeyinQueue yazar,
+    # bu yuzden ayni anda gelen yeni istek eski gorunumle ezilemez. Kayit bu arada yenilendiyse $false.
+    param([string]$File, [int]$Sayi, [string]$Ts = '')
     try {
         $o = Get-Content -LiteralPath $File -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
-        $o | Add-Member -NotePropertyName baslatma -NotePropertyValue $Sayi -Force
-        Write-BeyinText -Path $File -Text ($o | ConvertTo-Json -Compress)
+        if ($Ts -and [string]$o.ts -ne $Ts) { return $false }
+        $null = Write-BeyinText -Path "$File.baslatma" -Text (@{ ts = [string]$o.ts; sayi = $Sayi } | ConvertTo-Json -Compress)
         return $true
     } catch { return $false }
 }
 
 function Remove-BeyinQueueItem {
     param([string]$File)
-    Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue
+    foreach ($f in $File, "$File.baslatma") { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
 }
 
 # ============================================================================
@@ -6284,7 +6325,7 @@ function Write-BeyinProjectReport {
     if ($clean.Failed -gt 0) { throw 'report redaction failed' }
     New-Item -ItemType Directory -Force -Path $root | Out-Null
     $file = Join-Path $root ($(if ($ReportKey) { $ReportKey } else { (Get-Date).ToString('yyyy-MM-dd-HHmmss-fffffff') }) + '-' + $Task + '.md')
-    Invoke-BeyinWithLock -LockPath (Join-Path $root 'reports.lock') -Action {
+    Invoke-BeyinWithLock -LockPath (Join-Path $root 'reports.lock') -KapanincaSil -Action {
     if (Test-Path -LiteralPath $file) {
         if ((Get-Item -LiteralPath $file -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'report is a reparse point' }
     } else { Write-BeyinText -Path $file -Text ([string]$clean.Text) }

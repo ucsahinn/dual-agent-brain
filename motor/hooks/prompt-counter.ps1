@@ -167,7 +167,7 @@ try {
             $vr = Find-BeyinRelevantConceptsVec -Paths $p -Query $prompt -EnFazla ($enFazla + $gosterilen.Count + 2) -TimeoutMs 800 -OneCikma
             if ($vr.Ok) { $bulunan = @($vr.Sonuc); $yol = 'vektor' } else { $yol = 'kelime(vektor-dusme)' }
         }
-        if ($null -eq $bulunan) { $bulunan = if ($kapiAcik) { @(Find-BeyinRelevantConcepts -Paths $p -Query $prompt -EnFazla ($enFazla + $gosterilen.Count + 2)) } else { @() } }
+        if ($null -eq $bulunan) { $bulunan = if ($kapiAcik) { @(Find-BeyinRelevantConcepts -Paths $p -Query $prompt -EnFazla ($enFazla + $gosterilen.Count + 2) -Nadir) } else { @() } }
         # SOGUMA (1.10.7): baska oturuma son N saatte (BEYIN_KAVRAM_SOGUMA_SAAT, 6) basilmis not atlanir.
         $pcSogSaat = Get-BeyinKavramSogumaSaat; $pcSog = $(if ($pcSogSaat -gt 0) { Get-BeyinKavramSoguma -Paths $p } else { @{} }); $pcSogKey = Get-BeyinSessionKey -SessionId $hook.session_id
         $secilen = @($bulunan | Where-Object { -not (Test-Gosterildi ([string]$_.Item.dosya)) -and -not (Test-BeyinKavramSogumada -Harita $pcSog -Dosya ([string]$_.Item.dosya) -SessionKey $pcSogKey -Saat $pcSogSaat) } | Select-Object -First $enFazla)

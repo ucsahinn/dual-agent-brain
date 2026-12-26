@@ -151,7 +151,7 @@ async function main() {
         ranked = await rankVectorConcepts(vault, items, prompt, JSON.parse(fs.readFileSync(path.join(hookDir, 'gizli-desenler.json'), 'utf8')), { max: 42 });
       }
       retrievalPath = ranked === null ? 'kelime' : 'vektor';
-      if (ranked === null) ranked = rankConcepts(items, prompt, 42);
+      if (ranked === null) ranked = rankConcepts(items, prompt, 42, { rare: true });
       candidateCount = ranked.length;
       // SOGUMA (1.10.7): PowerShell Get-BeyinKavramSoguma ile ayni dosya/bicim/kural.
       const coolHours = coolingHours(); const cool = coolHours > 0 ? readCooling() : new Map();

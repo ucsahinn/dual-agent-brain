@@ -860,6 +860,15 @@ Add-Row 'karantina' ($takili.Count -eq 0) `
     "$kSay transkript karantinada$(if ($karantina.Count) { ' -> ' + (($karantina.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ') })" `
     $(if ($takili.Count) { "5+ kez denenip hala ozetlenemeyen: $($takili -join '; ') - engine.log'a bak" } else { '' })
 
+# OZETLENEMEDEN BIRAKILAN (1.16.7): 3 denemede tukenen is, 5 baslatmada bitmeyen is ve bozuk kuyruk kaydi sessiz kayip olmasin.
+# Dokumu diskte olmayan kurtarilamaz: kirmizi yapmaz, yalniz sayisi yazilir.
+$vazHepsi = @(Get-BeyinVazgecilen -Paths $p); $vaz = @($vazHepsi | Where-Object { $_.Diskte })
+$bozukK = @(Get-ChildItem -LiteralPath $p.Queue -Filter '*.bozuk' -File -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -gt (Get-Date).AddDays(-7) -or $_.LastWriteTime -gt (Get-Date).AddDays(-7) }).Count
+$birakK = @(Read-BeyinMakbuz -Paths $p -Gun 7 | Where-Object { $_.outcome -eq 'KUYRUK_BIRAKILDI' }).Count
+Add-Row 'ozetlenemeden birakilan' (($vaz.Count + $bozukK + $birakK) -eq 0) `
+    "$($vaz.Count) oturum (30 gun), $birakK bitmeyen is (7 gun), $bozukK bozuk kuyruk kaydi (7 gun)$(if ($vazHepsi.Count -gt $vaz.Count) { ", dokumu silinmis $($vazHepsi.Count - $vaz.Count)" })$(if ($vaz.Count) { ': ' + (@($vaz | Select-Object -First 5 | ForEach-Object { "$(Split-Path -Leaf $_.Yol) ($($_.Sebep))" }) -join ', ') })" `
+    $(if ($vaz.Count + $bozukK + $birakK) { "dokum hala diskteyse: gecmis-toparla.ps1; ayrinti engine.log" } else { '' })
+
 $sv = Test-BeyinStateCompatible -Paths $p
 $claimSay = @(Get-ChildItem -LiteralPath $p.Claims -Filter '*.lock' -File -ErrorAction SilentlyContinue).Count
 Add-Row 'durum surumu' $sv.Ok `

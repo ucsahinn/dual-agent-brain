@@ -1,12 +1,18 @@
 ﻿# baglam-ipucu.Tests.ps1 - B1 PowerShell yedek yolu: Node ile ayni esikler/iletiler/isaret dosyasi.
 . (Join-Path $PSScriptRoot 'lib-hizli.ps1')
 function Yeni-Tr([long]$Token) {
-    $f = Join-Path $env:TEMP ('ctx-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.jsonl')
+    $f = Join-Path $TestDrive ('ctx-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.jsonl')
     $satir = '{"type":"assistant","message":{"usage":{"input_tokens":' + $Token + ',"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":5}}}'
     [IO.File]::WriteAllText($f, $satir + "`n", (New-Object Text.UTF8Encoding $false)); return $f
 }
-function Yeni-P { $v = Join-Path $env:TEMP ('ctxp-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); return @{ Sessions = (Join-Path $v 'sessions') } }
+function Yeni-P { $v = Join-Path $TestDrive ('ctxp-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); return @{ Sessions = (Join-Path $v 'sessions') } }
 Describe 'Get-BeyinBaglamIpucu (B1 PS yedek)' {
+    BeforeEach { $script:oncekiBaglamAjan = $env:BEYIN_AGENT; $env:BEYIN_AGENT = 'claude' }
+    AfterEach { $env:BEYIN_AGENT = $script:oncekiBaglamAjan }
+    It 'Codex yuzde 90 ustunde Windows baslaticisini onerir' {
+        $env:BEYIN_AGENT = 'codex'
+        Get-BeyinBaglamIpucu -Paths (Yeni-P) -TranscriptPath (Yeni-Tr 185000) -SessionId 'codex' -Pencere 200000 | Should Match 'beyin\.cmd aktar'
+    }
     It '%75 alti sessiz; %75-90 kararlari kaydet; %90+ beyin aktar' {
         $p = Yeni-P
         Get-BeyinBaglamIpucu -Paths $p -TranscriptPath (Yeni-Tr 100000) -SessionId 'a' -Pencere 200000 | Should Be ''
@@ -26,7 +32,7 @@ Describe 'Get-BeyinBaglamIpucu (B1 PS yedek)' {
         Get-BeyinBaglamIpucu -Paths $p -TranscriptPath '' -SessionId 'q' -Pencere 200000 | Should Be ''
     }
     It 'son 64 KB disindaki usage gorulmez (bilinmiyor -> bos)' {
-        $f = Join-Path $env:TEMP ('ctx-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.jsonl')
+        $f = Join-Path $TestDrive ('ctx-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.jsonl')
         $usage = '{"type":"assistant","message":{"usage":{"input_tokens":190000}}}'
         $dolgu = '{"type":"user","message":{"content":"' + ('x' * 2000) + '"}}'
         [IO.File]::WriteAllText($f, $usage + "`n" + ((1..100 | ForEach-Object { $dolgu }) -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))

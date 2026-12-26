@@ -127,6 +127,72 @@ Describe 'veri kaybi: gunluk isareti ve tur kesimi' {
         $ss = [IO.File]::ReadAllText((Join-Path $here '..\hooks\session-start.ps1'))
         $ss | Should Not Match "Start-BeyinScript -ScriptPath \(Join-Path \`$p\.Scripts 'flush\.ps1'\) -Vault \`$vault -Params \`$qParams\) \{\s+Remove-BeyinQueueItem"
     }
+    It 'yeni kuyruk istegi eski gorunumle ezilmez, sayac kayda dokunmaz' {
+        $v = Join-Path $TestDrive 'kuyruk-yaris'; $tp = Get-BeyinPaths -Vault $v
+        New-Item -ItemType Directory -Force -Path $tp.ScrState | Out-Null
+        $tr = Join-Path $v 'x.jsonl'; [IO.File]::WriteAllText($tr, 'x', $enc)
+        $null = Add-BeyinQueue -Paths $tp -TranscriptPath $tr -Cwd $v -Reason 'pre-compact' -Agent claude
+        $eski = @(Get-BeyinQueue -Paths $tp)[0]
+        Start-Sleep -Milliseconds 20
+        $null = Add-BeyinQueue -Paths $tp -TranscriptPath $tr -Cwd $v -Reason 'session-end' -Agent codex
+        Set-BeyinQueueBaslatma -File $eski.File -Sayi 1 -Ts $eski.Ts | Should Be $false
+        $yeni = @(Get-BeyinQueue -Paths $tp)[0]
+        $yeni.Reason | Should Be 'session-end'; $yeni.Agent | Should Be 'codex'; $yeni.Baslatma | Should Be 0
+        # Sayac yazimi ile ayni anda gelen istek: sayac kaydin kendisine dokunmaz.
+        $once = [IO.File]::ReadAllText($yeni.File)
+        Set-BeyinQueueBaslatma -File $yeni.File -Sayi 2 -Ts $yeni.Ts | Should Be $true
+        [IO.File]::ReadAllText($yeni.File) | Should Be $once
+        @(Get-BeyinQueue -Paths $tp)[0].Baslatma | Should Be 2
+        Start-Sleep -Milliseconds 20
+        $null = Add-BeyinQueue -Paths $tp -TranscriptPath $tr -Cwd $v -Reason 'daha-yeni' -Agent claude
+        @(Get-BeyinQueue -Paths $tp)[0].Baslatma | Should Be 0
+        Remove-BeyinQueueItem -File $yeni.File
+        @(Get-ChildItem $tp.Queue -File).Count | Should Be 0
+    }
+    It 'okunamayan kuyruk kaydi silinmez, siradaki isi tikamaz' {
+        $v = Join-Path $TestDrive 'kuyruk-bozuk'; $tp = Get-BeyinPaths -Vault $v
+        New-Item -ItemType Directory -Force -Path $tp.ScrState, $tp.Queue | Out-Null
+        $kilitli = Join-Path $tp.Queue 'a-kilitli.json'; $bozuk = Join-Path $tp.Queue 'b-bozuk.json'; $eksik = Join-Path $tp.Queue 'c-eksik.json'
+        [IO.File]::WriteAllText($kilitli, '{"transcript":"k"}', $enc); [IO.File]::WriteAllText($bozuk, '{yarim', $enc); [IO.File]::WriteAllText($eksik, '{}', $enc)
+        foreach ($f in $kilitli, $bozuk, $eksik) { (Get-Item $f).LastWriteTime = (Get-Date).AddHours(-1) }
+        $tr = Join-Path $v 'x.jsonl'; [IO.File]::WriteAllText($tr, 'x', $enc)
+        $null = Add-BeyinQueue -Paths $tp -TranscriptPath $tr -Cwd $v -Reason 'session-end' -Agent claude
+        $fs = [IO.File]::Open($kilitli, 'Open', 'ReadWrite', 'None')
+        try { $j = @(Get-BeyinQueue -Paths $tp -Max 1); $null = Get-BeyinQueue -Paths $tp } finally { $fs.Dispose() }
+        $j.Count | Should Be 1; $j[0].Transcript | Should Be $tr
+        Test-Path -LiteralPath $kilitli | Should Be $true
+        @(Get-ChildItem $tp.Queue -Filter 'b-bozuk.json.*.bozuk').Count | Should Be 1
+        @(Get-ChildItem $tp.Queue -Filter 'c-eksik.json.*.bozuk').Count | Should Be 1
+        @(Read-BeyinMakbuz -Paths $tp -Gun 1 | Where-Object { $_.outcome -eq 'KUYRUK_HATA' }).Count | Should Be 3
+        [IO.File]::WriteAllText($bozuk, '{ikinci', $enc); $null = Get-BeyinQueue -Paths $tp
+        @(Get-ChildItem $tp.Queue -Filter 'b-bozuk.json.*.bozuk').Count | Should Be 2
+    }
+    It 'uc denemede ozetlenemeyen oturum gorunur, onceki parcasi ozetlenmis olsa da' {
+        $v = Join-Path $TestDrive 'vazgec'; $tp = Get-BeyinPaths -Vault $v
+        New-Item -ItemType Directory -Force -Path $tp.ScrState | Out-Null
+        $tr = Join-Path $v 'x.jsonl'; [IO.File]::WriteAllText($tr, "a`nb`nc`n", $enc)
+        Set-BeyinWatermark -Paths $tp -TranscriptPath $tr -Lines 1
+        [IO.File]::AppendAllText($tr, "d`n", $enc)
+        foreach ($i in 1..2) { Set-BeyinAttempt -Paths $tp -TranscriptPath $tr -Reason 'ozet-bicimi' }
+        @(Get-BeyinVazgecilen -Paths $tp).Count | Should Be 0
+        Set-BeyinAttempt -Paths $tp -TranscriptPath $tr -Reason 'ozet-bicimi'
+        $l = @(Get-BeyinVazgecilen -Paths $tp); $l.Count | Should Be 1; $l[0].Yol | Should Be $tr; $l[0].Diskte | Should Be $true
+        Move-Item -LiteralPath $tr -Destination "$tr.yok"; @(Get-BeyinVazgecilen -Paths $tp)[0].Diskte | Should Be $false
+        Move-Item -LiteralPath "$tr.yok" -Destination $tr
+        Set-BeyinWatermark -Paths $tp -TranscriptPath $tr -Lines 4
+        @(Get-BeyinVazgecilen -Paths $tp).Count | Should Be 0
+    }
+    It 'rapor kilidi projede kalmaz, paralel yazanlar rapor kaybetmez' {
+        $pr = Join-Path $TestDrive 'rapor-proje'; New-Item -ItemType Directory -Force -Path $pr | Out-Null
+        $lib = Join-Path $here '..\hooks\lib.ps1'
+        $isler = @(foreach ($i in 1..3) { Start-Job -ArgumentList $lib, $pr, $i -ScriptBlock { param($l, $k, $n) . $l; foreach ($j in 1..5) { $null = Write-BeyinProjectReport -Project $k -Task "is-$n-$j" -Text "Outcome: tamam $n $j" } } })
+        $null = $isler | Wait-Job -Timeout 90; $hata = @($isler | ForEach-Object { $_.ChildJobs[0].Error }); $isler | Remove-Job -Force
+        $hata.Count | Should Be 0
+        $kok = Get-BeyinReportRoot -Project $pr
+        @(Get-BeyinProjectReports -Project $pr).Count | Should Be 15
+        @(Get-Content (Join-Path $kok 'index.md') | Where-Object { $_ -match '^- \[' }).Count | Should Be 15
+        Test-Path -LiteralPath (Join-Path $kok 'reports.lock') | Should Be $false
+    }
     It 'uzun turun hem basi hem sonu ozetleyiciye gider, tavan asilmaz' {
         $m = 'BASISARETI ' + ('dolgu kelime ' * 400) + ' SONISARETI'
         $s = Limit-BeyinTurnText -Text $m -Max 1500

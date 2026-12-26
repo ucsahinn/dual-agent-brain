@@ -29,7 +29,7 @@ Describe 'Get-BeyinHandoffListe kapali kaydi ayristirmadan gecer' {
     $hp = Get-BeyinPaths -Vault (Join-Path $TestDrive 'aktarim')
     $acik = Add-BeyinHandoff -Paths $hp -Metin 'metinde "status":"tamam" yaziyor' -Kime codex -FromAgent claude -GorunumYok
     $kapali = Add-BeyinHandoff -Paths $hp -Metin 'kapanacak' -Kime claude -FromAgent codex -GorunumYok
-    $null = Close-BeyinHandoff -Paths $hp -Id $kapali.Id -DoneBy 'claude'
+    $null = Close-BeyinHandoff -Paths $hp -Id $kapali.Id -DoneBy 'claude' -Agent claude
     [IO.File]::WriteAllText((Join-Path $hp.Handoff 'ic-ice.json'),
         '{"id":"ic-ice","ts":"2026-01-01T00:00:00Z","question":"s","status":"acik","gecmis":[{"status":"tamam"}]}')
     $idler = @(Get-BeyinHandoffListe -Paths $hp | ForEach-Object { $_.id })

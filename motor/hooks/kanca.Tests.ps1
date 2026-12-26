@@ -320,6 +320,9 @@ Describe 'lib: eszamanli ekleme, oturum durumu, ek soyucu, sir desenleri' {
 
 Describe 'betikler: kullanim, geri-getirme-olc, kirp (kuru), gom cikis kodu' {
     $dsp = Join-Path $vault 'kurulum\beyin.ps1'
+    # Kurulu kasaya yonlenme. Komut ve denetim ayni calisma kopyasini kullanmali.
+    BeforeEach { $script:oncekiBetikKasasi = $env:BEYIN_VAULT; $env:BEYIN_VAULT = $vault }
+    AfterEach { $env:BEYIN_VAULT = $script:oncekiBetikKasasi }
     It 'beyin kirp varsayilan kuru: 80-memory degismez, plan basar' {
         $once = @(Get-ChildItem -LiteralPath (Join-Path $vault '80-memory') -File | ForEach-Object { "$($_.Name)|$($_.LastWriteTimeUtc.Ticks)" })
         $o = & powershell -NoProfile -ExecutionPolicy Bypass -File $dsp kirp 2>&1 | Out-String
@@ -328,9 +331,21 @@ Describe 'betikler: kullanim, geri-getirme-olc, kirp (kuru), gom cikis kodu' {
         (@(Compare-Object $once $sonra).Count) | Should Be 0
     }
     It 'beyin kullanim raporu ve json uretir' {
-        $o = & powershell -NoProfile -ExecutionPolicy Bypass -File $dsp kullanim 3 2>&1 | Out-String
+        $tv = Join-Path $TestDrive 'kullanim'
+        $tp = Get-BeyinPaths -Vault $tv
+        $hooks = Join-Path $tv 'motor\hooks'
+        New-Item -ItemType Directory -Force -Path $hooks, $tp.ScrState | Out-Null
+        foreach ($ad in 'lib.ps1','lib-hizli.ps1','gizli-desenler.json') { Copy-Item -LiteralPath (Join-Path $here $ad) -Destination $hooks }
+        $oncekiProfil = $env:USERPROFILE
+        try {
+            $env:USERPROFILE = $tv
+            $o = & powershell -NoProfile -ExecutionPolicy Bypass -File $dsp kullanim 3 -Vault $tv 2>&1 | Out-String
+            $LASTEXITCODE | Should Be 0
+        } finally { $env:USERPROFILE = $oncekiProfil }
         ($o -match 'KAVRAM KULLANIMI') | Should Be $true
-        (Test-Path -LiteralPath (Join-Path $p.ScrState 'kullanim-son.json')) | Should Be $true
+        $rapor = Join-Path $tp.ScrState 'kullanim-son.json'
+        (Test-Path -LiteralPath $rapor) | Should Be $true
+        (Get-Content -LiteralPath $rapor -Raw -Encoding UTF8 | ConvertFrom-Json).gun | Should Be 3
     }
     It 'geri-getirme-olc fixture sha dogrulamasi: bozuk fixture gecmez' {
         $fx = Join-Path $vault 'motor\scripts\fixtures\geri-getirme-holdout.json'

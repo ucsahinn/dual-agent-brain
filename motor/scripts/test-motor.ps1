@@ -47,9 +47,25 @@ $nodeSelected = @()
 $skipPesterForNodeOnly = $false
 $nodeFallbackReason = ''
 $kanitPath = Join-Path $PSScriptRoot '.state/test-kanit.json'
+function Get-MotorTestFiles([string]$Pattern) {
+    # Only prune runtime directories below this checkout. Its parent may itself
+    # be .state/worktrees, and walking the live runtime tree is expensive.
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $roots = if ($Pattern -eq '*.test.mjs') { @('motor') } else { @('motor/hooks','motor/scripts','kurulum') }
+    foreach ($relative in $roots) { $pending.Push((Join-Path $root $relative)) }
+    while ($pending.Count) {
+        $dir = $pending.Pop()
+        foreach ($item in Get-ChildItem -LiteralPath $dir) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($item.PSIsContainer) {
+                if ($item.Name -ne '.state') { $pending.Push($item.FullName) }
+            } elseif ($item.Name -like $Pattern) { $item.FullName }
+        }
+    }
+}
 if($Degisen) {
     $git=(Get-Command git.exe -ErrorAction Stop).Source
-    $delta=@(& $git -C $root diff --name-only HEAD -- motor kurulum; & $git -C $root ls-files --others --exclude-standard -- motor kurulum) | Where-Object {$_}
+    $delta=@(& $git -C $root diff --name-only HEAD -- motor kurulum; & $git -C $root ls-files --others --exclude-standard -- motor kurulum) | Where-Object {$_ -and $_ -notmatch '[\\/]\.state[\\/]'}
     $badPs=@($delta|Where-Object {$_ -match '\.ps1$' -and $_ -notmatch '\.Tests\.ps1$' -and -not (Test-Path (Join-Path $root ($_ -replace '\.ps1$','.Tests.ps1')))})
     $critical=@($delta|Where-Object {$_ -in @('motor/hooks/lib.ps1','motor/scripts/test-motor.ps1','kurulum/beyin.ps1','kurulum/kur.ps1')})
     if(-not $delta.Count){$nodeFallbackReason='full fallback: no changed-file test mapping'}
@@ -57,9 +73,18 @@ if($Degisen) {
     elseif($badPs.Count){$nodeFallbackReason='full fallback: no matching test for '+($badPs -join ', ')}
     if($Suite -eq 'All' -and $delta.Count -gt 0 -and @($delta | Where-Object {$_ -notmatch '\.mjs$'}).Count -eq 0){$skipPesterForNodeOnly=$true}
     $ns=New-Object System.Collections.Generic.List[string]
-    foreach($rel in $delta){if($rel -match '\.test\.mjs$'){$f=Join-Path $root $rel;if(Test-Path $f){$ns.Add((Get-Item $f).FullName)}}elseif($rel -match '\.mjs$'){$f=Join-Path $root ($rel -replace '\.mjs$','.test.mjs');if(Test-Path $f){$ns.Add((Get-Item $f).FullName)}}}
+    foreach ($rel in $delta) {
+        if ($rel -notmatch '\.mjs$') { continue }
+        $testRel = if ($rel -match '\.test\.mjs$') { $rel } else { $rel -replace '\.mjs$', '.test.mjs' }
+        $f = Join-Path $root $testRel
+        if (Test-Path -LiteralPath $f -PathType Leaf) { $ns.Add((Get-Item -LiteralPath $f).FullName) }
+        elseif (-not $nodeFallbackReason) { $nodeFallbackReason = "full fallback: no matching test for $rel" }
+    }
+    if ($Suite -eq 'All' -and ($delta -like 'motor/scripts/codex-kanal/*')) {
+        foreach ($f in Get-ChildItem -LiteralPath (Join-Path $root 'motor/scripts/codex-kanal') -Filter '*.test.mjs' -File) { $ns.Add($f.FullName) }
+    }
     $nodeSelected=@($ns|Sort-Object -Unique)
-    if($nodeFallbackReason){$nodeSelected=@(Get-ChildItem -LiteralPath (Join-Path $root 'motor') -Filter '*.test.mjs' -File -Recurse|Where-Object {$_.FullName -notmatch '[\\/]\.state[\\/]'}|Sort-Object FullName|ForEach-Object {$_.FullName})}
+    if($nodeFallbackReason){$nodeSelected=@(Get-MotorTestFiles '*.test.mjs' | Sort-Object)}
     Write-Output "Degisen Node: $(if($nodeFallbackReason){$nodeFallbackReason}else{'changed-file mapping'})"
     Write-Output ('Selected Node: '+($nodeSelected -join '; '))
 }
@@ -125,23 +150,20 @@ if ($Suite -in @('All','Pester') -and -not $skipPesterForNodeOnly) {
         $env:BEYIN_TEST_MODELSIZ = '1'   # testler arka planda model cagrisi baslatmaz (Start-BeyinScript); finally geri alir
         if ($PesterPath.Count) { $sourceTests = @($PesterPath | ForEach-Object { (Get-Item -LiteralPath $_ -ErrorAction Stop).FullName }) }
         elseif ($Degisen) {
-            $git = (Get-Command git.exe -ErrorAction Stop).Source
-            $changed = @(& $git -C $root diff --name-only HEAD -- motor kurulum; & $git -C $root ls-files --others --exclude-standard -- motor kurulum) | Where-Object { $_ }
-            $all = @(Get-ChildItem -LiteralPath @((Join-Path $root 'motor/hooks'), (Join-Path $root 'motor/scripts'), (Join-Path $root 'kurulum')) -Filter '*.Tests.ps1' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/]\.state[\\/]' } | ForEach-Object { $_.FullName })
-            $fullRun = $false; $selected = New-Object System.Collections.Generic.List[string]; $nodeSelected = New-Object System.Collections.Generic.List[string]; $reasons = New-Object System.Collections.Generic.List[string]
+            $changed = $delta
+            $all = @(Get-MotorTestFiles '*.Tests.ps1' | Sort-Object)
+            $fullRun = $false; $selected = New-Object System.Collections.Generic.List[string]; $reasons = New-Object System.Collections.Generic.List[string]
             foreach ($rel in $changed) {
                 $r=[string]$rel; if ($r -in @('motor/hooks/lib.ps1','motor/scripts/test-motor.ps1','kurulum/beyin.ps1','kurulum/kur.ps1')) { $fullRun=$true; $reasons.Add("full fallback: $r"); continue }
-                if ($r.StartsWith('motor/scripts/codex-kanal/')) { foreach ($f in $all | Where-Object { $_ -match '[\\/]codex-kanal[\\/].*\.Tests\.ps1$' }) { $selected.Add($f) }; foreach($f in Get-ChildItem (Join-Path $root 'motor/scripts/codex-kanal') -Filter '*.test.mjs' -File){$nodeSelected.Add($f.FullName)}; continue }
+                if ($r.StartsWith('motor/scripts/codex-kanal/')) { foreach ($f in $all | Where-Object { $_ -match '[\\/]codex-kanal[\\/].*\.Tests\.ps1$' }) { $selected.Add($f) }; continue }
                 if ($r -match '\.Tests\.ps1$') { $f=Join-Path $root $r; if (Test-Path $f) { $selected.Add((Get-Item $f).FullName) }; continue }
                 if ($r -match '\.ps1$') { $test=$r -replace '\.ps1$','.Tests.ps1'; $f=Join-Path $root $test; if (Test-Path $f) { $selected.Add((Get-Item $f).FullName) } else { $fullRun=$true; $reasons.Add("full fallback: no matching test for $r") } }
-                elseif ($r -match '\.mjs$') { $test=$r -replace '\.mjs$','.test.mjs'; $f=Join-Path $root $test; if (Test-Path $f) { $nodeSelected.Add((Get-Item $f).FullName) } }
             }
-            if ($fullRun -or ($selected.Count -eq 0 -and $nodeSelected.Count -eq 0)) { $sourceTests=$all; $nodeSelected=@(); $reason=if($fullRun){$reasons -join '; '}else{'full fallback: no changed-file test mapping'} } else { $sourceTests=@($selected | Sort-Object -Unique); $nodeSelected=@($nodeSelected | Sort-Object -Unique); $reason='changed-file mapping' }
+            if ($fullRun -or $selected.Count -eq 0) { $sourceTests=$all; $reason=if($fullRun){$reasons -join '; '}else{'full fallback: no changed-file test mapping'} } else { $sourceTests=@($selected | Sort-Object -Unique); $reason='changed-file mapping' }
             Write-Output "Degisen: $reason"; Write-Output ('Selected Pester: '+($sourceTests -join '; ')); Write-Output ('Selected Node: '+($nodeSelected -join '; '))
         }
         else {
-            $sourceTests = @(Get-ChildItem -LiteralPath @((Join-Path $root 'motor/hooks'), (Join-Path $root 'motor/scripts'), (Join-Path $root 'kurulum')) -Filter '*.Tests.ps1' -File -Recurse |
-                Where-Object { $_.FullName -notmatch '[\\/]\.state[\\/]' } | ForEach-Object { $_.FullName })
+            $sourceTests = @(Get-MotorTestFiles '*.Tests.ps1' | Sort-Object)
         }
         if (-not $sourceTests.Count) { throw 'No source tests discovered' }
         foreach ($motorFile in $sourceTests) {
@@ -235,10 +257,11 @@ if ($Suite -in @('All','Pester') -and -not $skipPesterForNodeOnly) {
     if ($summary.pending -gt 0 -or $summary.skipped -gt 0 -or $summary.inconclusive -gt 0) { $failed++ }
 }
 if ($Suite -in @('All','Node')) {
-    if($Degisen -and -not $nodeSelected.Count){Write-Output 'Node: no changed test mapping; skipped'}
+    if($Degisen -and -not $nodeSelected.Count -and -not $nodeFallbackReason){Write-Output 'Node: no changed test mapping; skipped'}
     else {
-        $files = @(Get-ChildItem -LiteralPath (Join-Path $root 'motor') -Filter '*.test.mjs' -File -Recurse | Where-Object { $_.FullName -notmatch '[\\/]\.state[\\/]' } | Sort-Object FullName | ForEach-Object { $_.FullName })
-        if($Degisen){$files=$nodeSelected}
+        if ($Degisen) { $files = $nodeSelected }
+        else { $files = @(Get-MotorTestFiles '*.test.mjs' | Sort-Object) }
+        if (-not $files.Count) { throw 'No Node source tests discovered' }
         $node = (Get-Command node.exe -ErrorAction Stop).Source
         Write-Output "Node: $($files.Count) test files, concurrency 1"
         $motorOncekiModelsiz = $env:BEYIN_TEST_MODELSIZ

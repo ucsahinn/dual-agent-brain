@@ -188,7 +188,10 @@ Describe 'merkez PANO in Isler' {
         $scripts = Join-Path $root 'motor\scripts'; $hooks = Join-Path $root 'motor\hooks'
         New-Item -ItemType Directory -Force -Path $scripts, $hooks, (Join-Path $scripts '.state\team-runs'), (Join-Path $scripts '.state\makbuz') | Out-Null
         New-Item -ItemType Directory -Force (Join-Path $scripts 'codex-kanal') | Out-Null
+        $oncekiPanoProfil = $env:USERPROFILE
         try {
+            # Kullanicinin canli kota uyarisi bos pano senaryosunu degistirmesin.
+            $env:USERPROFILE = $root
             Copy-Item (Join-Path $PSScriptRoot 'codex-kanal\gorunum.ps1') (Join-Path $scripts 'codex-kanal\gorunum.ps1')
             Copy-Item (Join-Path $PSScriptRoot 'merkez*.ps1') $scripts; Copy-Item (Join-Path $PSScriptRoot 'beyin-ciz.ps1') $scripts
             Copy-Item (Join-Path $PSScriptRoot 'takim-uyum.ps1') $scripts
@@ -219,7 +222,7 @@ Describe 'merkez PANO in Isler' {
             try { $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'merkez.ps1') -Vault $root -Tek -Sekme Hepsi -Genislik 130 -Yukseklik 45 2>&1 | Out-String } finally { [Console]::OutputEncoding = $oldEncoding }
             $plain = [regex]::Replace($out, ($esc + '\[[0-9;?]*[A-Za-z]'), '')
             $LASTEXITCODE | Should Be 0; $plain | Should Match 'SON OLAYLAR \(3\)'; $plain | Should Match '×3'; $plain | Should Match '├─ OLAYLAR \(3\)'
-        } finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+        } finally { $env:USERPROFILE = $oncekiPanoProfil; Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 

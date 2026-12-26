@@ -194,7 +194,7 @@ foreach ($v in $vakalar) {
         elseif ($liste.Count -gt 1 -and $liste[1] -eq $v.dosya) { $vekR2++ }
         else { if ($hatalar.Count -lt 10) { $hatalar.Add("vektor: $($v.dosya) -> $($liste[0])") } }
     }
-    $kl = @(Find-BeyinRelevantConcepts -Paths $p -Query $v.sorgu -EnFazla 5 -SonmeYok:$SonmeYok | ForEach-Object { [string]$_.Item.dosya })
+    $kl = @(Find-BeyinRelevantConcepts -Paths $p -Query $v.sorgu -EnFazla 5 -SonmeYok:$SonmeYok -Nadir | ForEach-Object { [string]$_.Item.dosya })
     if ($kl.Count -eq 0) { $kelBos++ }
     elseif ($kl[0] -eq $v.dosya) { $kelR1++; $kelR2++ }
     elseif ($kl.Count -gt 1 -and $kl[1] -eq $v.dosya) { $kelR2++ }
@@ -205,7 +205,7 @@ foreach ($c in $cekimser) {
         $vr = Find-BeyinRelevantConceptsVec -Paths $p -Query $c.sorgu -EnFazla 5 -TimeoutMs 3000 -Fusion $Fusion -TopK $TopK -OneCikma -SonmeYok:$SonmeYok
         if ($vr.Ok -and @($vr.Sonuc).Count -gt 0) { $cekVek++; if ($hatalar.Count -lt 10) { $hatalar.Add("cekimser(vektor): '$($c.sorgu.Substring(0, [math]::Min(40, $c.sorgu.Length)))' -> $([string]@($vr.Sonuc)[0].Item.dosya)") } }
     }
-    $kl = @(Find-BeyinRelevantConcepts -Paths $p -Query $c.sorgu -EnFazla 5 -SonmeYok:$SonmeYok)
+    $kl = @(Find-BeyinRelevantConcepts -Paths $p -Query $c.sorgu -EnFazla 5 -SonmeYok:$SonmeYok -Nadir)
     if ($kl.Count -gt 0) { $cekKel++ }
 }
 $cn = [math]::Max(1, $cekimser.Count)

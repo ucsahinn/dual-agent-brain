@@ -274,6 +274,28 @@ Describe 'telafi denetim duzeltmeleri' {
 
 Describe 'gece-olc denetim duzeltmeleri' {
     Import-ScriptFunction (Join-Path $here 'gece-olc.ps1') @('Test-GoGerileme')
+    It 'konu disi isabetleri basarili rank-1 degerine yuklemez' {
+        $y = [pscustomobject]@{ vektorHazir=$true; vektor=@{ rank1=0.969 }; esik=0.8; gecti=$false
+            cekimser=@{ oran=0.375; esik=0.25; vektorYanlis=0; kelimeYanlis=3; vaka=8 } }
+        $r = Test-GoGerileme -Yeni $y -Kod 5
+        $r.Gerileme | Should Be $true
+        $r.Neden | Should Match 'cekimser.*0[.,]375.*0[.,]25'
+        $r.Neden | Should Match 'kelime 3'
+        $r.Neden | Should Not Match 'rank-1'
+    }
+    It 'birden fazla gercek hata nedenini birlikte bildirir' {
+        $y = [pscustomobject]@{ vektorHazir=$true; vektor=@{ rank1=0.65 }; esik=0.8; gecti=$false; bozukSha=2; eskiHit=1 }
+        $r = Test-GoGerileme -Yeni $y -Kod 5
+        $r.Neden | Should Match 'rank-1.*<'
+        $r.Neden | Should Match 'sha uyusmazligi 2'
+        $r.Neden | Should Match 'eski.*1'
+    }
+    It 'vektor yoksa bile kelime raporundaki hatayi yenilenmedi sanmaz' {
+        $y = [pscustomobject]@{ vektorHazir=$false; gecti=$false; bozukSha=1 }
+        $r = Test-GoGerileme -Yeni $y -Kod 5
+        $r.Neden | Should Match 'sha uyusmazligi 1'
+        $r.Neden | Should Not Match 'yenilenmedi'
+    }
     It 'olculemeyen gece onceki gerileme bayragini korur, kok neden buyumez' {
         $k = [pscustomobject]@{ gerileme = $true; neden = 'x; onceki gerileme SURUYOR (kok)'; kokNeden = 'kok' }
         $r = Test-GoGerileme -Onceki $null -Yeni $null -Kod 1 -Tol 0.05 -OncekiKayit $k

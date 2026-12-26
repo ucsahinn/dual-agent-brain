@@ -65,20 +65,75 @@ Describe 'Motor test harness: coverage, invocation mode and honest exit status' 
 }
 
 function New-TestMotorFixture {
-    $source=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    # The runner only needs a local baseline and a few files for changed-file
+    # selection. Do not copy the user's notes or depend on the parent checkout.
     $dir=Join-Path $TestDrive ('gitfixture-'+[guid]::NewGuid().ToString('N'))
     $git=(Get-Command git.exe -ErrorAction Stop).Source
-    & $git clone --quiet --shared $source $dir 2>$null
-    if($LASTEXITCODE -ne 0){throw 'Could not create local Git fixture clone'}
+    & $git init --quiet $dir
+    if($LASTEXITCODE -ne 0){throw 'Could not create local Git fixture'}
     & $git -C $dir config core.autocrlf false
     $scriptDir=Join-Path $dir 'motor/scripts'; $hookDir=Join-Path $dir 'motor/hooks'; $setupDir=Join-Path $dir 'kurulum'
-    Get-ChildItem @($scriptDir,$hookDir,$setupDir) -Filter '*.Tests.ps1' -File -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
-    Copy-Item $runner (Join-Path $scriptDir 'doktor.ps1') -Force
-    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'motor/hooks') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $scriptDir 'codex-kanal'),$hookDir,$setupDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $dir '.gitignore') -Encoding ASCII -Value '.state/'
+    Copy-Item $runner (Join-Path $scriptDir 'doktor.ps1')
+    Write-TestMotorScript (Join-Path $hookDir 'lib.ps1') '# fixture'
+    Write-TestMotorScript (Join-Path $hookDir 'kanca.ps1') '# fixture'
     Write-TestMotorScript (Join-Path $scriptDir 'doktor.Tests.ps1') "Describe 'runner fixture' { It 'passes' { 1 | Should Be 1 } }"
     Write-TestMotorScript (Join-Path $dir 'motor/hooks/kanca.Tests.ps1') "Describe 'fixture' { It 'passes' { 1 | Should Be 1 } }"
+    & $git -C $dir add -- .gitignore motor/hooks/lib.ps1 motor/hooks/kanca.ps1 motor/hooks/kanca.Tests.ps1 motor/scripts/doktor.ps1 motor/scripts/doktor.Tests.ps1
+    if ($LASTEXITCODE) { throw 'Could not stage fixture' }
+    & $git -C $dir -c user.name=fixture -c user.email=t@t commit --quiet -m fixture
+    if ($LASTEXITCODE) { throw 'Could not create fixture baseline' }
     return $dir
 }
+Describe 'Motor nested worktree discovery' {
+    It 'runs the Node suite when a changed module has no same-name test' {
+        $dir = New-TestMotorFixture
+        $scripts = Join-Path $dir 'motor/scripts'
+        Set-Content -LiteralPath (Join-Path $scripts 'related.test.mjs') -Encoding ASCII -Value "import test from 'node:test'; test('indirect module coverage', () => {});"
+        & git.exe -C $dir add -- motor/scripts/related.test.mjs
+        & git.exe -C $dir -c user.name=fixture -c user.email=t@t commit --quiet -m test
+        $LASTEXITCODE | Should Be 0
+        Set-Content -LiteralPath (Join-Path $scripts 'helper.mjs') -Encoding ASCII -Value 'export const sample = 1;'
+        $log = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'doktor.ps1') -Suite All -Degisen 2>&1 | Out-String
+        $LASTEXITCODE | Should Be 0
+        $log | Should Match 'indirect module coverage'
+    }
+    It 'runs both suites under an outer .state and never discovers runtime copies inside the repo' {
+        $dir = Join-Path $TestDrive '.state\worktrees\sample'
+        $scripts = Join-Path $dir 'motor\scripts'
+        $discard = Join-Path $scripts '.state\worktrees\other'
+        New-Item -ItemType Directory -Force -Path $discard,(Join-Path $dir 'motor\hooks'),(Join-Path $dir 'kurulum') | Out-Null
+        & git.exe init --quiet $dir
+        $LASTEXITCODE | Should Be 0
+        Set-Content -LiteralPath (Join-Path $dir '.gitignore') -Encoding ASCII -Value '.state/'
+        $r = Join-Path $scripts 'test-motor.ps1'
+        Copy-Item $runner $r
+        Write-TestMotorScript (Join-Path $scripts 'a.Tests.ps1') "Describe 'real' { It 'runs' { 1 | Should Be 1 } }"
+        Write-TestMotorScript (Join-Path $discard 'shadow.Tests.ps1') "throw 'runtime copy executed'"
+        Set-Content -LiteralPath (Join-Path $scripts 'b.test.mjs') -Encoding ASCII -Value "import test from 'node:test'; test('node discovery fixture', () => {});"
+        Set-Content -LiteralPath (Join-Path $discard 'shadow.test.mjs') -Encoding ASCII -Value "throw Error('runtime copy executed');"
+        foreach ($flags in @('full','changed')) {
+            $extra = @()
+            if ($flags -eq 'changed') {
+                & git.exe -C $dir add -- motor/scripts/test-motor.ps1
+                & git.exe -C $dir -c user.name=fixture -c user.email=t@t commit --quiet -m fixture
+                $LASTEXITCODE | Should Be 0
+                Add-Content -LiteralPath $r -Encoding UTF8 -Value '# trigger full fallback'
+                $extra = @('-Degisen')
+            }
+            # Empty Node file lists used to trigger automatic discovery in the caller's cwd.
+            Push-Location -LiteralPath $dir
+            try { $log = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $r -Suite All -PesterMode Combined @extra 2>&1 | Out-String }
+            finally { Pop-Location }
+            $LASTEXITCODE | Should Be 0
+            $log | Should Match 'Pester: 1 source test files'
+            $log | Should Match 'Node: 1 test files'
+            $log | Should Match 'node discovery fixture'
+        }
+    }
+}
+
 Describe 'Motor test harness BOM guard' {
     It 'fails fast when an untracked PowerShell script has no UTF-8 BOM' {
         $dir=New-TestMotorFixture

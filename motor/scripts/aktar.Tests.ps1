@@ -166,6 +166,32 @@ Describe 'ajan tespiti ve vault ici hedef suzgeci (2026-10-08)' {
     }
 }
 
+Describe 'aktar proje yolu' {
+    It 'tam yoldan yalniz proje adi kaydedilir, -Hedef ayrica korunur' {
+        $tv = New-AktarVault
+        try {
+            $r = Invoke-Aktar $tv claude @('yol denemesi', '-Kime', 'codex', '-Proje', 'C:\Ornek Klasor\Beyin', '-Hedef', 'diger')
+            $r.Kod | Should Be 0
+            $id = Id-Bul $r.Metin
+            $h = Get-Content -LiteralPath (Join-Path $tv "motor\scripts\.state\handoff\$id.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            $h.from.project | Should Be 'Beyin'
+            $h.toProject | Should Be 'diger'
+            $r.Metin | Should Not Match 'Ornek Klasor'
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force }
+    }
+    It 'egik cizgi ve sondaki ayirac etiketi bozmaz, toProject kendiliginden atanmaz' {
+        $tv = New-AktarVault
+        try {
+            $r = Invoke-Aktar $tv codex @('yol denemesi', '-Kime', 'claude', '-Proje', 'C:/Ornek/Kanal Deneme/')
+            $r.Kod | Should Be 0
+            $id = Id-Bul $r.Metin
+            $h = Get-Content -LiteralPath (Join-Path $tv "motor\scripts\.state\handoff\$id.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+            $h.from.project | Should Be 'Kanal Deneme'
+            $h.toProject | Should BeNullOrEmpty
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force }
+    }
+}
+
 Describe 'beyin aktar CLI (2026-10-07)' {
     It 'closes a sparse briefing when its board card advances' {
         . (Join-Path $vault 'motor/hooks/lib.ps1')

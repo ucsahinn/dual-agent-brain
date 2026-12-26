@@ -22,7 +22,10 @@ function Add-BeyinDevir {
 
 function Invoke-BeyinModel {
     param($Prompt,$Paths,$Model,$TimeoutSeconds,[switch]$OlcJson)
-    if ($Model -eq 'haiku') {
+    if ($Model -eq 'sonnet' -and (Test-Path (Join-Path $Paths.ScrState 'sonnet-ok'))) {
+        return @{Ok=$true; Backend='fixture'; Out='**Ne konusuldu:** Son deneme ozeti kurtardi. ' * 8}
+    }
+    if ($Model -eq 'haiku' -or (Test-Path (Join-Path $Paths.ScrState 'invalid'))) {
         if (Test-Path (Join-Path $Paths.ScrState 'empty')) {
             return @{Ok=$true; Backend='fixture'; Out='FLUSH_BOS'}
         }
@@ -179,6 +182,25 @@ function Invoke-BeyinModel {
         "$out" | Should Match 'FLUSH_OK'
         (Get-Content (Join-Path $logs ((Get-Date -Format yyyy-MM-dd) + '.md')) -Raw) | Should Match 'Ozet yazma zinciri'
         (Get-Content (Join-Path $vault 'motor\scripts\.state\makbuz\*.jsonl') | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object outcome -eq FLUSH_OK | Measure-Object).Count | Should Be 1
+    }
+    It 'kucuk model iki kez reddederse son denemeyi guclu model yapar' {
+        . (Join-Path $hooks 'lib.ps1')
+        $paths = Get-BeyinPaths -Vault $vault
+        $tr = Join-Path $vault 'son-deneme.jsonl'
+        New-Item -ItemType Directory -Path $paths.ScrState -Force | Out-Null
+        $flags = 'invalid','sonnet-ok' | ForEach-Object { Join-Path $paths.ScrState $_ }
+        1..10 | ForEach-Object {
+            $role = if ($_ % 2) {'user'} else {'assistant'}
+            @{type=$role;message=@{role=$role;content=("Son deneme fixture adim $_. " * 10)}} | ConvertTo-Json -Compress
+        } | Set-Content $tr -Encoding UTF8
+        try {
+            foreach ($f in $flags) { Set-Content $f '1' }
+            foreach ($n in 1..3) {
+                $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'flush.ps1') -Vault $vault -TranscriptPath $tr -ProjectPath $vault -Agent claude
+                "$out" | Should Match $(if ($n -lt 3) { 'FLUSH_RET' } else { 'FLUSH_OK' })
+            }
+            @(Get-BeyinVazgecilen -Paths $paths | Where-Object { $_.Yol -eq $tr }).Count | Should Be 0
+        } finally { Remove-Item -LiteralPath $flags -Force -ErrorAction SilentlyContinue }
     }
     It 'bicim reddi ucuncu denemede durur ve yeni veriyle sifirlanir' {
         . (Join-Path $hooks 'lib.ps1')

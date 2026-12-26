@@ -65,15 +65,18 @@ export function getConcepts(vault) {
   // equivalent index in memory and reads the existing cache when available.
   return items;
 }
-export function rankConcepts(items, query, max) {
+// rare: yalniz kendiliginden eklenen ipucu (lib-hizli.ps1 -Nadir ile ayni): en az iki terim notlarin %5'inden azinda gecmeli.
+export function rankConcepts(items, query, max, { rare = false } = {}) {
   const q = terms(query); if (q.length < 2) return [];
-  const scored=[];
+  const scored=[], df=new Map();
   for (const it of items) {
-    let best=0, matched=[]; const chunks=[{terim:it.gterim||[]}, ...(it.parcalar||[])];
-    for (const c of chunks) { let score=0, hit=[]; for (const t of q) { if ((it.bterim||[]).includes(t)) {score+=2; hit.push(t);} else if ((c.terim||[]).includes(t)) {score++;hit.push(t);} } if(score>best){best=score;matched=hit;} }
+    const seen=new Set(); let best=0, matched=[]; const chunks=[{terim:it.gterim||[]}, ...(it.parcalar||[])];
+    for (const c of chunks) { let score=0, hit=[]; for (const t of q) { if ((it.bterim||[]).includes(t)) {score+=2; hit.push(t);} else if ((c.terim||[]).includes(t)) {score++;hit.push(t);} } for(const t of hit)seen.add(t); if(score>best){best=score;matched=hit;} }
+    for(const t of seen)df.set(t,(df.get(t)||0)+1);
     if(best>=2&&matched.length>=2) scored.push({Item:it,Skor:best,Tutan:matched});
   }
-  return scored.sort((a,b)=>b.Skor-a.Skor).slice(0,max);
+  const limit=Math.max(3,items.length*0.05), keep=!rare||items.length<50 ? scored : scored.filter(x=>x.Tutan.filter(t=>df.get(t)<=limit).length>=2);
+  return keep.sort((a,b)=>b.Skor-a.Skor).slice(0,max);
 }
 
 function roundDotNet(value, digits) {

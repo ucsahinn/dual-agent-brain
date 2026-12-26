@@ -43,8 +43,24 @@ function Test-GoGerileme {
     # bayragi KORUNUR (bir gece olculemedi diye kirmizi uyari sessizce sonmesin).
     # exit 5 = olcum DUSTU: rapor bu kosuda yenilenmemis olsa bile gerilemedir.
     param($Onceki, $Yeni, [int]$Kod, [double]$Tol = 0.05, $OncekiKayit = $null)
-    if ($Kod -eq 5 -and ($null -eq $Yeni -or -not [bool]$Yeni.vektorHazir)) {
+    if ($Kod -eq 5 -and $null -eq $Yeni) {
         return @{ Gerileme = $true; Olculdu = $true; Neden = 'olcum DUSTU (exit 5; rapor bu kosuda yenilenmedi)' }
+    }
+    # geri-getirme-olc dort ayri olcut kullanir. Vektor hazir olmasa bile
+    # kelime, fixture ve eski not denetimleri gercek bir hata bildirebilir.
+    if ($null -ne $Yeni -and ($Kod -eq 5 -or $Yeni.gecti -eq $false)) {
+        $nedenler = @()
+        if ($Yeni.vektorHazir -and [double]$Yeni.vektor.rank1 -lt [double]$Yeni.esik) {
+            $nedenler += "vektor rank-1 $($Yeni.vektor.rank1) < esik $($Yeni.esik)"
+        }
+        if ([int]$Yeni.bozukSha) { $nedenler += "fixture sha uyusmazligi $($Yeni.bozukSha)" }
+        $cek = $Yeni.cekimser
+        if ($cek -and [double]$cek.oran -gt [double]$cek.esik) {
+            $nedenler += "cekimser yanlis isabet $($cek.oran) > esik $($cek.esik) (kelime $($cek.kelimeYanlis), vektor $($cek.vektorYanlis), vaka $($cek.vaka))"
+        }
+        if ([int]$Yeni.eskiHit) { $nedenler += "eski not isabeti $($Yeni.eskiHit)" }
+        if (-not $nedenler.Count) { $nedenler += "rapor basarisiz, ayrinti yok (kod=$Kod)" }
+        return @{ Gerileme = $true; Olculdu = $true; Neden = "olcum DUSTU: $($nedenler -join ', ')" }
     }
     $olculemedi = ''
     if ($null -eq $Yeni) { $olculemedi = $(if ($Kod -eq 124) { 'olcum zaman asimina ugradi' } else { "olcum raporu yok (olculemedi, kod=$Kod)" }) }
@@ -57,7 +73,6 @@ function Test-GoGerileme {
         return @{ Gerileme = $false; Olculdu = $false; Neden = $olculemedi }
     }
     $r1 = [double]$Yeni.vektor.rank1
-    if ($Kod -eq 5 -or -not [bool]$Yeni.gecti) { return @{ Gerileme = $true; Olculdu = $true; Neden = "olcum DUSTU: vektor rank-1 $r1 < esik $($Yeni.esik)$(if ([int]$Yeni.bozukSha) { ", fixture sha uyusmazligi $($Yeni.bozukSha)" })" } }
     if ($null -ne $Onceki -and [bool]$Onceki.vektorHazir -and ([string]$Onceki.kaynak -eq [string]$Yeni.kaynak)) {
         $o1 = [double]$Onceki.vektor.rank1
         if ($r1 -lt ($o1 - $Tol)) { return @{ Gerileme = $true; Olculdu = $true; Neden = "vektor rank-1 $o1 -> $r1 (tolerans $Tol)" } }

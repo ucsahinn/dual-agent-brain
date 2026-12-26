@@ -48,7 +48,7 @@ Describe 'Get-BeyinClaudeArgs -Json ve flush baglantisi (E19)' {
     }
     It 'flush.ps1 olcumu acar ve makbuz/log notuna yazar; ek model cagrisi eklenmez' {
         $src = [IO.File]::ReadAllText((Join-Path $here 'flush.ps1'))
-        $src | Should Match 'Invoke-BeyinModel -Prompt \$prompt -Paths \$p -Model ''haiku'' -TimeoutSeconds 240 -OlcJson'
+        $src | Should Match 'Invoke-BeyinModel -Prompt \$prompt -Paths \$p -Model \$ozModel -TimeoutSeconds 240 -OlcJson'
         $src | Should Match 'Format-BeyinJetonNotu'
         $src | Should Match 'mkJeton'
         ([regex]::Matches($src, 'Invoke-BeyinModel')).Count | Should Be 1

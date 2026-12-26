@@ -294,7 +294,7 @@ try {
             # bicim-taninmadi, makine-thread, buyuk-*) yine silinir.
             $rt = Test-BeyinShouldRetry -Paths $p -TranscriptPath $job.Transcript -CurrentSize (Get-Item -LiteralPath $job.Transcript).Length
             $qMark = Get-BeyinMark -Paths $p -TranscriptPath $job.Transcript
-            $qYenidenDene = @('istisna', 'redaksiyon-hatasi', 'bayt-gecis-hatasi', 'model-hatasi', 'ozet-bicimi')
+            $qYenidenDene = $script:BeyinYenidenDenenir
             $qKurtarma = ($qYenidenDene -contains $qMark.Reason) -and ($qMark.Skips -lt 3)
             if (-not $rt.Retry -and -not $qKurtarma) {
                 Remove-BeyinQueueItem -File $job.File
@@ -325,15 +325,20 @@ try {
                 Remove-BeyinQueueItem -File $job.File
                 Unlock-SpawnDamga -Transcript $job.Transcript
                 Write-BeyinLog -Vault $vault -Message "session-start: kuyruk ogesi 5 baslatmada sonuclanmadi, birakildi -> $(Split-Path -Leaf $job.Transcript)"
+                Write-BeyinMakbuz -Paths $p -Script 'kuyruk' -Outcome 'KUYRUK_BIRAKILDI' -Agent ([string]$job.Agent) -Reason ([string]$job.Reason) -Key (Get-BeyinKey -Text $job.Transcript) -Note '5 baslatma'
                 continue
             }
             # Spawn'dan ONCE yazilir: sonra yazmak flush'in sildigi/yeniledigi kaydi geri getirebilirdi.
-            $null = Set-BeyinQueueBaslatma -File $job.File -Sayi ($job.Baslatma + 1)
+            if (-not (Set-BeyinQueueBaslatma -File $job.File -Sayi ($job.Baslatma + 1) -Ts $job.Ts)) {
+                Write-BeyinLog -Vault $vault -Message "session-start: kuyruk kaydi yenilendi ya da sayaci yazilamadi, sonraki acilisa kaldi -> $(Split-Path -Leaf $job.Transcript)"
+                Unlock-SpawnDamga -Transcript $job.Transcript
+                continue
+            }
             if (Start-BeyinScript -ScriptPath (Join-Path $p.Scripts 'flush.ps1') -Vault $vault -Params $qParams) {
                 $spawned++
                 $spawnedSet[([string]$job.Transcript).ToLowerInvariant()] = $true
             } else {
-                $null = Set-BeyinQueueBaslatma -File $job.File -Sayi $job.Baslatma
+                $null = Set-BeyinQueueBaslatma -File $job.File -Sayi $job.Baslatma -Ts $job.Ts
                 # Oge kuyrukta KALIR (silinmedi) - bir sonraki oturumda yeniden denenir.
                 Unlock-SpawnDamga -Transcript $job.Transcript
                 Write-BeyinLog -Vault $vault -Message "session-start: kuyruk ogesi spawn edilemedi, kuyrukta birakildi ($(Split-Path -Leaf $job.Transcript))"

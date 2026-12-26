@@ -5,9 +5,27 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat, portAcikMi, servisHazirla, altAjanMi, servisEskiMi, bagliIstemci } from './ortak.mjs';
+
+test('servis sahibi: PID tek basina yetmez, sorgu hatasi ve yeniden kullanilan PID yenilemeye izin vermez', async () => {
+  const { servisSahibiMi } = await import('./ortak.mjs');
+  const eski = () => '900\r\n';
+  assert.equal(servisSahibiMi(1234, 1000, eski), true);
+  assert.equal(servisSahibiMi(1234, 1000, () => '1001'), false);
+  assert.equal(servisSahibiMi(1234, 1000, () => 'baska'), false);
+  for (const sorun of [() => '', () => 'gecersiz', () => { throw new Error('erisim yok'); }]) {
+    assert.equal(servisSahibiMi(1234, 1000, sorun), null);
+  }
+  for (const pid of [-1, 0, NaN, 1.5, 4294967296]) assert.equal(servisSahibiMi(pid, 1000, eski), false);
+  assert.equal(servisSahibiMi(1234, NaN, eski), false);
+});
+
+test('servis sahibi: calisan test sureci bir Node uygulamasi olsa da ortak servis sayilmaz', { skip: process.platform !== 'win32' }, async () => {
+  const { servisSahibiMi } = await import('./ortak.mjs');
+  assert.notEqual(servisSahibiMi(process.pid, Date.now()), true);
+});
 
 test('kuyrukta kapanan, degisen veya kaybolan aktarim eski haliyle baslatilmaz', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-kuyruk-'));
@@ -35,6 +53,79 @@ test('ac: sistem ve kok klasorler reddedilir, proje klasoru kabul edilir', () =>
 });
 
 const BETIK = path.join(path.dirname(fileURLToPath(import.meta.url)), 'ortak.mjs');
+
+test('ac: evde parametresiz cagrida kasayi secer, acikca verilen kokleri reddeder', async () => {
+  const { acDizini } = await import('./ortak.mjs');
+  const kasa = path.resolve(path.dirname(BETIK), '../../..');
+  assert.equal(acDizini(undefined, os.homedir()), kasa);
+  const sistem = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+  assert.equal(acDizini(undefined, sistem), kasa);
+  for (const d of [os.homedir(), sistem, path.parse(os.homedir()).root]) {
+    assert.throws(() => acDizini(d, kasa), /acilmaz/);
+  }
+  assert.equal(acDizini(undefined, path.dirname(BETIK)), path.dirname(BETIK));
+  assert.equal(acDizini('motor', kasa), path.join(kasa, 'motor'));
+  assert.throws(() => acDizini(BETIK), /klasor/);
+  assert.throws(() => acDizini(path.join(kasa, 'yok-ortak-klasoru')), /klasor/);
+});
+
+test('durum: kapali kanalda kimlik dosyasi uretmez, ulasilamayan servisi acik gostermez', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-durum-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'servis.pid'), String(process.pid));
+    const r = spawnSync(process.execPath, [BETIK, 'durum'], {
+      env: { ...process.env, BEYIN_ORTAK_DIR: dir, BEYIN_ORTAK_PORT: '0' },
+      encoding: 'utf8', windowsHide: true, timeout: 15000,
+    });
+    assert.equal(r.status, 0, String(r.error || r.stderr));
+    assert.equal(fs.existsSync(path.join(dir, 'token')), false);
+    assert.doesNotMatch(r.stdout, /servis: CALISIYOR/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('oturumlar: ikinci sayfadaki hedefe ulasir, tekrar eden kimligi bir kez okur', async () => {
+  const { oturumlar } = await import('./ortak.mjs');
+  const okunan = [];
+  const c = { async iste(method, p) {
+    if (method === 'thread/loaded/list') return { result: p.cursor === 'devam'
+      ? { data: ['a', 'b'], nextCursor: null } : { data: ['a'], nextCursor: 'devam' } };
+    assert.equal(method, 'thread/read');
+    okunan.push(p.threadId);
+    return { result: { thread: { cwd: path.resolve(p.threadId), status: { type: 'idle' } } } };
+  } };
+  const liste = await oturumlar(c);
+  assert.equal(hedefSec(liste, { toProject: 'b' }).id, 'b');
+  assert.deepEqual(okunan, ['a', 'b']);
+});
+
+test('oturumlar: tek okuma hatasi diger teslimleri durdurmaz, eksik liste ile servis yenilenmez', async () => {
+  const { oturumlar } = await import('./ortak.mjs');
+  const c = { async iste(method, p) {
+    if (method === 'thread/loaded/list') return { result: { data: ['a', 'b', 'c'] } };
+    if (p.threadId === 'a') return { error: { message: 'okuma' } };
+    const thread = { cwd: path.resolve('ornek') };
+    if (p.threadId === 'b') thread.status = { type: 'idle' };
+    return { result: { thread } };
+  } };
+  await assert.rejects(oturumlar(c), /oturum/i);
+  const liste = await oturumlar(c, { kismi: true });
+  assert.equal(hedefSec(liste, { toProject: 'ornek' }).id, 'b');
+  assert.equal(hedefSec(liste, { toSession: 'a' }), null);
+  assert.equal(hedefSec(liste, { toSession: 'c' }), null);
+  await assert.rejects(oturumlar({ iste: async () => ({ error: {} }) }, { kismi: true }), /oturum/i);
+});
+
+test('oturumlar: liste/okuma hatasi, bilinmeyen durum ve tekrar eden imlec bos sayilmaz', async () => {
+  const { oturumlar } = await import('./ortak.mjs');
+  for (const yanit of [
+    [{ error: { message: 'liste' } }],
+    [{ result: { data: ['a'] } }, { error: { message: 'okuma' } }],
+    [{ result: { data: ['a'] } }, { result: { thread: { cwd: 'a' } } }],
+    [{ result: { data: [], nextCursor: 'x' } }, { result: { data: [], nextCursor: 'x' } }],
+  ]) {
+    await assert.rejects(oturumlar({ iste: async () => yanit.shift() || { result: { data: [] } } }), /oturum/i);
+  }
+});
 
 test('siradakiKayit: mesgul oturum baska oturumun kaydini bekletmez, kendi sirasini korur', () => {
   const a1 = { id: 'a1', toProject: 'bir' }, a2 = { id: 'a2', toProject: 'bir' }, b1 = { id: 'b1', toProject: 'iki' };

@@ -322,6 +322,15 @@ if ($Isci -and $kime -ne 'codex') { Hata "-Isci yalniz codex iscisine gider (-Ki
 # KAYIT TEK YOLDAN (2026-10-06): lib Add-BeyinHandoff (pano brifingi de ayni fonksiyonu
 # kullanir). Sozlesme ayni: alanlar fail-closed maskelenir, yazim geri okunur.
 $proje = ([string]$Proje).Trim()
+# -Proje bir etiket veya klasor olabilir. Ham yol temizleyiciye giderse
+# ayiraclar silinir ve ortak kanal hicbir proje ile eslestiremez.
+if ($proje -match '[\\/]' -or $proje -in @('.', '..')) {
+    try {
+        $tamYol = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($proje)
+        $proje = Get-BeyinProjectLeaf -Path $tamYol -Paths $p
+    } catch { Hata '-Proje icin gecerli bir klasor ya da proje adi verin.' }
+    if (-not $proje) { Hata '-Proje yolundan proje adi alinamadi.' }
+}
 if (-not $proje) { try { $proje = Get-BeyinProjectLeaf -Path (Get-Location).Path -Paths $p } catch { $proje = '' } }
 $tur = ([string]$Tur).Trim().ToLowerInvariant()
 if (-not $tur) { $tur = 'soru' }

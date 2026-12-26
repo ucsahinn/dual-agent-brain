@@ -21,6 +21,17 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.7 - 2026-12-26 - sessiz kayiplar ve ortak kanal
+
+- Bekleyen ozet kaydi o an okunamazsa artik silinmez; bozuk kayit `.bozuk` adiyla saklanir ve siradaki isleri tutmaz. Ayni anda gelen yeni istek eski kayitla ezilmez.
+- Uc denemede ozetlenemeyen oturum `beyin doktor` ciktisinda gorunur (onceki bolumu ozetlenmis olsa da). Kucuk model iki kez bicim disi yanit verirse son denemeyi daha guclu model (sonnet) yapar; bu deneme daha pahalidir.
+- Vektor aramasi calismadiginda verilen ipucu icin en az iki nadir kelime tutmali. 24 konu disi soruda yanlis ipucu 9'dan 1'e indi, dogru notu bulma orani ayni kaldi. Esik ayni sorularla secildi; yeni orneklerle tekrar bakilacak. `beyin ara` degismedi.
+- `beyin ortak ac` ana klasorden yazilinca Beyin klasorunde acilir. Okunamayan tek bir oturum digerlerine mesaj gitmesini durdurmaz. `beyin ortak durum` artik dosya olusturmaz.
+- `beyin aktar -Proje` tam klasor yolu da kabul eder.
+- Gece olcumu dustugunde gercek neden yazilir (once her durumda vektor puani gosteriliyordu).
+- Codex raporu yazilinca proje klasorunde `reports.lock` kalmaz.
+- Testler: `.state` altindaki calisma kopyasinda da bulunur ve gercek kasa verisi istemez.
+
 ## 1.16.6 - 2026-12-26 - daha az gurultu
 
 - Kendiliginden eklenen "ilgili kavram" notu, ancak o soru icin diger notlardan belirgin bicimde one cikiyorsa verilir. 188 gercek mesajda eklenen not sayisi 275'ten 172'ye indi, dondurulmus olcumde dogru notu bulma orani ayni kaldi (0,969). Esik, elle isaretlenen 53 ornekte hem secildi hem olculdu; yeni orneklerle tekrar bakilacak. `beyin ara` sonuclari suzulmez.

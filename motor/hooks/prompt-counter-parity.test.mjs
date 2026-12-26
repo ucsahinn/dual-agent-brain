@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const source = path.dirname(fileURLToPath(import.meta.url));
@@ -31,6 +30,7 @@ const cases = [
   ['Codex session marker', 'Uzun ama siradan bir mesaj, Node fallback ile PowerShell esit olmali'],
   ['team worker mode', 'Kisa brief', 0, { AGENTCHEF_TEAM_TASK: 'TASK-1', AGENTCHEF_TEAM_RUN: 'RUN-1' }],
   ['child session', 'hi', 0, { BEYIN_CHILD: '1' }],
+  ['large keyword index', 'zip teslim arsivi acilarak kok ve manifest dogrulama hakkinda ne biliyoruz ozetle lutfen'],
   ['real retrieval zip archive', 'zip teslim arsivi acilarak kok ve manifest dogrulama hakkinda ne biliyoruz ozetle lutfen', 0, {}, true],
   ['real retrieval worker ownership', 'zamanli is sahiplik belirteci eski isci yayin engeli hakkinda ne biliyoruz lutfen', 0, {}, true],
   ['real retrieval restart slice', 'zamanlayici yeniden baslatmada ilk dilimi atlama hakkinda ne biliyoruz lutfen', 0, {}, true],
@@ -48,27 +48,49 @@ function copyTree(from, to) {
   }
 }
 
-async function startEmbeddingServer() {
-  const realVault = path.resolve(source, '..', '..');
+const targets = ['zip-teslim-arsivi-acilarak-kok-ve-manifest-dogrulama','zamanli-is-sahiplik-belirteci-eski-isci-yayin-engeli','zamanlayici-yeniden-baslatmada-ilk-dilimi-atlama'];
+
+// Exercise the actual index reader and standout filter on a clean checkout.
+// Three orthogonal matches and 50 distractors keep the corpus deterministic.
+function seedVectorVault(root, withVectors = true) {
+  const notes = path.join(root, '86-compiled', 'concepts');
+  const state = path.join(root, 'motor', 'scripts', '.state');
+  fs.mkdirSync(notes, { recursive: true });
+  fs.mkdirSync(state, { recursive: true });
+  const slugs = [...targets, ...Array.from({ length: 50 }, (_, i) => 'unrelated-' + i)];
+  const dim = 4, bin = Buffer.alloc(slugs.length * dim * 4);
+  const items = slugs.map((slug, i) => {
+    bin.writeFloatLE(1, (i * dim + Math.min(i, 3)) * 4);
+    const title = slug.replaceAll('-', ' '), file = path.join(notes, slug + '.md');
+    fs.writeFileSync(file, `---\ntitle: ${title}\n---\n\nFixture ${i}\n`);
+    fs.utimesSync(file, 1700000000, 1700000000);
+    return { dosya: slug + '.md', baslik: title, guncel: '', ozet: 'Fixture ' + i, bterim: title.split(' '), gterim: ['fixture'], parcalar: [] };
+  });
+  if (!withVectors) return;
+  fs.writeFileSync(path.join(state, 'kavram-indeks.dat'), JSON.stringify({ items }));
+  fs.writeFileSync(path.join(state, 'kavram-vektor.dat'), JSON.stringify({ v: 1, model: 'parity', dim, items: slugs.map(slug => ({ slug })) }));
+  fs.writeFileSync(path.join(state, 'kavram-vektor.bin'), bin);
+}
+
+async function startEmbeddingServer(fixtureDir) {
+  const realVault = process.env.BEYIN_REAL_VAULT_SMOKE === '1' ? path.resolve(source, '..', '..') : fixtureDir;
+  if (realVault === fixtureDir) seedVectorVault(fixtureDir);
   const meta = JSON.parse(fs.readFileSync(path.join(realVault, 'motor', 'scripts', '.state', 'kavram-vektor.dat'), 'utf8'));
   const dim = Number(meta.dim), bin = fs.readFileSync(path.join(realVault, 'motor', 'scripts', '.state', 'kavram-vektor.bin'));
-  const targets = ['zip-teslim-arsivi-acilarak-kok-ve-manifest-dogrulama','zamanli-is-sahiplik-belirteci-eski-isci-yayin-engeli','zamanlayici-yeniden-baslatmada-ilk-dilimi-atlama'];
   const vectors = Object.fromEntries(targets.map(slug => {
     const i=meta.items.findIndex(x=>String(x.slug).toLowerCase()===slug); if(i<0) throw new Error(`missing vector fixture ${slug}`);
     return [slug,Array.from({length:dim},(_,j)=>bin.readFloatLE((i*dim+j)*4))];
   }));
-  const probe = await requireFreePort();
-  const fixtureDir=fs.mkdtempSync(path.join(os.tmpdir(),'beyin-embed-fixture-')), fixtureFile=path.join(fixtureDir,'vectors.json');
+  const fixtureFile = path.join(fixtureDir, 'vectors.json');
   fs.writeFileSync(fixtureFile,JSON.stringify(vectors),'utf8');
-  const script = `const http=require('node:http'),fs=require('node:fs');const v=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));http.createServer((q,s)=>{let b='';q.on('data',x=>b+=x);q.on('end',()=>{const p=JSON.parse(b).input[0].toLowerCase();const key=p.includes('zip teslim')?${JSON.stringify(targets[0])}:p.includes('sahiplik')?${JSON.stringify(targets[1])}:${JSON.stringify(targets[2])};s.writeHead(200,{'content-type':'application/json'});s.end(JSON.stringify({model:${JSON.stringify(meta.model)},embeddings:[v[key]]}))})}).listen(${probe},'127.0.0.1',()=>console.log('ready'));`;
+  const script = `const http=require('node:http'),fs=require('node:fs');const v=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const server=http.createServer((q,s)=>{let b='';q.on('data',x=>b+=x);q.on('end',()=>{const p=JSON.parse(b).input[0].toLowerCase();const key=p.includes('zip teslim')?${JSON.stringify(targets[0])}:p.includes('sahiplik')?${JSON.stringify(targets[1])}:${JSON.stringify(targets[2])};s.writeHead(200,{'content-type':'application/json'});s.end(JSON.stringify({model:${JSON.stringify(meta.model)},embeddings:[v[key]]}))})}).listen(0,'127.0.0.1',()=>console.log(server.address().port));`;
   const child = spawn(process.execPath, ['-e', script, fixtureFile], { stdio: ['ignore','pipe','ignore'], windowsHide: true });
-  await new Promise((resolve, reject) => { const timer=setTimeout(()=>reject(new Error('local embedding fixture did not start')),5000); child.once('error',reject); child.stdout.once('data',()=>{clearTimeout(timer);resolve();}); });
-  return { child, url: `http://127.0.0.1:${probe}`, fixtureDir };
-}
-
-function requireFreePort() {
-  // The isolated helper process binds immediately after this short reservation.
-  return new Promise((resolve, reject) => { const s=net.createServer(); s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(e=>e?reject(e):resolve(p));}); });
+  const port = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill(); reject(new Error('local embedding fixture did not start')); }, 5000);
+    child.once('error', e => { clearTimeout(timer); reject(e); });
+    child.stdout.once('data', data => { clearTimeout(timer); resolve(Number(data.toString().trim())); });
+  });
+  return { child, url: `http://127.0.0.1:${port}`, realVault, model: meta.model };
 }
 
 function snapshot(root) {
@@ -102,9 +124,11 @@ function snapshot(root) {
   return files.sort((a, b) => a[0].localeCompare(b[0]));
 }
 
-test('25 prompt-counter cases match PowerShell output and written state', async () => {
+test(`${cases.length} prompt-counter cases match PowerShell output and written state`, async t => {
   let fallbackCount = 0;
-  const embedding = await startEmbeddingServer();
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beyin-embed-fixture-'));
+  t.after(() => fs.rmSync(fixtureDir, { recursive: true, force: true }));
+  const embedding = await startEmbeddingServer(fixtureDir);
   try { for (const [label, prompt, priorCount = 0, extraEnv = {}, seedReal = false, withBom = false] of cases) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'beyin-pc-parity-'));
     try {
@@ -130,8 +154,9 @@ test('25 prompt-counter cases match PowerShell output and written state', async 
           fs.writeFileSync(concept, '---\ntitle: Semantic Retrieval\nupdated: 2026-12-08\n---\n\nsemantic retrieval state parity concepts');
           const fixed = new Date('2026-12-08T00:00:00.000Z'); fs.utimesSync(concept, fixed, fixed);
         }
+        if (label === 'large keyword index') seedVectorVault(root, false);
         if (seedReal) {
-          const realVault = path.resolve(source, '..', '..');
+          const realVault = embedding.realVault;
           copyTree(path.join(realVault, '86-compiled', 'concepts'), path.join(root, '86-compiled', 'concepts'));
           const state = path.join(root, 'motor', 'scripts', '.state'); fs.mkdirSync(state, { recursive: true });
           for (const name of ['kavram-indeks.dat', 'kavram-vektor.dat', 'kavram-vektor.bin']) {
@@ -154,10 +179,14 @@ test('25 prompt-counter cases match PowerShell output and written state', async 
         // PowerShell's ConvertFrom-Json does not accept the BOM from this piped
         // stdin on this host; feed its reference the same JSON without the BOM.
         const referenceInput = withBom && root !== roots[0] ? payload.slice(1) : payload;
-        const result = spawnSync(program, args, { cwd: root, input: referenceInput, encoding: 'utf8', timeout: seedReal && root !== roots[0] ? 120000 : 15000, windowsHide: true, env: { ...process.env, ...extraEnv, ...(seedReal ? {BEYIN_OLLAMA_URL:embedding.url,BEYIN_EMBED_MODEL:JSON.parse(fs.readFileSync(path.join(path.resolve(source,'..','..'),'motor','scripts','.state','kavram-vektor.dat'),'utf8')).model} : {}), ...(root === roots[0] ? {BEYIN_PROMPT_COUNTER_TIMING_FILE:timingFile} : {}), BEYIN_AGENT: 'claude' } });
+        const result = spawnSync(program, args, { cwd: root, input: referenceInput, encoding: 'utf8', timeout: seedReal && root !== roots[0] ? 120000 : 15000, windowsHide: true, env: { ...process.env, ...extraEnv, ...(seedReal ? {BEYIN_OLLAMA_URL:embedding.url,BEYIN_EMBED_MODEL:embedding.model} : {}), ...(root === roots[0] ? {BEYIN_PROMPT_COUNTER_TIMING_FILE:timingFile} : {}), BEYIN_VAULT: root, BEYIN_AGENT: 'claude' } });
         assert.equal(result.error, undefined, `${label}: ${result.error}`);
         assert.equal(result.status, 0, `${label}: ${result.stderr}`);
-        if (seedReal) assert.match(result.stdout, /UserPromptSubmit/, `${label}: isolated hook process must emit retrieval output`);
+        if (seedReal) {
+          assert.match(result.stdout, /UserPromptSubmit/, `${label}: isolated hook process must emit retrieval output`);
+          const expected = targets[prompt.includes('zip teslim') ? 0 : prompt.includes('sahiplik') ? 1 : 2];
+          assert.ok(result.stdout.includes(expected + '.md'), `${label}: missing expected concept`);
+        }
         if (root === roots[0]) {
           const saved=JSON.parse(fs.readFileSync(path.join(hooks,'.state','sessions','parity-1.json'),'utf8'));
           assert.equal(saved.prompts,priorCount+(extraEnv.BEYIN_CHILD==='1'?0:1),`${label}: state must be keyed to parity-1`);
@@ -166,12 +195,17 @@ test('25 prompt-counter cases match PowerShell output and written state', async 
           const timing = fs.readFileSync(timingFile,'utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
           fallbackCount += timing.filter(x => x.fallback === true).length;
         }
-        outputs.push({ stdout: result.stdout, files: snapshot(root) });
+        const files = snapshot(root);
+        if (label === 'large keyword index') {
+          assert.ok(result.stdout.includes(targets[0] + '.md'), 'keyword search must find the rare terms');
+          assert.ok(files.some(([name, data]) => name.includes('makbuz') && data.includes('yol=kelime')), 'must exercise keyword retrieval');
+        }
+        outputs.push({ stdout: result.stdout, files });
       }
       assert.deepEqual(outputs[0], outputs[1], label);
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
-  } finally { embedding.child.kill(); fs.rmSync(embedding.fixtureDir,{recursive:true,force:true}); }
+  } finally { embedding.child.kill(); }
   assert.equal(fallbackCount, 1, 'only the team-run case uses PowerShell fallback');
   console.log(`Parity corpus fallback count: ${fallbackCount}/${cases.length}`);
 });

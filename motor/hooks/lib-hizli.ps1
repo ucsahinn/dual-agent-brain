@@ -168,7 +168,9 @@ function Find-BeyinRelevantConcepts {
         [string]$Query,
         [int]$EnFazla = 2,
         [int]$Esik = 2,         # kac AYRI terim tutmali (baslik terimi 2 sayar)
-        [switch]$SonmeYok
+        [switch]$SonmeYok,
+        # Yalniz kendiliginden eklenen ipucu icin; 'beyin ara' suzulmez (rankConcepts {rare} ile ayni).
+        [switch]$Nadir
     )
     $qt = @(Get-BeyinKelimeler -Text $Query)
     if ($qt.Count -lt 2) { return @() }   # tek kelimelik prompt: sinyal yok
@@ -177,8 +179,9 @@ function Find-BeyinRelevantConcepts {
     if ($idx.Count -eq 0) { return @() }
 
     $skorlu = New-Object System.Collections.Generic.List[object]
+    $df = @{}
     foreach ($it in $idx) {
-        $skor = 0; $tutan = @()
+        $skor = 0; $tutan = @(); $gecen = @{}
         # Score one heading-bounded chunk at a time; unrelated sections cannot
         # jointly satisfy the two-term relevance gate. Old caches remain readable.
         $chunks = @([pscustomobject]@{terim=@($it.gterim)}) + @($it.parcalar | Where-Object { $_ })
@@ -188,8 +191,10 @@ function Find-BeyinRelevantConcepts {
                 if ($it.bterim -contains $t) { $chunkScore += 2; $matched += $t }
                 elseif ($chunk.terim -contains $t) { $chunkScore++; $matched += $t }
             }
+            foreach ($t in $matched) { $gecen[$t] = 1 }
             if ($chunkScore -gt $skor) { $skor=$chunkScore; $tutan=$matched }
         }
+        foreach ($t in $gecen.Keys) { $df[$t] = 1 + [int]$df[$t] }
         # IKI KOSUL BIRDEN: hem agirlikli skor esigi hem EN AZ IKI AYRI TERIM.
         #
         # Tek basina skor esigi yetmiyor, cunku baslikta gecen bir terim 2 puan
@@ -202,6 +207,14 @@ function Find-BeyinRelevantConcepts {
         if ($skor -ge $Esik -and $tutan.Count -ge 2) {
             $skorlu.Add([pscustomobject]@{ Item = $it; Skor = $skor; Tutan = @($tutan) })
         }
+    }
+    # NADIR KELIME (1.16.7): tutan terimlerden en az ikisi notlarin %5'inden azinda gecmeli; 'zaman' + 'gerekir' gibi
+    # iki siradan kelime konu ortusmesi degildir. Olculdu (832 not): 24 konu disi soruda yanlis 9 -> 1, rank-1 ayni.
+    if ($Nadir -and $idx.Count -ge 50) {
+        $enCok = [math]::Max([double]3, [double]($idx.Count * 0.05))   # int ilk arguman yuvarlatir, Node'dan ayrisir
+        $kalan = New-Object System.Collections.Generic.List[object]
+        foreach ($x in $skorlu) { if (@($x.Tutan | Where-Object { $df[$_] -le $enCok }).Count -ge 2) { $kalan.Add($x) } }
+        $skorlu = $kalan
     }
     if ($skorlu.Count -eq 0) { return @() }
     if (-not $SonmeYok) {
@@ -1141,13 +1154,16 @@ function Invoke-BeyinWithLock {
     param(
         [string]$LockPath,
         [scriptblock]$Action,
-        [int]$TimeoutSeconds = 30
+        [int]$TimeoutSeconds = 30,
+        # Kullanicinin proje klasorundeki kilit: tutamac kapaninca isletim sistemi siler, bekleyen yeniden olusturur.
+        [switch]$KapanincaSil
     )
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $secenek = $(if ($KapanincaSil) { [System.IO.FileOptions]::DeleteOnClose } else { [System.IO.FileOptions]::None })
     $fs = $null
     while ($null -eq $fs) {
         try {
-            $fs = [System.IO.File]::Open($LockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+            $fs = New-Object System.IO.FileStream($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None, 4096, $secenek)
         } catch {
             if ((Get-Date) -ge $deadline) { throw "kilit alinamadi: $LockPath" }
             Start-Sleep -Milliseconds 200

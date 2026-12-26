@@ -42,6 +42,13 @@ public sealed class BeyinChannelJob : IDisposable {
 }
 '@
 }
+function Get-KanalNotifySession {
+    # Bildirim yalniz kanali kullanan Claude oturumuna gider; Codex ya da elle calistirmada adres yok (genel).
+    if ($env:CODEX_SESSION_ID -or $env:CODEX_THREAD_ID) { return '' }
+    $value=[string]$env:CLAUDE_CODE_SESSION_ID
+    if ($value -cmatch '^[A-Za-z0-9_-]{1,64}$') { return $value }
+    return ''
+}
 function Get-KanalOwnerSession {
     foreach ($key in @('BEYIN_KANAL_OWNER','CODEX_SESSION_ID','CODEX_THREAD_ID','CLAUDE_SESSION_ID')) {
         $value=[Environment]::GetEnvironmentVariable($key)

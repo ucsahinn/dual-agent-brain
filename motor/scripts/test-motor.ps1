@@ -120,7 +120,9 @@ if ($Suite -in @('All','Pester') -and -not $skipPesterForNodeOnly) {
     $motorRunnerErrors = New-Object System.Collections.Generic.List[string]
     Write-Output "Pester $((Get-Module Pester).Version), PowerShell $($PSVersionTable.PSVersion): $PesterMode run started"
     $motorPreviousPreference = $ErrorActionPreference
+    $motorOncekiModelsiz = $env:BEYIN_TEST_MODELSIZ
     try {
+        $env:BEYIN_TEST_MODELSIZ = '1'   # testler arka planda model cagrisi baslatmaz (Start-BeyinScript); finally geri alir
         if ($PesterPath.Count) { $sourceTests = @($PesterPath | ForEach-Object { (Get-Item -LiteralPath $_ -ErrorAction Stop).FullName }) }
         elseif ($Degisen) {
             $git = (Get-Command git.exe -ErrorAction Stop).Source
@@ -213,7 +215,7 @@ if ($Suite -in @('All','Pester') -and -not $skipPesterForNodeOnly) {
             $motorBatches.Add($motorResult)
         }
     } catch { $motorRunnerErrors.Add([string]$_.Exception.Message) }
-    finally { $ErrorActionPreference = $motorPreviousPreference }
+    finally { $ErrorActionPreference = $motorPreviousPreference; $env:BEYIN_TEST_MODELSIZ = $motorOncekiModelsiz }
     $summary = [ordered]@{
         ts=(Get-Date).ToString('o'); mode=$PesterMode; powershell=[string]$PSVersionTable.PSVersion; pester=[string](Get-Module Pester).Version
         host=$motorHostContext
@@ -239,7 +241,9 @@ if ($Suite -in @('All','Node')) {
         if($Degisen){$files=$nodeSelected}
         $node = (Get-Command node.exe -ErrorAction Stop).Source
         Write-Output "Node: $($files.Count) test files, concurrency 1"
-        & $node --test --test-concurrency=1 @files 2>&1 | Tee-Object -FilePath (Join-Path $results 'node.tap')
+        $motorOncekiModelsiz = $env:BEYIN_TEST_MODELSIZ
+        try { $env:BEYIN_TEST_MODELSIZ = '1'; & $node --test --test-concurrency=1 @files 2>&1 | Tee-Object -FilePath (Join-Path $results 'node.tap') }
+        finally { $env:BEYIN_TEST_MODELSIZ = $motorOncekiModelsiz }
         if ($LASTEXITCODE -ne 0) { $failed++ }
     }
 }

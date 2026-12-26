@@ -106,6 +106,16 @@ Describe 'veri kaybi: gunluk isareti ve tur kesimi' {
         Reset-BeyinCompileAttempt -Paths $tp -Names @('2026-01-02.md')
         Test-BeyinDerlemeYedekGerekli -Paths $tp | Should Be $false
     }
+    It 'test kosusu arka planda ozet ya da derleme baslatmaz' {
+        $k = Join-Path $TestDrive 'modelsiz'; New-Item -ItemType Directory -Force -Path $k | Out-Null
+        foreach ($ad in 'flush.ps1', 'compile.ps1') { [IO.File]::WriteAllText((Join-Path $k $ad), "'x' | Set-Content (Join-Path `$PSScriptRoot 'kostu.txt')") }
+        $onceki = $env:BEYIN_TEST_MODELSIZ
+        try {
+            $env:BEYIN_TEST_MODELSIZ = '1'
+            foreach ($ad in 'flush.ps1', 'compile.ps1') { Start-BeyinScript -ScriptPath (Join-Path $k $ad) -Vault $k | Should Be $false }
+        } finally { $env:BEYIN_TEST_MODELSIZ = $onceki }
+        Test-Path -LiteralPath (Join-Path $k 'kostu.txt') | Should Be $false
+    }
     It 'kuyruk ogesi baslatinca silinmez, baslatma sayisi tasinir' {
         $v = Join-Path $TestDrive 'kuyruk'; $tp = Get-BeyinPaths -Vault $v
         New-Item -ItemType Directory -Force -Path $tp.ScrState | Out-Null

@@ -21,6 +21,12 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.6 - 2026-12-26 - daha az gurultu
+
+- Kendiliginden eklenen "ilgili kavram" notu, ancak o soru icin diger notlardan belirgin bicimde one cikiyorsa verilir. 188 gercek mesajda eklenen not sayisi 275'ten 172'ye indi, dondurulmus olcumde dogru notu bulma orani ayni kaldi (0,969). Esik, elle isaretlenen 53 ornekte hem secildi hem olculdu; yeni orneklerle tekrar bakilacak. `beyin ara` sonuclari suzulmez.
+- Codex kanali basina en cok bir acik bildirim kalir ve isi veren oturuma gider. Teslim edilemeyen bildirimi, kanal bosta kapaninca diger oturumlar da gorur; is takildigi icin kapanan kanalda bildirim `beyin aktar` ile gorulur.
+- Testler artik arka planda gercek ozet ya da derleme baslatmaz.
+
 ## 1.16.5 - 2026-12-25 - veri kaybi, gizlilik ve hiz duzeltmeleri
 
 - Cok uzun gunlerin gunlugu yarida kalmaz: islenen her bolum deneme sayacini sifirlar, sonradan buyuyen gun yeniden derlenir. Tavana takilan gunu `beyin derle-zorla` geri alir.

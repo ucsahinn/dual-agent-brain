@@ -2697,6 +2697,9 @@ function Start-BeyinScript {
         [switch]$Kopuk
     )
     if (-not (Test-Path -LiteralPath $ScriptPath)) { return $false }
+    # TEST KOSUSU: kancalari gercek stdin ile kosan testler arka planda GERCEK ozet/derleme cagrisi baslatiyordu
+    # (2026-12-25, ayri kopyada olculdu). WMI ile dogan surec ortami miras almaz; kapi bu yuzden burada.
+    if ($env:BEYIN_TEST_MODELSIZ -eq '1' -and (Split-Path -Leaf $ScriptPath) -in @('flush.ps1', 'compile.ps1')) { return $false }
 
     $argList = New-Object System.Collections.Generic.List[string]
     $argList.Add('-NoProfile'); $argList.Add('-ExecutionPolicy'); $argList.Add('Bypass')

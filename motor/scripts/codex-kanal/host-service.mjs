@@ -312,7 +312,7 @@ export class ChannelHost {
    this.record.SessionId=response.thread.id;this.record.PreviousSessions=[...(this.record.PreviousSessions||[]),previous];
   }
   if(taskKey)this.record.TaskKey=taskKey;
-  this.record.Turn=(this.record.Turn||0)+1;this.record.RetryCount=0;this.record.Attempts=0;
+  this.closeNotices('kanal: yeni tur');this.record.Turn=(this.record.Turn||0)+1;this.record.RetryCount=0;this.record.Attempts=0;
   this.lateTurn=null;delete this.record.PendingTurn;this.record.ActiveTurn='';
   this.supervisor.reset();this.ledger.add('turn-'+this.record.Turn+'-start','running',this.record.Turn);
   this.record.PromptHash=createHash('sha256').update(text.replace(/\r\n/g,'\n').trimEnd()).digest('hex');
@@ -364,7 +364,7 @@ export class ChannelHost {
   if(request.owner!==this.cfg.owner)throw new Error('Channel owner mismatch');
   switch(request.method){
    case 'durum':return {...this.record};
-   case 'sor':{const result=this.turnQueue.then(()=>this.runTurn(request.text,request.taskKey,request.claimKey));this.turnQueue=result.catch(()=>{});return result;}
+   case 'sor':{const result=this.turnQueue.then(()=>{this.record.NotifySession=/^[A-Za-z0-9_-]{1,64}$/.test(request.notifySession||'')?request.notifySession:'';return this.runTurn(request.text,request.taskKey,request.claimKey);});this.turnQueue=result.catch(()=>{});return result;}
    case 'steer':if(!this.active?.id)throw new Error('No active turn');return this.rpc.call('turn/steer',{threadId:this.record.SessionId,expectedTurnId:this.active.id,input:[{type:'text',text:request.text}]});
    case 'interrupt':if(!this.active?.id)throw new Error('No active turn');return this.rpc.call('turn/interrupt',{threadId:this.record.SessionId,turnId:this.active.id});
    case 'onay':{
@@ -394,6 +394,22 @@ export class ChannelHost {
    });
   }
  }
+ // One open notice per channel: a newer turn makes the older notice useless.
+ closeNotices(reason){this.updateNotices(()=>({status:'tamam',a2aStatus:'completed',doneBy:reason,doneTs:new Date().toISOString()}));}
+ // /clear or exit retires the addressed session: an undelivered notice then goes to everyone.
+ releaseNotices(){
+  this.updateNotices((notice,file)=>notice.toSession&&!fs.existsSync(path.join(path.dirname(file),'../handoff-teslim',String(notice.toSession).replace(/[^A-Za-z0-9_-]/g,''),notice.id))?{toSession:''}:null);
+ }
+ updateNotices(change){
+  let names;try{names=fs.readdirSync(this.directory).filter(n=>n.startsWith('notified-'));}catch{return;}
+  for(const name of names){
+   try{
+    const file=fs.readFileSync(path.join(this.directory,name),'utf8');if(!path.isAbsolute(file)||!/^\d{8}T\d{6}-[a-f0-9]{4}\.json$/.test(path.basename(file)))continue;
+    const notice=JSON.parse(fs.readFileSync(file,'utf8'));
+    if(notice.status==='acik'&&String(notice.question).startsWith('Kanal '+this.record.Id+' ')){const fields=change(notice,file);if(fields)atomicJson(file,{...notice,...fields});}
+   }catch{}
+  }
+ }
  notify(status){
   if(!this.cfg.handoffDirectory)return;
   // The record's canonical state owns notifications, even for stale launch plans.
@@ -406,9 +422,12 @@ export class ChannelHost {
   // Same local handoff JSON format; never touch the curated/derived Markdown views.
   const key=this.record.Id+'-'+this.record.Turn+'-'+status,marker=path.join(this.directory,'notified-'+key);
   try{const fd=fs.openSync(marker,'wx');fs.closeSync(fd);}catch{return;}
+  this.closeNotices('kanal: yeni bildirim');
   fs.mkdirSync(handoffDirectory,{recursive:true});const now=new Date();
   const id=now.toISOString().replace(/[-:]/g,'').slice(0,15)+'-'+randomUUID().replaceAll('-','').slice(0,4);
-  atomicJson(path.join(handoffDirectory,id+'.json'),{v:2,id,ts:now.toISOString(),from:{agent:'codex',project:path.basename(this.record.Project)},to:'claude',kind:'bilgi',status:'acik',a2aStatus:'submitted',doneBy:'',doneTs:'',question:'Kanal '+this.record.Id+' '+status+'; beyin codex durum '+this.record.Id});
+  const file=path.join(handoffDirectory,id+'.json');
+  atomicJson(file,{v:2,id,ts:now.toISOString(),from:{agent:'codex',project:path.basename(this.record.Project)},to:'claude',toSession:this.record.NotifySession||'',kind:'bilgi',status:'acik',a2aStatus:'submitted',doneBy:'',doneTs:'',question:'Kanal '+this.record.Id+' '+status+'; beyin codex durum '+this.record.Id});
+  try{fs.writeFileSync(marker,file);}catch{}
  }
  async supervise(now=Date.now()){
   const action=this.supervisor.tick(this.lastEvent,now,Boolean(this.active),Boolean(this.record.BudgetBlocked));
@@ -417,7 +436,7 @@ export class ChannelHost {
    this.ledger.add('turn-'+this.record.Turn+'-stalled','stalled',this.record.Turn);this.notify('stalled');
    this.detachTurn(new Error('Worker stalled'),'stalled');await this.close('stalled');
   }
-  if(!this.active&&!this.turnBusy&&this.limitQueue.value?.status!=='planned'&&now-this.idleSince>=(this.cfg.idleMs||30*60000))await this.close('closed','idle');
+  if(!this.active&&!this.turnBusy&&this.limitQueue.value?.status!=='planned'&&now-this.idleSince>=(this.cfg.idleMs||30*60000)){this.releaseNotices();await this.close('closed','idle');}
  }
  async resumeDue(){
   if(this.autoResuming||this.active||this.turnBusy||(this.record.BudgetBlocked&&this.record.BillingMode==='api'))return;

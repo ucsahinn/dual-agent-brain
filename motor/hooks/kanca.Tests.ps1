@@ -18,12 +18,15 @@ function Invoke-Kanca([string]$Betik, [hashtable]$Payload) {
     $in  = Join-Path $env:TEMP ("kanca-test-in-"  + [guid]::NewGuid().ToString('N') + '.json')
     $out = Join-Path $env:TEMP ("kanca-test-out-" + [guid]::NewGuid().ToString('N') + '.json')
     [IO.File]::WriteAllText($in, ($Payload | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+    $oncekiModelsiz = $env:BEYIN_TEST_MODELSIZ
     try {
+        $env:BEYIN_TEST_MODELSIZ = '1'
         cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $here $Betik)`" < `"$in`" > `"$out`" 2>&1" | Out-Null
         $raw = [IO.File]::ReadAllText($out)
         if (-not $raw.Trim()) { return '' }
         try { return [string](ConvertFrom-Json $raw).hookSpecificOutput.additionalContext } catch { return $raw }
     } finally {
+        $env:BEYIN_TEST_MODELSIZ = $oncekiModelsiz
         Remove-Item -LiteralPath $in, $out -Force -ErrorAction SilentlyContinue
     }
 }

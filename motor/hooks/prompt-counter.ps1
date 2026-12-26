@@ -164,7 +164,7 @@ try {
         $kapiAcik = (@(Get-BeyinKelimeler -Text $prompt).Count -ge 2)
         if (-not $kapiAcik) { $yol = 'kapi-kapali' }
         if ($kapiAcik -and $mkSw.ElapsedMilliseconds -lt 1200 -and (Test-BeyinVectorReady -Paths $p)) {
-            $vr = Find-BeyinRelevantConceptsVec -Paths $p -Query $prompt -EnFazla ($enFazla + $gosterilen.Count + 2) -TimeoutMs 800
+            $vr = Find-BeyinRelevantConceptsVec -Paths $p -Query $prompt -EnFazla ($enFazla + $gosterilen.Count + 2) -TimeoutMs 800 -OneCikma
             if ($vr.Ok) { $bulunan = @($vr.Sonuc); $yol = 'vektor' } else { $yol = 'kelime(vektor-dusme)' }
         }
         if ($null -eq $bulunan) { $bulunan = if ($kapiAcik) { @(Find-BeyinRelevantConcepts -Paths $p -Query $prompt -EnFazla ($enFazla + $gosterilen.Count + 2)) } else { @() } }

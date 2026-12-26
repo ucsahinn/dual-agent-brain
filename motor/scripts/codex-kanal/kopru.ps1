@@ -155,6 +155,7 @@ function Send-KanalBridge($Context,[string]$Id,[string]$Method,[string]$Text='',
             $message.claimKey=$key
             $message.taskKey=$(if (-not (Get-KanalClaimScope $r $Text) -and $r.TaskKey) { $r.TaskKey } else { $key })
             $message.claimRequest=$request
+            $message.notifySession=(Get-KanalNotifySession)
         }finally{$gate.Dispose()}
     }
     $temp=$file+'.tmp';[IO.File]::WriteAllText($temp,($message|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding $false));[IO.File]::Move($temp,$file)

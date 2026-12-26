@@ -227,7 +227,9 @@ function Find-BeyinRelevantConceptsVec {
         # F2: RRF uses the union of independent vector and keyword rankings.
         # Frozen holdout 2026-10-28: hybrid and rrf60 rank-1 both 0.969 (32 cases).
         [string]$Fusion = '',
-        [switch]$SonmeYok
+        [switch]$SonmeYok,
+        # Yalniz kendiliginden eklenen ipuclari icin; elle arama ('beyin ara') suzulmez.
+        [switch]$OneCikma
     )
     $r = @{ Ok = $false; Sonuc = @() }
     if (-not $Fusion) { $Fusion = Get-BeyinRetrievalFusion }
@@ -259,6 +261,13 @@ function Find-BeyinRelevantConceptsVec {
             for ($j = 0; $j -lt $dim; $j++) { $acc += $all[$b + $j] * $qv[$j] }
             $skor[$i] = $acc
         }
+        # ONE CIKMA KAPISI (prompt-counter-native.mjs standoutFloor ile ayni): ortalama + 3 standart sapma, en az 50 not.
+        $taban = [double]::NegativeInfinity
+        if ($OneCikma -and $n -ge 50) {
+            $top = 0.0; foreach ($s in $skor) { $top += $s }; $ort = $top / $n
+            $kare = 0.0; foreach ($s in $skor) { $kare += ($s - $ort) * ($s - $ort) }
+            $taban = $ort + 3 * [math]::Sqrt($kare / $n)
+        }
         $sira = @(0..($n - 1) | Sort-Object { -$skor[$_] } | Select-Object -First $TopK)
 
         # Hibrit: kelime tutusu
@@ -269,7 +278,7 @@ function Find-BeyinRelevantConceptsVec {
         $secilen = New-Object System.Collections.Generic.List[object]
         foreach ($i in $sira) {
             $cos = [double]$skor[$i]
-            if ($cos -lt $MinBenzerlik) { continue }
+            if ($cos -lt $MinBenzerlik -or $cos -lt $taban) { continue }
             $slug = ([string]$vi.Meta.items[$i].slug).ToLowerInvariant()
             if (-not $idxMap.ContainsKey($slug)) { continue }   # not silinmis; gom yenilenince duser
             $it = $idxMap[$slug]

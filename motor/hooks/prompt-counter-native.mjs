@@ -159,6 +159,17 @@ function mergeRanks(vector, keyword, k = 60) {
     .sort((a,b) => b.Skor-a.Skor || (a.Item.dosya < b.Item.dosya ? -1 : a.Item.dosya > b.Item.dosya ? 1 : 0));
 }
 
+// ONE CIKMA KAPISI (lib-hizli.ps1 ile ayni): not, bu soru icin butun notlarin ortalamasindan en az
+// 3 standart sapma yukarida olmali. Genel cumleler her nota orta derecede benzer; ham kosinus bunu ayirmiyor.
+// Olculdu (2026-12-26, elle isaretli 53 ipucu): ilgisiz 35 -> 14, ilgili 18 -> 16. Az notta istatistik anlamsiz.
+export const STANDOUT = 3, STANDOUT_MIN_NOTES = 50;
+export function standoutFloor(values) {
+  if (values.length < STANDOUT_MIN_NOTES) return -Infinity;
+  let sum=0; for (const v of values) sum+=v; const mean=sum/values.length;
+  let sq=0; for (const v of values) sq+=(v-mean)*(v-mean);
+  return mean+STANDOUT*Math.sqrt(sq/values.length);
+}
+
 export async function rankVectorConcepts(vault, items, query, patterns, { max = 2, topK = 6, minSimilarity = 0.42 } = {}) {
   const vi = loadVectorIndex(vault); if (!vi) return null;
   const q = await embedQuery(vault, query, patterns, 800); if (!q) return null;
@@ -166,10 +177,11 @@ export async function rankVectorConcepts(vault, items, query, patterns, { max = 
   const termsQuery = terms(query), bySlug = new Map(items.map(it => [path.basename(it.dosya, path.extname(it.dosya)).toLowerCase(), it]));
   const sims = [];
   for (let i=0;i<vi.n;i++) { let dot=0, base=i*vi.dim; for(let j=0;j<vi.dim;j++) dot += vi.all[base+j] * qv[j]; sims.push({ i, cos: dot }); }
+  const floor = standoutFloor(sims.map(s => s.cos));
   sims.sort((a,b) => b.cos-a.cos || a.i-b.i);
   const vectorRows=[];
   for (const {i,cos} of sims.slice(0,topK)) {
-    if (cos < minSimilarity) continue;
+    if (cos < minSimilarity || cos < floor) continue;
     const slug = String(vi.meta.items[i]?.slug || '').toLowerCase(), it = bySlug.get(slug); if (!it) continue;
     let bt=0, gt=0; const matched=[];
     for (const term of termsQuery) {

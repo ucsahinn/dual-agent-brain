@@ -308,6 +308,58 @@ function Invoke-BeyinModel {
     }
 }
 
+Describe 'veri kaybi: gecmis importu ve arsiv' {
+    BeforeAll {
+        # Sahte vault: gercek lib yuklenir, model cagrisi taklit edilir (canli CLI cagrilmaz).
+        function script:Yeni-SahteVault([string]$Ad) {
+            $v = Join-Path $TestDrive $Ad
+            New-Item -ItemType Directory -Force -Path (Join-Path $v 'motor\hooks') | Out-Null
+            $govde = @(
+                ". '$(Join-Path $PSScriptRoot '..\hooks\lib.ps1')'",
+                "function Get-BeyinModelBackend { 'claude' }",
+                "function Invoke-BeyinModel { param(`$Prompt, `$Paths, `$Model, `$TimeoutSeconds) @{ Ok = `$true; Out = '**Ne konusuldu:** deneme' } }") -join "`r`n"
+            [IO.File]::WriteAllText((Join-Path $v 'motor\hooks\lib.ps1'), $govde, (New-Object Text.UTF8Encoding($true)))
+            return $v
+        }
+        function script:Kos-Betik([string]$V, [string]$Betik, [string[]]$Ek) {
+            $eski = $env:USERPROFILE, $env:BEYIN_VAULT
+            try {
+                $env:USERPROFILE = Join-Path $V 'ev'; $env:BEYIN_VAULT = $V
+                # Profil altinda AppData yoksa PowerShell modul onbellegini calisma dizinine yazar.
+                New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'AppData\Local') | Out-Null
+                $c = @(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot $Betik) -Vault $V @Ek)
+                @{ Kod = $LASTEXITCODE; Metin = ($c -join "`n") }
+            } finally { $env:USERPROFILE = $eski[0]; $env:BEYIN_VAULT = $eski[1] }
+        }
+    }
+    It 'sinirda kalani bildirir; tekrar -Uygula kaldigi yerden surer' {
+        $v = Yeni-SahteVault 'import'
+        $liste = @(1..3 | ForEach-Object { @{ title = "konu$_"; created_at = '2026-01-02T10:00:00Z'; messages = @(@{ role = 'user'; content = ("kelime$_ " * 60) }) } })
+        $dosya = Join-Path $v 'disa.json'
+        [IO.File]::WriteAllText($dosya, (ConvertTo-Json -InputObject $liste -Depth 6))
+        $arg = @('-Dosya', $dosya, '-Kaynak', 'generic', '-EnFazla', '2', '-Uygula')
+        $r1 = Kos-Betik $v 'gecmis-import.ps1' $arg
+        $r1.Metin | Should Match 'Kalan\s*: 1 konusma'
+        $null = Kos-Betik $v 'gecmis-import.ps1' $arg
+        $null = Kos-Betik $v 'gecmis-import.ps1' $arg
+        $log = Get-ChildItem -LiteralPath $v -Recurse -Filter '2026-01-02.md' | Select-Object -First 1
+        $basliklar = @([regex]::Matches([IO.File]::ReadAllText($log.FullName), '### Import: (konu\d)') | ForEach-Object { $_.Groups[1].Value })
+        (($basliklar | Sort-Object) -join ',') | Should Be 'konu1,konu2,konu3'
+    }
+    It 'arsive tasima duserse arsivle sifirdan farkli cikar' {
+        $v = Yeni-SahteVault 'arsiv'
+        $tp = Get-BeyinPaths -Vault $v
+        New-Item -ItemType Directory -Force -Path $tp.Daylogs, $tp.ScrState | Out-Null
+        $f = Join-Path $tp.Daylogs '2020-01-01.md'
+        [IO.File]::WriteAllText($f, ('blok ' * 100))
+        Add-BeyinSeenDaylogs -Paths $tp -Names @('2020-01-01.md') -Boylar @{ '2020-01-01.md' = (Get-Item -LiteralPath $f).Length }
+        $kilit = [IO.File]::Open($f, 'Open', 'Read', 'Read')
+        try { $r = Kos-Betik $v 'arsivle.ps1' @('-Uygula') } finally { $kilit.Close() }
+        $r.Metin | Should Match 'HATA: 2020-01-01\.md'
+        $r.Kod | Should Not Be 0
+    }
+}
+
 Describe 'acilis kancasi isitma istegini beklemez' {
     It 'cevap vermeyen isitma sunucusu kanca ciktisini acik tutmaz' {
         # .NET Process.Start (UseShellExecute=false) kancanin stdout borusunu curl'e miras birakiyordu;
@@ -338,5 +390,104 @@ Start-BeyinEmbedWarmup -Paths `$ip
             $son = (Get-Date).AddSeconds(5); while (-not $din.Pending() -and (Get-Date) -lt $son) { Start-Sleep -Milliseconds 100 }
             $din.Pending() | Should Be $true
         } finally { if ($din.Pending()) { $din.AcceptTcpClient().Close() }; $din.Stop() }
+    }
+}
+
+Describe 'veri kaybi: kilitli dosyada sessiz basari yok' {
+    function New-KilitVault([string]$Ad) {
+        $v = Join-Path $TestDrive $Ad
+        New-Item -ItemType Directory -Force -Path (Join-Path $v 'motor\hooks'), (Join-Path $v 'motor\scripts\.state\handoff'), (Join-Path $v '80-memory\arsiv'), (Join-Path $v '85-daylogs') | Out-Null
+        Copy-Item (Join-Path $here '..\hooks\*.ps1'), (Join-Path $here '..\hooks\*.json') (Join-Path $v 'motor\hooks')
+        return $v
+    }
+    It 'kirp: arsiv yazilamiyorsa kaynak bayt olarak ayni kalir ve hata doner' {
+        $v = New-KilitVault 'kirp'
+        $cc = Join-Path $v '80-memory\current-context.md'; $ar = Join-Path $v '80-memory\arsiv\current-context-arsiv.md'
+        [IO.File]::WriteAllText($cc, "# Durum`n`n## 2020-01-02 eski bolum`n`nKAYBOLMASIN-1`n`n## $((Get-Date).ToString('yyyy-MM-dd')) yeni bolum`n`nguncel`n", $enc)
+        [IO.File]::WriteAllText($ar, "# arsiv`n", $enc)
+        $once = [IO.File]::ReadAllText($cc)
+        $fs = [IO.File]::Open($ar, 'Open', 'ReadWrite', 'None')
+        try { $o = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'kirp.ps1') -Vault $v -Uygula | Out-String); $kod = $LASTEXITCODE } finally { $fs.Dispose() }
+        [IO.File]::ReadAllText($cc) | Should Be $once
+        $kod | Should Be 1
+        $o | Should Not Match 'UYGULANDI'
+        $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'kirp.ps1') -Vault $v -Uygula
+        $LASTEXITCODE | Should Be 0
+        [IO.File]::ReadAllText($ar) | Should Match 'KAYBOLMASIN-1'
+        [IO.File]::ReadAllText($cc) | Should Not Match 'KAYBOLMASIN-1'
+    }
+    It 'yol-temizle: yazilamayan dosya temizlendi sayilmaz; kilit kalkinca temizlenir' {
+        $v = New-KilitVault 'yol'
+        $f = Join-Path $v '85-daylogs\2020-01-02.md'
+        [IO.File]::WriteAllText($f, ("# gun`n`n" + (Join-Path $env:USERPROFILE 'Desktop\proje\a.txt') + "`n"), $enc)
+        $once = [IO.File]::ReadAllText($f)
+        $fs = [IO.File]::Open($f, 'Open', 'Read', 'Read')
+        try { $o = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'yol-temizle.ps1') -Vault $v -Uygula | Out-String) } finally { $fs.Dispose() }
+        $o | Should Match 'yazilamadi'
+        $o | Should Match 'Sonuc: 0 dosyada'
+        [IO.File]::ReadAllText($f) | Should Be $once
+        $o = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'yol-temizle.ps1') -Vault $v -Uygula | Out-String)
+        $o | Should Match 'Sonuc: 1 dosyada'
+        [IO.File]::ReadAllText($f) | Should Not Be $once
+    }
+    It 'aktar dinle: art arda gelen bes aktarimin besi de bildirilir' {
+        $v = New-KilitVault 'dinle'; $h = Join-Path $v 'motor\scripts\.state\handoff'; $cikti = Join-Path $v 'o.txt'
+        $pr = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $here 'aktar-dinle.ps1')`"", '-Vault', "`"$v`"", '-Kime', 'claude', '-Sure', '9') -RedirectStandardOutput $cikti -WindowStyle Hidden -PassThru
+        try {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            while ($sw.Elapsed.TotalSeconds -lt 20 -and -not ((Test-Path $cikti) -and (Get-Content $cikti -Raw) -match 'dinleniyor')) { Start-Sleep -Milliseconds 100 }
+            foreach ($i in 1..5) { [IO.File]::WriteAllText((Join-Path $h "k$i.json"), (@{ id = "k$i"; to = 'claude'; status = 'acik'; kind = 'soru'; question = "s$i"; from = @{ agent = 'codex' } } | ConvertTo-Json -Compress), $enc) }
+            $null = $pr.WaitForExit(30000)
+        } finally { if (-not $pr.HasExited) { $pr.Kill() } }
+        @(Get-Content $cikti | Where-Object { $_ -match '^AKTAR k\d' }).Count | Should Be 5
+    }
+}
+
+Describe 'veri kaybi: not guncellenirken ustveri korunur' {
+    $v = Join-Path $TestDrive 'ustveri'; $tp = Get-BeyinPaths -Vault $v
+    $cd = Join-Path $tp.Compiled 'concepts'; New-Item -ItemType Directory -Force -Path $cd, $tp.ScrState | Out-Null
+    $fm = "---`nbrain_schema: `"codex-chef.brain-note.v1`"`nid: `"11111111-1111-4111-8111-111111111111`"`ntype: `"knowledge`"`ntitle: `"T`"`nproject_id: `"ozel-proje`"`nstatus: `"superseded`"`nprivacy: `"private`"`nconfidence: `"confirmed`"`nretention: `"permanent`"`ncreated: `"2026-01-01T00:00:00Z`"`nupdated: `"2026-01-01T00:00:00Z`"`nsource_refs: [`"vault:x`"]`ntags: [`"a`"]`ngenerated_by: `"elle`"`ninvalid_at: `"2026-02-02`"`nekler:`n  - bir`n  - iki`n---`n`n"
+    $govde = 'Eski govde metni burada duruyor ve yeterince uzun.'
+    It 'status, privacy, retention, proje ve sablon disi alanlar kalir; ikinci yazim alan cogaltmaz' {
+        [IO.File]::WriteAllText((Join-Path $cd 'n.md'), ($fm + $govde + "`n"), $enc)
+        foreach ($i in 1..2) { (Write-BeyinKavramNotu -Paths $tp -Name 'n.md' -Title 'T' -Body ($govde + " ek $i") -Guncelle -GuvenKoru).Ok | Should Be $true }
+        $s = [IO.File]::ReadAllText((Join-Path $cd 'n.md'))
+        foreach ($x in 'project_id: "ozel-proje"', 'status: "superseded"', 'privacy: "private"', 'confidence: "confirmed"', 'retention: "permanent"', 'generated_by: "elle"', 'invalid_at: "2026-02-02"', "ekler:`n  - bir`n  - iki") {
+            ([regex]::Matches($s, [regex]::Escape($x))).Count | Should Be 1
+        }
+        $s | Should Match 'ek 2'
+        $s | Should Not Match 'updated: "2026-01-01'
+    }
+    It 'model metni ekleyen guncelleme guveni sifirlar, digerlerini korur' {
+        [IO.File]::WriteAllText((Join-Path $cd 'm.md'), ($fm + $govde + "`n"), $enc)
+        $null = Write-BeyinKavramNotu -Paths $tp -Name 'm.md' -Title 'T' -Body ($govde + ' model') -Guncelle
+        $s = [IO.File]::ReadAllText((Join-Path $cd 'm.md'))
+        $s | Should Match 'confidence: "unverified"'
+        $s | Should Match 'privacy: "private"'
+    }
+    It "'---' ile baslayan elle yazilmis not ezilmez" {
+        $el = "---`nelle yazdigim onemli giris`n---`n`n" + $govde + "`n"
+        [IO.File]::WriteAllText((Join-Path $cd 'e.md'), $el, $enc)
+        (Write-BeyinKavramNotu -Paths $tp -Name 'e.md' -Title 'E' -Body ($govde + ' ek') -Guncelle).Ok | Should Be $false
+        [IO.File]::ReadAllText((Join-Path $cd 'e.md')) | Should Be $el
+    }
+    It 'cok satirli source_refs ya da tags tasiyan not ezilmez' {
+        foreach ($ln in 'source_refs: ["vault:x"]', 'tags: ["a"]') {
+            $blok = $fm.Replace($ln, (($ln -split ':')[0] + ":`n  - `"bir`"`n  - `"iki`"")) + $govde + "`n"
+            [IO.File]::WriteAllText((Join-Path $cd 'b.md'), $blok, $enc)
+            (Write-BeyinKavramNotu -Paths $tp -Name 'b.md' -Title 'B' -Body ($govde + ' ek') -Guncelle).Ok | Should Be $false
+            [IO.File]::ReadAllText((Join-Path $cd 'b.md')) | Should Be $blok
+        }
+    }
+    It 'sema-goc: yazilamayan dosya guncellendi sayilmaz' {
+        $v2 = Join-Path $TestDrive 'sema'; New-Item -ItemType Directory -Force -Path (Join-Path $v2 'motor\hooks'), (Join-Path $v2 'motor\scripts\.state'), (Join-Path $v2 '85-daylogs') | Out-Null
+        Copy-Item (Join-Path $here '..\hooks\*.ps1'), (Join-Path $here '..\hooks\*.json') (Join-Path $v2 'motor\hooks')
+        $f = Join-Path $v2 '85-daylogs\2020-01-02.md'
+        [IO.File]::WriteAllText($f, "---`ntitle: `"Gunluk`"`ntype: `"daylog`"`n---`n`n# gun`n`nmetin`n", $enc); $once = [IO.File]::ReadAllText($f)
+        $fs = [IO.File]::Open($f, 'Open', 'Read', 'Read')
+        try { $o = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'sema-goc.ps1') -Vault $v2 -Uygula | Out-String) } finally { $fs.Dispose() }
+        [IO.File]::ReadAllText($f) | Should Be $once
+        $o | Should Match 'YAZILAMADI'
+        $o | Should Match '(?m)^0 dosya guncellendi'
     }
 }

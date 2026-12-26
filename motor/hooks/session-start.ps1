@@ -744,10 +744,7 @@ try {
         }
         if ($akMetin) {
             $parts.Add($akMetin)
-            Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'GOSTERILDI' -Agent $akAjan -Key $st.key -Reason 'session-start' `
-                -Note "ids=$((@($akGosterilen | ForEach-Object { [string]$_.id })) -join ',')"
-            # devir ve yanit tek atimliktir: gosterilince kapanir (yanit eskiden -Bekle yoksa sonsuza dek acik kaliyordu).
-            foreach ($h in @($akGosterilen | Where-Object { [string]$_.kind -in @('devir', 'yanit') })) { $null = Close-BeyinHandoff -Paths $p -Id ([string]$h.id) -DoneBy "gosterildi (tek atimlik $([string]$h.kind))" -Agent $akAjan }
+            $script:ssAkBitir = @($akGosterilen.ToArray())   # makbuz ve kapatma EN SONDA, cikti verildikten sonra
         }
         $ssSeen = @(@($st.seenHandoff) + @($akGosterilen | ForEach-Object { [string]$_.id }))
         $st.seenHandoff = $ssSeen
@@ -1310,5 +1307,16 @@ try {
         -Note "source=$ssKaynak; uzunluk=$($ssCtx.Length); tavan=$capToplam; dusen=$ssDusen; maske=$($script:BeyinMaskeSayac); maskeDusen=$($script:BeyinMaskeDusen)"
 } catch { }
 
-Write-BeyinHookContext -EventName 'SessionStart' -Context ($parts -join "`n`n")
+$ssSonMetin = $parts -join "`n`n"
+Write-BeyinHookContext -EventName 'SessionStart' -Context $ssSonMetin
+# devir ve yanit tek atimliktir: gosterilince kapanir. Cikti ONCE verilir: arada olen acilis aktarimi gostermeden kapatiyordu.
+# Tavan blogu dusurduyse kayit acik kalir.
+try {
+    $ssAkVerilen = @(@($script:ssAkBitir) | Where-Object { $_ -and $ssSonMetin.Contains([string]$_.id) })
+    if ($ssAkVerilen.Count -gt 0) {
+        Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'GOSTERILDI' -Agent $akAjan -Key $st.key -Reason 'session-start' `
+            -Note "ids=$((@($ssAkVerilen | ForEach-Object { [string]$_.id })) -join ',')"
+        foreach ($h in @($ssAkVerilen | Where-Object { [string]$_.kind -in @('devir', 'yanit') })) { $null = Close-BeyinHandoff -Paths $p -Id ([string]$h.id) -DoneBy "gosterildi (tek atimlik $([string]$h.kind))" -Agent $akAjan }
+    }
+} catch { }
 exit 0

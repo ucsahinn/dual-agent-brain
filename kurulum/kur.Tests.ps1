@@ -102,6 +102,49 @@ Describe 'motor dosyasi yedekleri budanir' {
     }
 }
 
+Describe 'beyin dagiticisi verilen -Vault degerini kullanir' {
+    BeforeAll {
+        function script:Yeni-StubVault([string]$Ad) {
+            $v = Join-Path $TestDrive $Ad
+            New-Item -ItemType Directory -Force -Path (Join-Path $v 'kurulum'), (Join-Path $v 'motor\hooks') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $v 'motor\hooks\lib.ps1'), '')
+            foreach ($b in 'kur', 'zamanla', 'kaldir') {
+                [IO.File]::WriteAllText((Join-Path $v "kurulum\$b.ps1"), "param([string]`$Vault, [switch]`$KuruCalisma, [switch]`$Liste)`r`n`"STUB:$b betik=$Ad vault=`$Vault`"`r`n")
+            }
+            return $v
+        }
+        function script:Kos-Dagitici([string[]]$Parca) {
+            $eski = $env:USERPROFILE, $env:BEYIN_VAULT
+            try {
+                $env:USERPROFILE = Join-Path $TestDrive 'ev'; $env:BEYIN_VAULT = $script:varsayilan
+                # Profil altinda AppData yoksa PowerShell modul onbellegini calisma dizinine yazar.
+                New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE 'AppData\Local') | Out-Null
+                $c = @(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'beyin.ps1') @Parca)
+                @{ Kod = $LASTEXITCODE; Metin = ($c -join "`n") }
+            } finally { $env:USERPROFILE = $eski[0]; $env:BEYIN_VAULT = $eski[1] }
+        }
+        $script:varsayilan = Yeni-StubVault 'varsayilan'
+        $script:diger = Yeni-StubVault 'diger'
+    }
+    It 'kur -Vault X: X kurulur' {
+        $r = Kos-Dagitici @('kur', '-Vault', $script:diger, '-KuruCalisma')
+        $r.Metin | Should Match ([regex]::Escape("STUB:kur betik=diger vault=$($script:diger)"))
+    }
+    It 'zamanla -Vault X: X zamanlanir' {
+        $r = Kos-Dagitici @('zamanla', '-Vault', $script:diger, '-Liste')
+        $r.Metin | Should Match ([regex]::Escape("STUB:zamanla betik=diger vault=$($script:diger)"))
+    }
+    It 'kaldir -Vault kurulu olmayan vault: cikis 2, kaldirma kosmaz' {
+        $r = Kos-Dagitici @('kaldir', '-Vault', $script:diger)
+        $r.Kod | Should Be 2
+        $r.Metin | Should Not Match 'STUB:kaldir'
+    }
+    It 'kaldir -Vault kurulu vault: kosar' {
+        $r = Kos-Dagitici @('kaldir', '-Vault', $script:varsayilan)
+        $r.Metin | Should Match 'STUB:kaldir'
+    }
+}
+
 Describe 'kill guard yardimcilari kurulur (1.10.7)' {
     It 'kur.ps1 prompt-counter-native.mjs ve gizli-desenler.json dosyalarini kill-guard-on.mjs yanina kopyalar' {
         $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'kur.ps1'))

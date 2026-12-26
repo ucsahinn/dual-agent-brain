@@ -59,15 +59,38 @@ function Test-Haric([string]$Rel) {
     return $false
 }
 
+# PS 5.1 (LongPaths kapali): Get-ChildItem 260 karakteri asan yolu ATLAR ve
+# yedek eksikken TAMAM.txt yazilirdi. .NET cagrilari '\\?\' onekiyle okur.
+function Get-UzunYol([string]$Yol) {
+    $Yol = $Yol.Replace('/', '\')   # '\\?\' yolunda '/' ayrac sayilmaz
+    if ($Yol.StartsWith('\\?\')) { return $Yol }
+    if ($Yol.StartsWith('\\')) { return '\\?\UNC\' + $Yol.Substring(2) }
+    return '\\?\' + $Yol
+}
+
 # --- Kaynak dosyalari topla -------------------------------------------------
 $kaynak = New-Object System.Collections.Generic.List[object]
 $okunamayan = New-Object System.Collections.Generic.List[string]
 $toplamBayt = [long]0
-foreach ($f in @(Get-ChildItem -LiteralPath $Vault -File -Recurse -Force -ErrorAction SilentlyContinue)) {
-    $rel = $f.FullName.Substring($Vault.Length).TrimStart('\', '/')
-    if (Test-Haric $rel) { continue }
-    $kaynak.Add([pscustomobject]@{ Tam = $f.FullName; Rel = $rel; Bayt = [long]$f.Length })
-    $toplamBayt += [long]$f.Length
+$kokUzun = Get-UzunYol ($Vault + '\')
+$bekleyen = New-Object System.Collections.Generic.Stack[string]
+$bekleyen.Push($kokUzun)
+while ($bekleyen.Count -gt 0) {
+    $dizin = $bekleyen.Pop()
+    # Listelenemeyen klasor SESSIZ gecilmez: yedek TAM sayilmaz.
+    try { $ogeler = @(([IO.DirectoryInfo]$dizin).GetFileSystemInfos()) }
+    catch { $okunamayan.Add("$($dizin.Substring($kokUzun.Length))\ - $($_.Exception.Message)"); continue }
+    foreach ($f in $ogeler) {
+        $rel = $f.FullName.Substring($kokUzun.Length).TrimStart('\', '/')
+        if (Test-Haric $rel) { continue }
+        if ($f -is [IO.DirectoryInfo]) {
+            # Baglanti klasorune girilmez (Get-ChildItem -Recurse de girmiyordu).
+            if (-not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $bekleyen.Push($f.FullName) }
+            continue
+        }
+        $kaynak.Add([pscustomobject]@{ Tam = $f.FullName; Rel = $rel; Bayt = [long]$f.Length })
+        $toplamBayt += [long]$f.Length
+    }
 }
 
 if ($kaynak.Count -eq 0) {
@@ -112,10 +135,10 @@ $yazilan = 0
 $yazilanBayt = [long]0
 foreach ($k in $kaynak) {
     $hf = Join-Path $hedef $k.Rel
-    $hd = Split-Path $hf -Parent
     try {
-        if ($hd -and -not (Test-Path -LiteralPath $hd)) { New-Item -ItemType Directory -Force -Path $hd | Out-Null }
-        Copy-Item -LiteralPath $k.Tam -Destination $hf -Force -ErrorAction Stop
+        $hfUzun = Get-UzunYol $hf
+        [void][IO.Directory]::CreateDirectory($hfUzun.Substring(0, $hfUzun.LastIndexOf('\')))
+        [IO.File]::Copy($k.Tam, $hfUzun, $true)
         $yazilan++
         $yazilanBayt += $k.Bayt
     } catch {
@@ -158,6 +181,8 @@ if ($Tut -gt 0 -and $tam) {
         # Yalniz KENDI urettiklerimiz ve yalniz yedek kokunun ALTINDA.
         if ($eski.FullName -notlike (Join-Path $YEDEK_KOK '*')) { continue }
         Remove-Item -LiteralPath $eski.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        # Uzun yollu icerigi Remove-Item silemez.
+        if (Test-Path -LiteralPath $eski.FullName) { try { [IO.Directory]::Delete((Get-UzunYol $eski.FullName), $true) } catch { } }
         if (-not (Test-Path -LiteralPath $eski.FullName)) { $budanan++ }
     }
 }

@@ -133,7 +133,9 @@ if (Test-Path -LiteralPath $atYol) {
 # --- 3) Uygula ya da plan ----------------------------------------------------------
 $yazildi = $false
 if ($Uygula -and ($ccTasinan.Count -gt 0 -or $atTasinan.Count -gt 0)) {
-    New-Item -ItemType Directory -Force -Path $arsivDir | Out-Null
+    # try SART: 'SilentlyContinue' altinda try disindaki hata YUTULUR; arsiv yazilamadan kaynak kisaltiliyordu (kalici kayip).
+    try {
+    New-Item -ItemType Directory -Force -Path $arsivDir -ErrorAction Stop | Out-Null
     if ($ccTasinan.Count -gt 0) {
         Arsive-Ekle -Yol (Join-Path $arsivDir 'current-context-arsiv.md') -Baslik 'current-context' -Parcalar $ccTasinan.ToArray()
         Write-BeyinText -Path $ccYol -Text $ccKalanMetin
@@ -143,6 +145,14 @@ if ($Uygula -and ($ccTasinan.Count -gt 0 -or $atTasinan.Count -gt 0)) {
         try { $tabloBas = @((Read-Raw $atYol) -split "\r?\n" | Where-Object { $_.StartsWith('|') } | Select-Object -First 2) } catch { }
         Arsive-Ekle -Yol (Join-Path $arsivDir 'active-threads-arsiv.md') -Baslik 'active-threads' -Parcalar @(((@($tabloBas) + @($atTasinan)) -join "`n"))
         Write-BeyinText -Path $atYol -Text $atKalanMetin
+    }
+    } catch {
+        $hata = $_.Exception.Message
+        Write-BeyinLog -Vault $Vault -Message "kirp: DURDU - arsiv ya da kaynak yazilamadi: $hata"
+        Write-BeyinMakbuz -Paths $p -Script 'kirp' -Outcome 'KIRP_HATA' -DurationMs $sw.ElapsedMilliseconds -Note "yazilamadi: $hata"
+        "KIRP - HATA: yazilamadi ($hata)"
+        '  Arsive alinamayan hicbir satir kaynaktan silinmedi. Dosyayi tutan programi kapatip tekrar dene.'
+        exit 1
     }
     $yazildi = $true
     Write-BeyinLog -Vault $Vault -Message "kirp: current-context $($ccTasinan.Count) bolum, active-threads $($atTasinan.Count) satir arsivlendi ($($plan.kazanc) karakter)"

@@ -82,6 +82,7 @@ if (-not $Uygula) {
 
 New-Item -ItemType Directory -Force -Path $hedef | Out-Null
 $ok = 0
+$dusen = 0
 $mkFiles = New-Object System.Collections.Generic.List[object]
 foreach ($f in $tasinacak) {
     $dest = Join-Path $hedef $f.Name
@@ -97,6 +98,7 @@ foreach ($f in $tasinacak) {
         $mkFiles.Add(@{ p = ('85-daylogs/' + $f.Name); b = $mkOnce; a = -1 })
     } catch {
         "  HATA: $($f.Name) - $($_.Exception.Message)"
+        $dusen++
     }
 }
 Write-BeyinLog -Vault $Vault -Message "arsivle: $ok gunluk log 90-archive'a tasindi"
@@ -106,3 +108,5 @@ Write-BeyinMakbuz -Paths $p -Script 'arsivle' -Outcome $(if ($ok -eq $tasinacak.
     -Files @($mkFiles.ToArray()) -Note "$ok/$($tasinacak.Count) gunluk log tasindi, $mkKat makbuz dosyasi katlandi"
 ''
 "$ok dosya tasindi."
+# Tasinamayan dosya varsa cagiran (gece gorevi) basari sanmasin.
+if ($dusen -gt 0) { exit 3 }

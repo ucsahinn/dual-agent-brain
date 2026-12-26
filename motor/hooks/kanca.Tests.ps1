@@ -158,6 +158,9 @@ Describe 'prompt-counter: durum kalicilik, tekrar bastirma, sentetik tur' {
     $oncekiSoguma = $env:BEYIN_KAVRAM_SOGUMA_SAAT
     try {
         $env:BEYIN_KAVRAM_SOGUMA_SAAT = '0'
+        # Isinma (2026-12-26): yeni calisma kopyasinda kavram indeksi yoktur; ilk kurulum ~20 sn surer ve kanca
+        # 12 sn ic sinirinda bos doner. Indeks bir kez, sinirsiz kurulur; olculen kosular bundan sonradir.
+        $null = Get-BeyinConceptIndex -Paths $p
         $c1 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }
         $st1 = Get-BeyinSessionState -Paths $p -SessionId $sid
         $c2 = Invoke-Kanca 'prompt-counter.ps1' @{ session_id = $sid; cwd = $vault; prompt = $soru }

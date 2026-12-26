@@ -21,6 +21,32 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.8 - 2026-12-26 - sessiz kayiplar ve ortak kanal
+
+Guvenlik
+- Sir maskesi JSON anahtarini (`"refresh_token": "..."`, ic ice tirnakli bicim dahil) ve buyuk harfli `SIFRE` / `GIZLI ANAHTAR` etiketlerini (noktali I) de maskeler; iki motorda ayni.
+- Guvenilmeyen oturum blogu yalniz `### Oturum` basliginda bolunur: ozetin kendi ara basligi karantinayi atlatamaz.
+
+Veri kaybi
+- `beyin guncelle -GeriAl -KuruCalisma` artik hicbir sey yazmaz. Gercek geri alma, ezecegi ve silecegi dosyalari once `.state/geri-alma-oncesi/` altina kopyalar; kopya alinamazsa hic baslamaz.
+- Yedek 260 karakteri asan yollari da alir; listelenemeyen klasor varsa "tam" isareti yazilmaz.
+- Acilista gosterilen devir ve yanit, cikti verildikten sonra kapanir; gosterilen yanit Node yolunda da kapanir.
+- Gece derlemesi basarisiz olursa gecikme uyarisi ve telafi bunu basari saymaz.
+- `beyin kirp -Uygula` arsive yazamazsa asil dosyaya dokunmaz ve hata verir; eskiden arsivlenmemis bolumu silip "uygulandi" diyordu.
+- `beyin al` ve yol temizleme, yazilamayan dosyayi basarili saymaz. Geri alma, silinemeyen dosyayi bildirir.
+- Gece not baglama ve guncelleme, notun durum, gizlilik, saklama, gecersizlik tarihi gibi bilgilerini korur; eskiden sablona donduruyordu.
+- Indeks, sema gocu ve skill raporu yazilamadiginda basari denmez.
+- `beyin aktar dinle` art arda gelen aktarimlarin hepsini bildirir.
+
+Komutlar
+- `beyin kur`, `zamanla`, `kaldir` verilen `-Vault` degerini kullanir ya da acik hata verir.
+- `beyin kaldir` Beyin'in butun kancalarini tanir; `CLAUDE_CONFIG_DIR` ve `CODEX_HOME` konumlarina bakar.
+- Ice aktarma sinir disinda kalani soyler, tekrar calisinca kaldigi yerden surer. Arsivleme tasiyamadigi dosyada hata kodu verir.
+
+Ipuclari ve doktor
+- Node ipucu yolu kullanim sonmesini PowerShell ile ayni sirada uygular; soguma ve kayit yalniz gercekten gosterilen not icin yazilir.
+- Yalniz gorev raporu kalan takim klasoru eski calisma kopyasi sayilmaz.
+
 ## 1.16.7 - 2026-12-26 - sessiz kayiplar ve ortak kanal
 
 - Bekleyen ozet kaydi o an okunamazsa artik silinmez; bozuk kayit `.bozuk` adiyla saklanir ve siradaki isleri tutmaz. Ayni anda gelen yeni istek eski kayitla ezilmez.

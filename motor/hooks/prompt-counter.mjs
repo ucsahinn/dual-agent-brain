@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { REMINDER, SYNTHETIC, appendReceipt, contextHint, getConcepts, handoffContext, projectLeaf, rankConcepts, rankVectorConcepts, redact, releaseClaims, removeStaleLock, terms, withFileLock } from './prompt-counter-native.mjs';
+import { REMINDER, SYNTHETIC, appendReceipt, closeShownReplies, contextHint, decayMap, getConcepts, handoffContext, projectLeaf, rankConcepts, rankVectorConcepts, redact, releaseClaims, removeStaleLock, terms, withFileLock } from './prompt-counter-native.mjs';
 
 // Native fast path for ordinary prompts. Complex paths remain on the established
 // PowerShell implementation until their shared library contracts are ported.
@@ -143,6 +143,8 @@ async function main() {
     let candidateCount = 0;
     let injected = false;
     let retrievalGateReceipt = false;
+    let shownFiles = [];
+    let shownReceipt = null;
     if (prompt.length >= 24 && !synthetic) {
       retrievalPath = 'kelime';
       const items = getConcepts(vault);
@@ -151,7 +153,7 @@ async function main() {
         ranked = await rankVectorConcepts(vault, items, prompt, JSON.parse(fs.readFileSync(path.join(hookDir, 'gizli-desenler.json'), 'utf8')), { max: 42 });
       }
       retrievalPath = ranked === null ? 'kelime' : 'vektor';
-      if (ranked === null) ranked = rankConcepts(items, prompt, 42, { rare: true });
+      if (ranked === null) ranked = rankConcepts(items, prompt, 42, { rare: true, decay: decayMap(vault) });
       candidateCount = ranked.length;
       // SOGUMA (1.10.7): PowerShell Get-BeyinKavramSoguma ile ayni dosya/bicim/kural.
       const coolHours = coolingHours(); const cool = coolHours > 0 ? readCooling() : new Map();
@@ -163,14 +165,14 @@ async function main() {
         try { return String(fileTicks(path.join(vault, '86-compiled', 'concepts', x.Item.dosya))) !== oldTicks; } catch { return true; }
       }).filter((x) => !inCooldown(cool, x.Item.dosya, sid, coolHours)).slice(0, state.agent === 'codex' ? 1 : 2);
       if (ranked.length) {
-        let used = 0; const lines = [];
+        let used = 0; const lines = [], shown = [];
         for (const x of ranked) {
           let summary = String(x.Item.ozet || ''); const allowance = Math.max(120, 900 - used - 80);
           if (summary.length > allowance) summary = summary.slice(0, allowance).trimEnd() + '...';
           const freshness = x.Item.guncel ? ` [guncellendi ${x.Item.guncel}]` : '';
           const line = `\n- **${x.Item.baslik}** (86-compiled/concepts/${x.Item.dosya})${freshness}: ${summary}`;
           if (used && used + line.length > 900) break;
-          lines.push(line); used += line.length;
+          lines.push(line); shown.push(x.Item.dosya); used += line.length;
           const f = path.join(vault, '86-compiled', 'concepts', x.Item.dosya);
           let ticks = '*'; try { ticks = String(fileTicks(f)); } catch {}
           state.kavram = [...state.kavram.filter((v) => !String(v).startsWith(`${x.Item.dosya}|`) && String(v) !== x.Item.dosya), `${x.Item.dosya}|${ticks}`].slice(-40);
@@ -180,8 +182,9 @@ async function main() {
           const patterns = JSON.parse(fs.readFileSync(path.join(hookDir, 'gizli-desenler.json'), 'utf8'));
           const safe = redact(rawBlock, patterns);
           parts.push(safe.text); injected = true; retrievalOutcome = 'ENJEKSIYON'; retrievalReason = 'prompt';
-          if (coolHours > 0) addCooling(ranked.map((x) => x.Item.dosya), sid);
-          writeReceipt(vault, { script:'retrieval', outcome:'ENJEKSIYON', agent:state.agent, key:sid, reason:'prompt', concepts:ranked.map(x=>x.Item.dosya), ms:Math.round(Number(process.hrtime.bigint()-startedAt)/1e6), note:`yol=${retrievalPath}; maske=${safe.count}` });
+          // Soguma ve makbuz cikti BASARILI olduktan sonra: gosterilmeyen not sogumaz.
+          shownFiles = coolHours > 0 ? shown : [];
+          shownReceipt = { script:'retrieval', outcome:'ENJEKSIYON', agent:state.agent, key:sid, reason:'prompt', concepts:shown, ms:Math.round(Number(process.hrtime.bigint()-startedAt)/1e6), note:`yol=${retrievalPath}; maske=${safe.count}` };
         }
       }
       if (!injected) { retrievalOutcome = synthetic ? 'ATLANDI' : terms(prompt).length < 2 ? 'KAPI_KAPALI' : 'ESIK_ALTI'; retrievalReason = synthetic ? 'sentetik' : terms(prompt).length < 2 ? 'konu-kapisi' : 'esik'; }
@@ -218,7 +221,10 @@ async function main() {
       if (hs.delivered) releaseClaims(hs.delivered, [...(hs.claimed || []), ...(hs.genel || [])]);
       throw e;
     }
+    if (shownFiles.length) { try { addCooling(shownFiles, sid); } catch { /* cikti verildi: soguma yazilamazsa yedek yola dusme */ } }
+    if (shownReceipt) writeReceipt(vault, shownReceipt);
     for (const r of pending) writeReceipt(vault, r);
+    try { for (const id of closeShownReplies(vault, hs.yanit, state.agent)) writeReceipt(vault, { script:'aktar', outcome:'KAPANDI', agent:state.agent, key:sid, note:`${id} completed` }); } catch { /* cikti verildi */ }
   } finally {
     if (fd !== undefined) { try { fs.closeSync(fd); fs.unlinkSync(lock); } catch { /* best effort */ } }
     if (psFd !== undefined) { try { fs.closeSync(psFd); } catch { /* best effort */ } }

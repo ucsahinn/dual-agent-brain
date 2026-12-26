@@ -126,35 +126,41 @@ if (-not $Uygula) {
     exit 0
 }
 
-$degisen = 0; $eslesme = 0; $atlanan = 0
-$mkFiles = New-Object System.Collections.Generic.List[object]
-foreach ($b in $bulunan.ToArray()) {
-    $c = $null
+# Oku-degistir-yaz TEK kilit altinda: arada flush gunluge blok eklerse eski icerik onu ezerdi.
+function Invoke-YolTemizle($b) {
+    $s = @{ Durum = ''; Not = ''; Once = 0 }
     try { $c = Get-Content -LiteralPath $b.Yol -Raw -Encoding UTF8 -ErrorAction Stop } catch { $c = $null }
-    if ($null -eq $c) {
-        "ATLANDI (okunamadi): $($b.Dosya)"
-        $atlanan++
-        continue
-    }
+    if ($null -eq $c) { $s.Durum = 'okunamadi'; return $s }
     $yeni = $c
     foreach ($k in $kurallar) {
         $yeni = [regex]::Replace($yeni, $k.P, $k.R, $script:BeyinRxCI)
     }
-    if ($yeni -ne $c) {
-        # Guvenlik: icerik kisalmasi beklenen mertebede mi (yalniz yol kisaltma)
-        if ($yeni.Length -lt ($c.Length - ($b.Sayi * 200))) {
-            "ATLANDI (supheli kisalma): $($b.Dosya)"
-            $atlanan++
-            continue
-        }
-        $mkOnce = Measure-BeyinDosya -Path $b.Yol
-        Write-BeyinText -Path $b.Yol -Text $yeni
-        $degisen++; $eslesme += $b.Sayi
-        $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $b.Yol); b = $mkOnce; a = (Measure-BeyinDosya -Path $b.Yol) })
+    if ($yeni -eq $c) { $s.Durum = 'ayni'; return $s }
+    # Guvenlik: icerik kisalmasi beklenen mertebede mi (yalniz yol kisaltma)
+    if ($yeni.Length -lt ($c.Length - ($b.Sayi * 200))) { $s.Durum = 'supheli kisalma'; return $s }
+    $s.Once = Measure-BeyinDosya -Path $b.Yol
+    try { Write-BeyinText -Path $b.Yol -Text $yeni; $s.Durum = 'yazildi' }
+    catch { $s.Durum = 'yazilamadi'; $s.Not = $_.Exception.Message }
+    return $s
+}
+
+$degisen = 0; $eslesme = 0; $atlanan = 0
+$mkFiles = New-Object System.Collections.Generic.List[object]
+$gunlukKilit = Join-Path $p.ScrState 'daylog.lock'
+foreach ($b in $bulunan.ToArray()) {
+    try { $s = @(Invoke-BeyinWithLock -LockPath $gunlukKilit -TimeoutSeconds 45 -Action { Invoke-YolTemizle $b })[-1] }
+    catch { $s = @{ Durum = 'kilit alinamadi'; Not = '' } }
+    if ($s.Durum -eq 'ayni') { continue }
+    if ($s.Durum -ne 'yazildi') {
+        "ATLANDI ($($s.Durum)): $($b.Dosya)$(if ($s.Not) { " - $($s.Not)" })"
+        $atlanan++
+        continue
     }
+    $degisen++; $eslesme += $b.Sayi
+    $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $b.Yol); b = $s.Once; a = (Measure-BeyinDosya -Path $b.Yol) })
 }
 ''
-"Sonuc: $degisen dosyada $eslesme mutlak yol kisaltildi.$(if ($atlanan) { " $atlanan dosya supheli kisalma yuzunden ATLANDI." })"
+"Sonuc: $degisen dosyada $eslesme mutlak yol kisaltildi.$(if ($atlanan) { " $atlanan dosya ATLANDI (neden yukarida)." })"
 Write-BeyinLog -Vault $Vault -Message "yol-temizle: $degisen dosyada $eslesme mutlak yol kisaltildi, $atlanan atlandi"
 Write-BeyinMakbuz -Paths $p -Script 'yol-temizle' `
     -Outcome $(if ($atlanan -gt 0 -or $okunamayan.Count -gt 0) { 'YOL_KISMI' } elseif ($degisen -gt 0) { 'YOL_OK' } else { 'YOL_ISYOK' }) `

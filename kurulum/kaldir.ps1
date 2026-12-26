@@ -94,10 +94,20 @@ try {
 if (-not $vaultYolu -and $env:BEYIN_VAULT) { $vaultYolu = $env:BEYIN_VAULT }
 $vaultYolu = $vaultYolu.TrimEnd('\', '/')
 
+# AJAN EVLERI: kur.ps1 CLAUDE_CONFIG_DIR ve CODEX_HOME'u izler; kaldirma da ayni yere bakmali.
+$claudeEv = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
+$codexEv  = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+
+# Beyin'in kurdugu kanca komutlari: kur.ps1 ile ayni desenler + claude-bekle.
+function Test-BeyinKomut([string]$Komut) {
+    return ($Komut -like '*beyin-launcher*' -or $Komut -like '*kill-guard-on*' -or
+            $Komut -like '*motor\hooks\prompt-counter.mjs*' -or $Komut -like '*ortak.mjs*claude-bekle*')
+}
+
 # --- 1) Kanca girdileri ---
 Write-Host '1) Kanca girdileri' -ForegroundColor Cyan
-foreach ($a in @(@{ Ad = 'Claude'; Yol = (Join-Path $env:USERPROFILE '.claude\settings.json') },
-                 @{ Ad = 'Codex';  Yol = (Join-Path $env:USERPROFILE '.codex\hooks.json') })) {
+foreach ($a in @(@{ Ad = 'Claude'; Yol = (Join-Path $claudeEv 'settings.json') },
+                 @{ Ad = 'Codex';  Yol = (Join-Path $codexEv 'hooks.json') })) {
     # Ayar dosyasinin yanindaki kur.ps1 yedekleri (dosya olsun olmasin)
     Yedekleri-Isle (Split-Path $a.Yol -Parent) ((Split-Path $a.Yol -Leaf) + '.yedek-*')
 
@@ -123,7 +133,7 @@ foreach ($a in @(@{ Ad = 'Claude'; Yol = (Join-Path $env:USERPROFILE '.claude\se
         foreach ($g in $gruplar) {
             if ($null -eq $g -or -not $g.PSObject.Properties['hooks']) { continue }
             $once = @($g.hooks).Count
-            $g.hooks = @(@($g.hooks) | Where-Object { -not ($_.command -like '*beyin-launcher*') })
+            $g.hooks = @(@($g.hooks) | Where-Object { -not (Test-BeyinKomut ([string]$_.command)) })
             $silinen += $once - @($g.hooks).Count
         }
         # Bosalan gruplari at, olay tamamen bosaldiysa olayi at
@@ -149,8 +159,13 @@ foreach ($a in @(@{ Ad = 'Claude'; Yol = (Join-Path $env:USERPROFILE '.claude\se
         [System.IO.File]::WriteAllText($tmp, (($veri | ConvertTo-Json -Depth 12) + "`n"), (New-Object System.Text.UTF8Encoding $false))
         Move-Item -LiteralPath $tmp -Destination $a.Yol -Force -ErrorAction Stop
         $kontrol = Get-Content -LiteralPath $a.Yol -Raw -Encoding UTF8 -ErrorAction Stop
-        $yazimOk = -not ($kontrol -like '*beyin-launcher*')
-        if (-not $yazimOk) { $yazimHata = 'dosyada beyin-launcher girdisi HALA duruyor' }
+        # Ham metinde ters bolu kacisli durur; desenler cozulmus komutlarda aranir.
+        $kj = $kontrol | ConvertFrom-Json -ErrorAction Stop
+        $duran = @(foreach ($o in @($kj.hooks.PSObject.Properties)) {
+            foreach ($g in @($o.Value)) { foreach ($h in @($g.hooks)) { if (Test-BeyinKomut ([string]$h.command)) { $h } } }
+        })
+        $yazimOk = ($duran.Count -eq 0)
+        if (-not $yazimOk) { $yazimHata = 'dosyada beyin kanca girdisi HALA duruyor' }
     } catch {
         $yazimHata = $_.Exception.Message
     }
@@ -293,8 +308,8 @@ Write-Host '3) Skill baglantilari' -ForegroundColor Cyan
 # bilinen adlar + '\motor\skills\' iceren hedef. Junction silinir, icerik DEGIL.
 $bilinen = @('beyin-doktor', 'gecmis-import', 'ruya')
 $skillOnek = if ($vaultYolu) { (Join-Path $vaultYolu 'motor\skills') + '\' } else { '' }
-foreach ($kok in @((Join-Path $env:USERPROFILE '.claude\skills'),
-                   (Join-Path $env:USERPROFILE '.codex\skills'),
+foreach ($kok in @((Join-Path $claudeEv 'skills'),
+                   (Join-Path $codexEv 'skills'),
                    (Join-Path $env:USERPROFILE '.agents\skills'))) {
     if (-not (Test-Path -LiteralPath $kok)) { continue }
     foreach ($it in @(Get-ChildItem -LiteralPath $kok -Directory -Force -ErrorAction SilentlyContinue)) {

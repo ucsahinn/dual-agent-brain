@@ -747,7 +747,7 @@ try {
                     $pl.Govde = [string]$y2.Govde
                     $pl.Oran = [double]$y2.Oran
                     $w = Write-BeyinKavramNotu -Paths $p -Name ($pl.Slug + '.md') -Title $pl.Baslik `
-                        -Body $pl.Govde -SourceRefs @('engine:bagla.ps1') -Guncelle -EnAzOran ([double]$pl.Oran)
+                        -Body $pl.Govde -SourceRefs @('engine:bagla.ps1') -Guncelle -GuvenKoru -EnAzOran ([double]$pl.Oran)
                     $pl.Once = [long]$w.Before
                     $pl.Sonra = [long]$w.After
                     if ($w.Ok) {

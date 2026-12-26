@@ -116,7 +116,7 @@
     },
     {
         "name":  "tr-etiket",
-        "pattern":  "(?\u003c![\\p{L}\\p{Nd}])(?:[sş]ifre(?:m|si|niz|n)?|parola(?:m|s[ıi]|n[ıi]z|n)?|kurtarma kod(?:u|lar[ıi])|gizli anahtar(?:[ıi]m)?|anahtar[ıi]m)[\"\u0027]?[ \\t]*[=:][ \\t]*[\"\u0027]?(?=[^\\s\"\u0027,;]*[0-9A-Za-z])[^\\s\"\u0027,;]{6,}",
+        "pattern":  "(?\u003c![\\p{L}\\p{Nd}])(?:[sş][iİ]fre(?:m|s[iİ]|n[iİ]z|n)?|parola(?:m|s[ıiİ]|n[ıiİ]z|n)?|kurtarma kod(?:u|lar[ıiİ])|g[iİ]zl[iİ] anahtar(?:[ıiİ]m)?|anahtar[ıiİ]m)(?:\\\\*[\"\u0027])?[ \\t]*[=:][ \\t]*(?:\\\\*[\"\u0027])?(?=[^\\s\"\u0027,;]*[0-9A-Za-z])[^\\s\"\u0027,;]{6,}",
         "replacement":  ""
     },
     {
@@ -126,12 +126,12 @@
     },
     {
         "name":  "env-assign",
-        "pattern":  "(?\u003c![A-Za-z0-9])[A-Za-z0-9_]*(?:SECRET|PASSWORD|PASSWD|PASSPHRASE|(?\u003c=_)PASS(?![A-Za-z])|(?\u003c=_)PWD(?![A-Za-z])|TOKEN|API[_-]?KEY|APIKEY|PRIVATE[_-]?KEY|CREDENTIAL|ACCESS[_-]?KEY)[A-Za-z0-9_]*[ \\t]*[=:][ \\t]*[\"\u0027]?(?=[^\\s\"\u0027,;]*[0-9_\\-./+=]|[^\\s\"\u0027,;]{20,})[^\\s\"\u0027,;]{8,}",
+        "pattern":  "(?\u003c![A-Za-z0-9])[A-Za-z0-9_]*(?:SECRET|PASSWORD|PASSWD|PASSPHRASE|(?\u003c=_)PASS(?![A-Za-z])|(?\u003c=_)PWD(?![A-Za-z])|TOKEN|API[_-]?KEY|APIKEY|PRIVATE[_-]?KEY|CREDENTIAL|ACCESS[_-]?KEY)[A-Za-z0-9_]*(?:\\\\*[\"\u0027](?![ \\t]*[=:][ \\t]*\\d+(?!\\w)))?[ \\t]*[=:][ \\t]*(?:\\\\*[\"\u0027])?(?=[^\\s\"\u0027,;]*[0-9_\\-./+=]|[^\\s\"\u0027,;]{20,})[^\\s\"\u0027,;]{8,}",
         "replacement":  ""
     },
     {
         "name":  "inline-assign",
-        "pattern":  "(?\u003c![A-Za-z0-9])(?:secret|password|passwd|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|private[_-]?key)[\"\u0027]?[ \\t]*[=:][ \\t]*[\"\u0027]?(?=[^\\s\"\u0027,;]*[0-9_\\-./+=]|[^\\s\"\u0027,;]{20,})[^\\s\"\u0027,;]{8,}",
+        "pattern":  "(?\u003c![A-Za-z0-9])(?:secret|password|passwd|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|private[_-]?key)(?:\\\\*[\"\u0027])?[ \\t]*[=:][ \\t]*(?:\\\\*[\"\u0027])?(?=[^\\s\"\u0027,;]*[0-9_\\-./+=]|[^\\s\"\u0027,;]{20,})[^\\s\"\u0027,;]{8,}",
         "replacement":  ""
     },
     {

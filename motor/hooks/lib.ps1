@@ -5543,6 +5543,8 @@ function Get-BeyinTakimWorktreeRaporu {
             if ([string]$o.status -eq 'aborted') { $iptal++ } elseif ([string]$o.status -eq 'failed') { $basarisiz++ }
             $kok = [string]$o.worktreeRoot
             if ($kok -and [string]$o.status -in @('aborted', 'failed', 'merged', 'completed') -and (Test-Path -LiteralPath $kok)) {
+                # Kopyalar kaldirilinca kokte yalniz gorev raporlari kalir (*.final.json); .git tasimayan kok worktree degildir.
+                if (-not @(@($kok) + @(Get-ChildItem -LiteralPath $kok -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) | Where-Object { Test-Path -LiteralPath (Join-Path $_ '.git') }).Count) { continue }
                 $mevcut++
                 $gun = [int][math]::Floor(($Simdi - (Get-Item -LiteralPath $kok).LastWriteTime).TotalDays)
                 if ($gun -gt $enEskiGun) { $enEskiGun = $gun }
@@ -5554,14 +5556,21 @@ function Get-BeyinTakimWorktreeRaporu {
     return @{ Iptal = $iptal; Basarisiz = $basarisiz; KalanWorktree = $mevcut; EskiWorktree = $eski; EnEskiGun = $enEskiGun; Satir = $satir }
 }
 
+function Get-BeyinDerlemeBasariDosyasi {
+    # Son BASARILI derlemenin kaniti. compiled_daylogs.txt basarisiz denemede de yazilir; yalniz 1.16.5 oncesi kurulumda yedektir.
+    param([hashtable]$Paths)
+    $f = Join-Path $Paths.ScrState 'derleme-basari.txt'
+    if (Test-Path -LiteralPath $f) { return $f }
+    return (Join-Path $Paths.ScrState 'compiled_daylogs.txt')
+}
+
 function Test-BeyinDerlemeYedekGerekli {
     # 1.10.7: kanca kaynakli derleme yalniz YEDEK yoldur - son 24 saatte basarili bir derleme
     # (compiled_daylogs.txt yazimi) varsa kanca derleyici baslatmaz; gece zamanlayicisi asil yoldur.
     # BEYIN_DERLE_KANCA=her-zaman eski davranisi geri getirir.
     param([hashtable]$Paths, [datetime]$Simdi = (Get-Date))
     try { if ([string](Get-BeyinAyar 'BEYIN_DERLE_KANCA' '') -eq 'her-zaman') { return $true } } catch { }
-    $cf = Join-Path $Paths.ScrState 'derleme-basari.txt'
-    if (-not (Test-Path -LiteralPath $cf)) { $cf = Join-Path $Paths.ScrState 'compiled_daylogs.txt' }   # 1.16.5 oncesi kayit
+    $cf = Get-BeyinDerlemeBasariDosyasi -Paths $Paths
     if (-not (Test-Path -LiteralPath $cf)) { return $true }
     return (($Simdi - (Get-Item -LiteralPath $cf).LastWriteTime).TotalHours -ge 24)
 }
@@ -5576,7 +5585,7 @@ function Get-BeyinBakimUyarisi {
         if ($son.Count -and ($Simdi - $son[0].LastWriteTime).TotalDays -gt 7) { $n.Add("son tam yedek $([int]($Simdi - $son[0].LastWriteTime).TotalDays) gun once (beyin yedek)") }
     } catch { }
     try {
-        $cf = Join-Path $Paths.ScrState 'compiled_daylogs.txt'
+        $cf = Get-BeyinDerlemeBasariDosyasi -Paths $Paths
         if ((Test-Path -LiteralPath $cf) -and ($Simdi - (Get-Item -LiteralPath $cf).LastWriteTime).TotalHours -gt 26) { $n.Add("derleme $([int]($Simdi - (Get-Item -LiteralPath $cf).LastWriteTime).TotalHours) saattir kosmadi (beyin zamanla / compile.ps1)") }
     } catch { }
     if ($n.Count -eq 0) { return '' }
@@ -5737,7 +5746,8 @@ function Write-BeyinKavramNotu {
         [switch]$Guncelle,              # verilmezse mevcut not EZILMEZ (eski davranis)
         [bool]$Arsivleme = $true,       # $false: 90-archive on-goruntusu ATLANIR. Bilerek KULLANILMIYOR:
                                         # geri donus agini delmenin bedeli kurtarilamayan kayiptir (bkz. asagisi).
-        [double]$EnAzOran = 0.6         # guncellemede yeni govde eskinin en az %60'i olmali
+        [double]$EnAzOran = 0.6,        # guncellemede yeni govde eskinin en az %60'i olmali
+        [switch]$GuvenKoru              # govdenin ANLAMI degismiyorsa (bagla) 'confidence' da korunur; model metni eklenince sifirlanir
     )
     $r = @{ Ok = $false; Action = 'atlandi'; Path = ''; Before = [long]-1; After = [long]-1; Reason = '' }
     try {
@@ -5754,8 +5764,28 @@ function Write-BeyinKavramNotu {
         if ($varMi -and -not $Guncelle) { $r.Reason = 'mevcut not korundu (overwritePolicy: never)'; return $r }
 
         $id = ''; $created = ''; $mevcutRefs = @(); $mevcutTags = ''
+        # USTVERI KORUNUR (2026-12-26): sabit sablon status/privacy/retention/project_id degerlerini ve sablonda olmayan
+        # alanlari (invalid_at, expires, superseded_by, generated_by) her gece siliyordu.
+        $ust = [ordered]@{ project_id = 'project_id: "brain"'; status = 'status: "active"'; privacy = 'privacy: "local"'; confidence = 'confidence: "unverified"'; retention = 'retention: "review-90d"' }
+        $ekFm = New-Object System.Collections.Generic.List[string]
         if ($varMi) {
             $eski = Split-BeyinNote -Path $hedef
+            if (-not $eski.Ok) { $r.Reason = 'mevcut not okunamadi'; return $r }
+            if ($eski.Fm) {
+                # '---' ile baslayan elle yazilmis blok frontmatter degildir; yeniden yazim onu silerdi.
+                if ([string]$eski.Fm -cnotmatch '(?m)^brain_schema:') { $r.Reason = 'frontmatter guvenilir ayrilamadi (brain_schema yok), not korundu'; return $r }
+                # source_refs/tags yalniz tek satirli liste olarak okunur; blok liste ('- x') yeniden yazimda kaybolurdu.
+                if ([string]$eski.Fm -cmatch '(?m)^(source_refs|tags):[ \t]*\r?$') { $r.Reason = 'cok satirli source_refs/tags desteklenmiyor, not korundu'; return $r }
+                $sablon = @('brain_schema', 'id', 'type', 'title', 'created', 'updated', 'source_refs', 'tags')
+                $alan = ''
+                foreach ($ln in ([string]$eski.Fm -split '\r?\n')) {
+                    $am = [regex]::Match($ln, '^([A-Za-z_][\w-]*):')
+                    if ($am.Success) { $alan = $am.Groups[1].Value }
+                    if (-not $alan -or $sablon -ccontains $alan) { continue }
+                    if (-not $ust.Contains($alan)) { $ekFm.Add($ln); continue }
+                    if ($am.Success -and ($alan -ne 'confidence' -or $GuvenKoru)) { $ust[$alan] = $ln.TrimEnd() }
+                }
+            }
             $id = [string]$eski.Fields['id']; $created = [string]$eski.Fields['created']
             $mevcutRefs = @($eski.Fields['sourceRefs']); $mevcutTags = [string]$eski.Fields['tags']
             $eskiGovde = ([string]$eski.Body).Trim()
@@ -5817,15 +5847,12 @@ function Write-BeyinKavramNotu {
               "id: `"$id`"`n" +
               "type: `"knowledge`"`n" +
               "title: `"$baslik`"`n" +
-              "project_id: `"brain`"`n" +
-              "status: `"active`"`n" +
-              "privacy: `"local`"`n" +
-              "confidence: `"unverified`"`n" +
-              "retention: `"review-90d`"`n" +
+              ((@($ust.Values) -join "`n") + "`n") +
               "created: `"$created`"`n" +
               "updated: `"$iso`"`n" +
               "source_refs: $refTxt`n" +
               "tags: $mevcutTags`n" +
+              $(if ($ekFm.Count) { ($ekFm.ToArray() -join "`n") + "`n" } else { '' }) +
               "---`n`n"
         Write-BeyinText -Path $hedef -Text ($fm + $govde + "`n")
         $r.After = Measure-BeyinDosya -Path $hedef

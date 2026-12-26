@@ -336,6 +336,8 @@ function Copy-Dosya {
     if ($dizin -and -not (Test-Path -LiteralPath $dizin -PathType Container)) {
         New-Item -ItemType Directory -Force -Path $dizin | Out-Null
     }
+    # Hedefte ayni adli KLASOR varsa Copy-Item icine yazar ve oradaki dosyayi kopyasiz ezerdi.
+    if (Test-Path -LiteralPath $Hedef -PathType Container) { throw "hedef bir klasor, dosya yazilmadi: $Hedef" }
     Copy-Item -LiteralPath $Kaynak -Destination $Hedef -Force
 }
 
@@ -468,12 +470,26 @@ function Test-YedekGecerli {
 # araclari (guncelle/kur/doktor.ps1) haric. Guncelleme yolundaki $silinen ile
 # AYNI kural; eskiden burada hicbir ayrim yoktu.
 function Restore-Yedek {
-    param([string]$YedekKok)
+    # -Plan verildiyse YALNIZ plandaki dosyalar yazilir/silinir ve hedef, alinan kopyayla (-Kopya) hala ayni
+    # olmalidir: plandan sonra degisen ya da olusan dosyanin kopyasi yoktur, ona dokunulmaz.
+    param([string]$YedekKok, $Plan = $null, [string]$Kopya = '')
+    function Test-KopyasiVar([string]$Rel) {
+        $h = Get-DosyaHash (Join-Path $Vault $Rel)
+        return ($h -and $Kopya -and $h -eq (Get-DosyaHash (Join-Path $Kopya $Rel)))
+    }
     $yedektekiler = Get-GoreliDosyalar -Kok $YedekKok
     $set = New-Set -Ogeler @($yedektekiler)
     $geri = 0
     $basarisiz = New-Object System.Collections.Generic.List[string]
     foreach ($rel in $yedektekiler) {
+        if ($null -ne $Plan) {
+            $hedefYol = Join-Path $Vault $rel
+            if (Test-Path -LiteralPath $hedefYol -PathType Leaf) {
+                $hh = Get-DosyaHash $hedefYol
+                if ($hh -and $hh -eq (Get-DosyaHash (Join-Path $YedekKok $rel))) { $geri++; continue }
+                if (-not (Test-KopyasiVar $rel)) { $basarisiz.Add("yaz: $rel  (geri alma sirasinda degisti, uzerine YAZILMADI)"); continue }
+            }
+        }
         try {
             Copy-Dosya -Kaynak (Join-Path $YedekKok $rel) -Hedef (Join-Path $Vault $rel)
             $geri++
@@ -482,13 +498,15 @@ function Restore-Yedek {
         }
     }
     $sil = 0
-    foreach ($rel in (Get-GoreliDosyalar -Kok $Vault)) {
+    $adaylar = if ($null -ne $Plan) { @($Plan.silinecek) } else { Get-GoreliDosyalar -Kok $Vault }
+    foreach ($rel in $adaylar) {
         if ($set.Contains($rel)) { continue }
         if (-not (Test-Silinebilir $rel)) { continue }
         $yol = Join-Path $Vault $rel
         if (-not (Test-VaultAlti $yol)) { continue }
+        if ($null -ne $Plan -and (Test-Path -LiteralPath $yol) -and -not (Test-KopyasiVar $rel)) { $basarisiz.Add("sil: $rel  (geri alma sirasinda degisti, SILINMEDI)"); continue }
         try {
-            Remove-Item -LiteralPath $yol -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $yol -Force -ErrorAction Stop
             $sil++
         } catch {
             $basarisiz.Add("sil: $rel  ($($_.Exception.Message))")
@@ -518,8 +536,8 @@ function Restore-Yedek {
 # firlarsa betik orada olur, motor yarim kalir ve Bitir'e hic varilmadigi icin
 # makbuz da yazilmazdi. Bu fonksiyon asla firlatmaz.
 function Invoke-GeriYukle {
-    param([string]$YedekKok)
-    try { return (Restore-Yedek -YedekKok $YedekKok) }
+    param([string]$YedekKok, $Plan = $null, [string]$Kopya = '')
+    try { return (Restore-Yedek -YedekKok $YedekKok -Plan $Plan -Kopya $Kopya) }
     catch { return @{ geri = 0; sil = 0; basarisiz = @("geri yukleme coktu: $($_.Exception.Message)") } }
 }
 
@@ -536,6 +554,62 @@ function Get-BasarisizSatirlari {
         $i++
     }
     return ,$c
+}
+
+# Geri almanin neyi degistirecegi, HICBIR SEY YAZMADAN: kuru calisma bunu basar,
+# gercek kosu da silmeden/ezmeden once bunlarin kopyasini alir.
+function Get-GeriAlPlani {
+    param([string]$YedekKok)
+    $yedektekiler = Get-GoreliDosyalar -Kok $YedekKok
+    $set = New-Set -Ogeler @($yedektekiler)
+    $yazilacak = New-Object System.Collections.Generic.List[string]
+    $ezilecek = New-Object System.Collections.Generic.List[string]
+    $silinecek = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in $yedektekiler) {
+        $hedef = Join-Path $Vault $rel
+        if (-not (Test-Path -LiteralPath $hedef -PathType Leaf)) { $yazilacak.Add($rel); continue }
+        # Ozet alinamazsa FARKLI say: kopyasi fazladan alinsin, eksik kalmasin.
+        $h = Get-DosyaHash $hedef
+        if ($h -and $h -eq (Get-DosyaHash (Join-Path $YedekKok $rel))) { continue }
+        $yazilacak.Add($rel); $ezilecek.Add($rel)
+    }
+    foreach ($rel in (Get-GoreliDosyalar -Kok $Vault)) {
+        if ($set.Contains($rel)) { continue }
+        if (-not (Test-Silinebilir $rel)) { continue }
+        if (-not (Test-VaultAlti (Join-Path $Vault $rel))) { continue }
+        $silinecek.Add($rel)
+    }
+    return @{ yazilacak = @($yazilacak); ezilecek = @($ezilecek); silinecek = @($silinecek) }
+}
+
+# NEDEN ayri klasor: guncelleme-yedek altinda olsaydi bir sonraki -GeriAl onu
+# gecerli yedek sanabilir, "en yeni 3" budamasi da silebilirdi.
+# Donus: klasor yolu; kopyalanacak bir sey yoksa ''. Kopya alinamazsa FIRLATIR.
+function Save-GeriAlOncesi {
+    param($Plan, [string]$YedekKok)
+    $kaynaklar = @{}
+    foreach ($rel in (@($Plan.ezilecek) + @($Plan.silinecek))) { $kaynaklar[$rel] = Join-Path $Vault $rel }
+    $mYol = Get-ManifestYolu
+    if (Test-Path -LiteralPath $mYol -PathType Leaf) {
+        $mYedek = Join-Path $YedekKok $MANIFEST_YEDEK
+        if (-not (Test-Path -LiteralPath $mYedek -PathType Leaf) -or (Get-DosyaHash $mYol) -ne (Get-DosyaHash $mYedek)) {
+            $kaynaklar[$MANIFEST_YEDEK] = $mYol
+        }
+    }
+    if ($kaynaklar.Count -eq 0) { return '' }
+    $kok = Join-Path $p.ScrState 'geri-alma-oncesi'
+    $damga = (Get-Date).ToString('yyyyMMdd-HHmmss', $inv)
+    $klasor = Join-Path $kok $damga
+    $n = 2
+    while (Test-Path -LiteralPath $klasor) { $klasor = Join-Path $kok "$damga-$n"; $n++ }
+    try {
+        New-Item -ItemType Directory -Force -Path $klasor -ErrorAction Stop | Out-Null
+        foreach ($rel in $kaynaklar.Keys) { Copy-Dosya -Kaynak $kaynaklar[$rel] -Hedef (Join-Path $klasor $rel) }
+    } catch {
+        Remove-Item -LiteralPath $klasor -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    return $klasor
 }
 
 # Tum yedek klasorleri (gecersizler dahil): budama bunlari da temizlesin.
@@ -639,8 +713,30 @@ if ($GeriAl) {
         foreach ($s in $redSatir) { Yaz $s }
     }
     $sonYedek = $secilen.FullName
+    $plan = Get-GeriAlPlani -YedekKok $sonYedek
+    if ($KuruCalisma) {
+        $satirlar = New-Object System.Collections.Generic.List[string]
+        $satirlar.Add("GUNCELLE: GERI ALMA KURU CALISMA - hicbir sey yazilmadi  ($($secilen.Name))")
+        $satirlar.Add("  yazilacak ($($plan.yazilacak.Count)):")
+        foreach ($s in $plan.yazilacak) { $satirlar.Add("    $s") }
+        $satirlar.Add("  silinecek ($($plan.silinecek.Count)):")
+        foreach ($s in $plan.silinecek) { $satirlar.Add("    $s") }
+        Bitir -Outcome 'GUNCELLE_KURU' -Kod 0 -Not "geri alma kuru calisma ($($secilen.Name))" -Satir @($satirlar) -Ek @{
+            yedek = $secilen.Name; yazilacak = $plan.yazilacak; silinecek = $plan.silinecek
+        }
+    }
+    $oncekiKopya = ''
+    try { $oncekiKopya = Save-GeriAlOncesi -Plan $plan -YedekKok $sonYedek }
+    catch {
+        $hata = $_.Exception.Message
+        Bitir -Outcome 'GUNCELLE_YEDEK_GECERSIZ' -Kod 1 -Not "geri alma oncesi kopya alinamadi: $hata" -Satir @(
+            'GUNCELLE: GERI ALMA YAPILMADI - HICBIR SEY DEGISTIRILMEDI.',
+            "  Ezilecek/silinecek dosyalarin kopyasi alinamadi: $hata"
+        )
+    }
+    if ($oncekiKopya) { Yaz "GUNCELLE: ezilecek/silinecek dosyalarin kopyasi -> $oncekiKopya" }
     Yaz "GUNCELLE: geri aliniyor -> $($secilen.Name)"
-    $r = Invoke-GeriYukle -YedekKok $sonYedek
+    $r = Invoke-GeriYukle -YedekKok $sonYedek -Plan $plan -Kopya $oncekiKopya
     Write-BeyinLog -Vault $Vault -Message "guncelle: geri alindi ($($secilen.Name); $($r.geri) dosya yazildi, $($r.sil) silindi, $(@($r.basarisiz).Count) basarisiz)"
     # NEDEN kur.ps1 yoksa HATA: eskiden Test-Path false ise $kurKod baslangic
     # 0'inda kaliyor ve cikti "kur.ps1: cikis 0" diyordu - kurulum hic
@@ -667,9 +763,10 @@ if ($GeriAl) {
         $satirlar.Add('  kur.ps1      : BULUNAMADI - kurulum kosmadi, motor bagli DEGIL.')
         $satirlar.Add("                 Beklenen: $kur")
         $satirlar.Add("  surum        : $($script:yerelSurum)")
+        if ($oncekiKopya) { $satirlar.Add("  onceki kopya : $oncekiKopya") }
         Bitir -Outcome 'GUNCELLE_KUR_BASARISIZ' -Kod 1 -Not "geri alindi ama kur.ps1 bulunamadi: $kur" -Satir @($satirlar) -Ek @{
             yedek = $secilen.Name; geriYuklenen = $r.geri; silinen = $r.sil
-            kurKod = $null; kurVar = $false; basarisiz = @($r.basarisiz)
+            kurKod = $null; kurVar = $false; basarisiz = @($r.basarisiz); oncekiKopya = $oncekiKopya
         }
     }
     $kod = 0
@@ -683,9 +780,10 @@ if ($GeriAl) {
     foreach ($s in (Get-BasarisizSatirlari $r)) { $satirlar.Add($s) }
     $satirlar.Add("  kur.ps1      : cikis $kurKod")
     $satirlar.Add("  surum        : $($script:yerelSurum)")
+    if ($oncekiKopya) { $satirlar.Add("  onceki kopya : $oncekiKopya") }
     Bitir -Outcome 'GUNCELLE_GERI_ALINDI' -Kod $kod -Not "$($secilen.Name); $($r.geri) yazildi, $($r.sil) silindi, $basarisizSayi basarisiz, kur=$kurKod" -Satir @($satirlar) -Ek @{
         yedek = $secilen.Name; geriYuklenen = $r.geri; silinen = $r.sil
-        kurKod = $kurKod; kurVar = $true; basarisiz = @($r.basarisiz)
+        kurKod = $kurKod; kurVar = $true; basarisiz = @($r.basarisiz); oncekiKopya = $oncekiKopya
     }
 }
 

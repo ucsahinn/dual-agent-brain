@@ -336,6 +336,23 @@ function Konum-Reddet([string]$KomutAdi, $Fazla, [string]$Ipucu) {
     exit 2
 }
 
+# Kullanicinin verdigi -Vault (yoksa ''). Cozulen $vault onu SESSIZCE ezmemeli:
+# 'kur -Vault X' baska bir vault'u kuruyordu.
+function Get-VerilenVault {
+    param([object[]]$Gecen = @())
+    $deger = $null
+    for ($vi = 0; $vi -lt $Gecen.Count; $vi++) {
+        if ([string]$Gecen[$vi] -ieq '-Vault') { $deger = [string]$Gecen[$vi + 1]; $vi++ }
+    }
+    if ($null -eq $deger) { return '' }
+    $tam = ''
+    if ($deger.Trim()) {
+        try { $tam = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($deger).TrimEnd('\', '/') } catch { }
+    }
+    if (-not $tam) { Write-Host "HATA: -Vault degeri gecersiz: '$deger'" -ForegroundColor Red; exit 2 }
+    return $tam
+}
+
 function Ayristir {
     param(
         [string]$KomutAdi,
@@ -645,11 +662,18 @@ switch ($KomutN) {
     }
     { $_ -in @('zamanla', 'schedule') } {
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault') -Bayrak @('-kaldir', '-kurucalisma', '-liste', '-zorla') -Slot 0
+        $hv = Get-VerilenVault $a.Gecen
         $zy = Join-Path $vault 'kurulum\zamanla.ps1'
+        if ($hv) {
+            if (-not (Test-Path -LiteralPath (Join-Path $hv 'motor\hooks\lib.ps1'))) {
+                Write-Host "HATA: -Vault bir Beyin vault'u degil (motor\hooks\lib.ps1 yok): $hv" -ForegroundColor Red; exit 2
+            }
+            if (Test-Path -LiteralPath (Join-Path $hv 'kurulum\zamanla.ps1')) { $zy = Join-Path $hv 'kurulum\zamanla.ps1' }
+        } else { $hv = $vault }
         if (-not (Test-Path -LiteralPath $zy)) { Write-Host "HATA: betik yok -> $zy" -ForegroundColor Red; exit 1 }
         # -File: -Liste/-Kaldir/-KuruCalisma anahtarlari cocuk surecte dogru ayristirilir
-        $zArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $zy, '-Vault', $vault)
-        # 1.15.0: -Vault zaten $vault ile cocuga verilir; Gecen'deki kopya cift parametre hatasi yapar.
+        $zArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $zy, '-Vault', $hv)
+        # 1.15.0: -Vault zaten $hv ile cocuga verilir; Gecen'deki kopya cift parametre hatasi yapar.
         $gv = @($a.Gecen); for ($gi = 0; $gi -lt $gv.Count; $gi++) { if ([string]$gv[$gi] -ieq '-Vault') { $gi++; continue }; if ($null -ne $gv[$gi]) { $zArgs += [string]$gv[$gi] } }
         & powershell.exe @zArgs
         exit $LASTEXITCODE
@@ -1007,10 +1031,14 @@ switch ($KomutN) {
 
     { $_ -in @('kur', 'install') } {
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault') -Bayrak @('-kurucalisma', '-zamanla', '-codexzorla', '-killguard', '-yalnizvault', '-pathatla', '-izinlerisikilastir') -Slot 0
+        $hv = Get-VerilenVault $a.Gecen
         $kur = Join-Path $vault 'kurulum\kur.ps1'
+        # kur.ps1 motoru kendi klasorunden kopyalar; hedef yeni/bos bir vault olabilir.
+        if ($hv -and (Test-Path -LiteralPath (Join-Path $hv 'kurulum\kur.ps1'))) { $kur = Join-Path $hv 'kurulum\kur.ps1' }
+        if (-not $hv) { $hv = $vault }
         if (-not (Test-Path -LiteralPath $kur)) { Write-Host "HATA: $kur yok" -ForegroundColor Red; exit 2 }
-        $kArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $kur, '-Vault', $vault)
-        # 1.15.0: -Vault zaten $vault ile cocuga verilir; Gecen'deki kopya cift parametre hatasi yapar.
+        $kArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $kur, '-Vault', $hv)
+        # 1.15.0: -Vault zaten $hv ile cocuga verilir; Gecen'deki kopya cift parametre hatasi yapar.
         $gv = @($a.Gecen); for ($gi = 0; $gi -lt $gv.Count; $gi++) { if ([string]$gv[$gi] -ieq '-Vault') { $gi++; continue }; if ($null -ne $gv[$gi]) { $kArgs += [string]$gv[$gi] } }
         & powershell @kArgs
         exit $LASTEXITCODE
@@ -1022,6 +1050,22 @@ switch ($KomutN) {
         # ancak bununla dogru olur. kaldir.ps1 ~\.beyin'e kopyalanmiyor, o
         # yuzden Cagir degil 'kur'/'zamanla' kalibi kullaniliyor.
         $a = Ayristir -KomutAdi $Komut -Parcalar $PA -Deger @('-vault') -Bayrak @('-kurucalisma', '-yedekleri') -Slot 0
+        # Kancalar makine genelinde tek kurulumdur: baska bir vault icin
+        # 'kaldir' demek kurulu olani sokmemeli.
+        $hv = Get-VerilenVault $a.Gecen
+        if ($hv) {
+            $kurulu = $vault
+            $vtxt = Join-Path $env:USERPROFILE '.beyin\vault.txt'
+            if (Test-Path -LiteralPath $vtxt -PathType Leaf) {
+                $kayit = [string](Get-Content -LiteralPath $vtxt -Raw -Encoding UTF8)
+                if ($kayit.Trim()) { $kurulu = $kayit.Trim() }
+            }
+            if (-not [string]::Equals($hv, $kurulu.TrimEnd('\', '/'), [StringComparison]::OrdinalIgnoreCase)) {
+                Write-Host "HATA: kaldirma yapilmadi - -Vault ($hv) bu makinede kurulu vault degil ($kurulu)." -ForegroundColor Red
+                Write-Host '  Kancalar makine genelindedir; kurulu olani kaldirmak icin -Vault vermeden calistir.' -ForegroundColor Yellow
+                exit 2
+            }
+        }
         $kld = Join-Path $vault 'kurulum\kaldir.ps1'
         if (-not (Test-Path -LiteralPath $kld)) { Write-Host "HATA: $kld yok" -ForegroundColor Red; exit 2 }
         $klArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $kld)

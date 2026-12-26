@@ -50,7 +50,7 @@ $kilitF = Join-Path $p.ScrState 'telafi.lock'
 $sonF = Join-Path $p.ScrState 'telafi-son.json'
 
 function Get-TelafiSonDerle {
-    # En yeni kanit: beyin-derle gorevinin son BASARILI kosusu, compiled_daylogs.txt, son BASARILI telafi.
+    # En yeni kanit: beyin-derle gorevinin son BASARILI kosusu, derleme-basari.txt, son BASARILI telafi.
     # Basarisiz derle (LastTaskResult != 0, ya da telafi-son.json'da 'basarisiz') taze SAYILMAZ.
     param([hashtable]$Paths, $GorevBilgi)
     $son = [datetime]::MinValue
@@ -60,7 +60,7 @@ function Get-TelafiSonDerle {
             if ($null -ne $lr -and [long]$lr -eq 0) { $son = [datetime]$GorevBilgi.LastRunTime }
         }
     } catch { }
-    try { $cf = Join-Path $Paths.ScrState 'compiled_daylogs.txt'; if (Test-Path -LiteralPath $cf) { $t = (Get-Item -LiteralPath $cf).LastWriteTime; if ($t -gt $son) { $son = $t } } } catch { }
+    try { $cf = Get-BeyinDerlemeBasariDosyasi -Paths $Paths; if (Test-Path -LiteralPath $cf) { $t = (Get-Item -LiteralPath $cf).LastWriteTime; if ($t -gt $son) { $son = $t } } } catch { }
     try {
         $tf = Join-Path $Paths.ScrState 'telafi-son.json'
         if (Test-Path -LiteralPath $tf) {

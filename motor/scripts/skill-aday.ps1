@@ -93,7 +93,13 @@ if ($sirali.Count -eq 0) { [void]$sb.AppendLine("Aday yok ($($enj.Count) kavram 
     foreach ($a in $sirali) { [void]$sb.AppendLine("| [[concepts/$([IO.Path]::GetFileNameWithoutExtension($a.Dosya))|$($a.Baslik -replace '\|', '/')]] | $($a.Oturum) | $($a.Gun) | $($a.Adim) | $($a.Madde) | $($a.Kullanim) |") }
 }
 $hedef = Join-Path $p.Compiled 'skill-adaylari.md'
-if (-not $KuruCalisma) { Write-BeyinText -Path $hedef -Text $sb.ToString() }
+if (-not $KuruCalisma) {
+    try { Write-BeyinText -Path $hedef -Text $sb.ToString() }
+    catch {
+        Write-BeyinMakbuz -Paths $p -Script 'skill-aday' -Outcome 'SKILL_ADAY_HATA' -DurationMs $sw.ElapsedMilliseconds -Note "yazilamadi: $($_.Exception.Message)"
+        "HATA: rapor yazilamadi: $($_.Exception.Message)"; exit 1
+    }
+}
 Write-BeyinMakbuz -Paths $p -Script 'skill-aday' -Outcome $(if ($KuruCalisma) { 'SKILL_ADAY_KURU' } else { 'SKILL_ADAY_OK' }) -DurationMs $sw.ElapsedMilliseconds -Note "gun=$Gun aday=$($sirali.Count) enjekte=$($enj.Count)"
 
 if ($Json) { $rapor | ConvertTo-Json -Depth 5; exit 0 }

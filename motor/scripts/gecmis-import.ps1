@@ -87,8 +87,19 @@ $konusmalar = New-Object System.Collections.Generic.List[object]
 $script:elenenKisa = 0   # 200 karakter altinda kalip elenen konusma
 $script:kirpilan   = 0   # 40000 karakter ustunde kirpilan konusma
 
+# ISLENENLER DEFTERI: -EnFazla yuzunden kalanlar bir sonraki kosuda sirayla
+# gelsin; defter olmadan her -Uygula ayni ilk konusmalari yeniden yaziyordu.
+# Yalniz ozet (SHA256) tutulur, sohbet metni degil.
+$defter = Join-Path $p.ScrState 'gecmis-import-islenen.txt'
+$islenen = New-Object 'System.Collections.Generic.HashSet[string]'
+if (Test-Path -LiteralPath $defter -PathType Leaf) {
+    foreach ($satir in [IO.File]::ReadAllLines($defter)) { [void]$islenen.Add($satir) }
+}
+$sha = [Security.Cryptography.SHA256]::Create()
+$oncedenAlinan = 0
+$kalan = 0
+
 foreach ($conv in @($data)) {
-    if ($konusmalar.Count -ge $EnFazla) { break }
     $baslik = ''
     $tarih  = $null
     $sb = New-Object System.Text.StringBuilder
@@ -148,6 +159,8 @@ foreach ($conv in @($data)) {
     }
 
     $metin = $sb.ToString().Trim()
+    $ham = "$format|$(if ($tarih) { $tarih.ToString('s') })|$baslik|$metin"
+    $anahtar = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($ham))) -replace '-', ''
     $privateImport = Remove-BeyinPrivate -Text $metin -Vault $Vault
     $metin = $privateImport.Text
     # SESSIZ ELEME YOK (2026-09-17, olculdu): bu esik eskiden sayilmadan
@@ -155,6 +168,8 @@ foreach ($conv in @($data)) {
     # gorup 388 konusmasinin nereye gittigini ogrenemiyordu. Eleme meshru,
     # sessizligi degil.
     if ($metin.Length -lt 200) { $script:elenenKisa++; continue }
+    if ($islenen.Contains($anahtar)) { $oncedenAlinan++; continue }
+    if ($konusmalar.Count -ge $EnFazla) { $kalan++; continue }
     if ($metin.Length -gt 40000) { $metin = $metin.Substring(0, 40000) + ' ...'; $script:kirpilan++ }
     if (-not $tarih) { $tarih = Get-Date }
     if (-not $baslik) { $baslik = 'basliksiz' }
@@ -163,10 +178,13 @@ foreach ($conv in @($data)) {
         Tarih  = $tarih.ToString('yyyy-MM-dd')
         Baslik = $baslik
         Metin  = $metin
+        Anahtar = $anahtar
     })
 }
 
 "Konusma   : $($konusmalar.Count) (en fazla $EnFazla)"
+if ($oncedenAlinan -gt 0) { "Onceden alinan       : $oncedenAlinan konusma (yeniden yazilmaz)" }
+if ($kalan -gt 0) { "Kalan     : $kalan konusma sinir disinda - ayni komutu -Uygula ile tekrar calistir" }
 if ($script:elenenKisa -gt 0) { "Elenen (<200 kr)     : $($script:elenenKisa) konusma (cok kisa - ozetlemeye degmez)" }
 if ($script:kirpilan -gt 0)   { "Kirpilan (>40000 kr) : $($script:kirpilan) konusma" }
 ''
@@ -242,7 +260,10 @@ foreach ($k in $konusmalar) {
 
     # TAM ANKRAJ: 'FLUSH_BOS' kelimesi ozetin ICINDE gecerse (ornek: motorun
     # kendi belgelerini konusan bir sohbet) blok sessizce dusuyordu.
-    if (-not $ozet -or ($ozet -cmatch '^\s*FLUSH_BOS\s*$')) { $atlanan++; continue }
+    if (-not $ozet -or ($ozet -cmatch '^\s*FLUSH_BOS\s*$')) {
+        [IO.File]::AppendAllText($defter, $k.Anahtar + "`r`n")
+        $atlanan++; continue
+    }
     # Bicim kapisi (2026-10-12): model reddederse ret metni ozet diye yazilmaz.
     if (-not (Test-BeyinOzetBicimi -Text $ozet)) {
         $basarisiz++
@@ -308,6 +329,7 @@ tags: ["gunluk-log", "makine-uretimi", "import"]
             Add-BeyinText -Path $logFile -Text $blok
         }
         $yazilan++
+        [IO.File]::AppendAllText($defter, $k.Anahtar + "`r`n")
     } catch {
         "  HATA: $($k.Tarih) $baslikTemiz - $($_.Exception.Message)"
         $atlanan++
@@ -344,7 +366,7 @@ $sonucKod = if ($basarisiz -gt 0 -and $yazilan -eq 0) { 'ICE_AKTAR_HEPSI_DUSTU' 
 try {
     Write-BeyinMakbuz -Paths $p -Script 'ice-aktar' -Outcome $sonucKod `
         -DurationMs $sw.ElapsedMilliseconds `
-        -Note "bicim=$format, yazilan=$yazilan, basarisiz=$basarisiz, elenen=$($script:elenenKisa), redaksiyon=$toplamRedaksiyon"
+        -Note "bicim=$format, yazilan=$yazilan, basarisiz=$basarisiz, elenen=$($script:elenenKisa), redaksiyon=$toplamRedaksiyon, kalan=$kalan"
 } catch { }
 
 if ($basarisiz -gt 0 -and $yazilan -eq 0) {
@@ -355,5 +377,6 @@ if ($basarisiz -gt 0 -and $yazilan -eq 0) {
     exit 3
 }
 
+if ($kalan -gt 0) { "Kalan     : $kalan konusma - devami icin ayni komutu tekrar calistir"; '' }
 'Simdi derleyiciyi calistir:'
 "  powershell -NoProfile -ExecutionPolicy Bypass -File `"$Vault\motor\scripts\compile.ps1`" -Vault `"$Vault`" -Force"

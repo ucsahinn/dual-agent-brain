@@ -41,7 +41,8 @@ Describe 'takim/worktree raporu ve bakim uyarisi (yalniz okur)' {
     It 'durdurulmus kosu ve eski worktree sayilir, hicbir sey silinmez' {
         $v = New-BhVault
         $wt = Join-Path $v 'wt-eski'
-        New-Item -ItemType Directory -Force -Path $wt | Out-Null
+        New-Item -ItemType Directory -Force -Path (Join-Path $wt 'TASK-1') | Out-Null
+        Set-Content (Join-Path $wt 'TASK-1\.git') 'gitdir: x'
         (Get-Item $wt).LastWriteTime = (Get-Date).AddDays(-10)
         try {
             $kp = Get-BeyinPaths -Vault $v
@@ -50,6 +51,28 @@ Describe 'takim/worktree raporu ve bakim uyarisi (yalniz okur)' {
             $r = Get-BeyinTakimWorktreeRaporu -Paths $kp
             $r.Iptal | Should Be 1; $r.Basarisiz | Should Be 1; $r.EskiWorktree | Should Be 1
             (Test-Path $wt) | Should Be $true
+        } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'yalniz gorev raporu kalan kok worktree sayilmaz' {
+        $v = New-BhVault
+        $wt = Join-Path $v 'wt-rapor'; New-Item -ItemType Directory -Force -Path $wt | Out-Null
+        Set-Content (Join-Path $wt '.TASK-1.final.json') '{}'; (Get-Item $wt).LastWriteTime = (Get-Date).AddDays(-10)
+        try {
+            @{ status = 'completed'; worktreeRoot = $wt } | ConvertTo-Json | Set-Content (Join-Path $v 'motor\scripts\.state\team-runs\R5.json')
+            $r = Get-BeyinTakimWorktreeRaporu -Paths (Get-BeyinPaths -Vault $v)
+            $r.KalanWorktree | Should Be 0; $r.EskiWorktree | Should Be 0
+        } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'basarisiz deneme derlemeyi taze gostermez: kanit derleme-basari.txt' {
+        $v = New-BhVault
+        try {
+            $kp = Get-BeyinPaths -Vault $v
+            $bf = Join-Path $kp.ScrState 'derleme-basari.txt'; Set-Content $bf 'x'; (Get-Item $bf).LastWriteTime = (Get-Date).AddHours(-30)
+            Set-Content (Join-Path $kp.ScrState 'compiled_daylogs.txt') 'yeni deneme'
+            (Get-BeyinDerlemeBasariDosyasi -Paths $kp) | Should Be $bf
+            (Get-BeyinBakimUyarisi -Paths $kp) | Should Match 'derleme 30 saattir'
+            Remove-Item -LiteralPath $bf
+            (Get-BeyinDerlemeBasariDosyasi -Paths $kp) | Should Match 'compiled_daylogs'
         } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
     }
     It 'yedek > 7 gun ve derleme > 26 saat uyari verir; tazeyse bos' {

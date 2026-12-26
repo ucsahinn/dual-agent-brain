@@ -220,7 +220,9 @@ if ($Bolum -in @('kavram', 'hepsi')) {
         if ($tasinan.Count -gt 0) {
             try {
                 Invoke-BeyinWithLock -LockPath $lock -TimeoutSeconds 45 -Action {
-                    $raw = Get-Content -LiteralPath $idxF -Raw -Encoding UTF8
+                    # Okuma duserse YAZMA: bos okuma index'i bosaltirdi (dis catch $idxYazildi=false yapar).
+                    $raw = Get-Content -LiteralPath $idxF -Raw -Encoding UTF8 -ErrorAction Stop
+                    if ([string]::IsNullOrWhiteSpace($raw)) { throw 'index.md bos okundu, yazilmadi' }
                     # SON BOS ELEMAN ATILIR (2026-09-17, bagimsiz denetim - F2).
                     # "...\n" ile biten bir dosyada -split son elemani BOS uretir;
                     # ($kalan -join "`n") + "`n" o bos elemani bir satir sonuna

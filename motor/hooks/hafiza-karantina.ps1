@@ -75,11 +75,12 @@ function Select-BeyinGuvenilirBloklar {
     param([AllowEmptyString()][string]$Metin)
     $bos = @{ Guvenilir = $Metin; Karantina = @() }
     if (-not $Metin -or $Metin.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -lt 0) { return $bos }
-    $parcalar = [regex]::Split($Metin, '(?m)(?=^### )')
+    # Yalniz '### Oturum' boler: ozetin kendi '### Kararlar' satiri blogu bolup kalanini guvenilir sayiyordu (flush.ps1 yalniz '### Oturum'u kacislar).
+    $parcalar = [regex]::Split($Metin, '(?m)(?=^### Oturum\s)')
     $iyi = New-Object System.Collections.Generic.List[string]
     $kar = New-Object System.Collections.Generic.List[string]
     foreach ($p in $parcalar) {
-        if ($p.StartsWith('### ') -and $p.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -ge 0) { $kar.Add($p.TrimEnd()) } else { $iyi.Add($p) }
+        if ($p.StartsWith('### Oturum') -and $p.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -ge 0) { $kar.Add($p.TrimEnd()) } else { $iyi.Add($p) }
     }
     return @{ Guvenilir = (-join $iyi); Karantina = $kar.ToArray() }
 }

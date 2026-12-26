@@ -378,6 +378,102 @@ Describe 'guncelle: kullanicinin duzenledigi yonetilen dosya (cakisma)' {
     }
 }
 
+Describe 'guncelle -GeriAl: kuru calisma ve sonradan yapilan yerel is' {
+    function New-GeriAlSenaryo {
+        param([string]$Ad)
+        $v = New-Kurulu $Ad
+        $null = Invoke-Guncelle -Vault $v -Kaynak (New-Paket "$Ad-paket" '2.0.0')
+        Yaz-Dosya (Join-Path $v 'motor\scripts\zzz.ps1') "# sonradan yerel is`r`n"
+        Yaz-Dosya (Join-Path $v 'motor\scripts\benim.ps1') "# yalniz bende`r`n"
+        return $v
+    }
+
+    Context '-GeriAl -KuruCalisma' {
+        $v = New-GeriAlSenaryo 'gerial-kuru'
+        $once = Get-AgacOzet $v
+        $r = Invoke-Guncelle -Vault $v -Ek @('-GeriAl', '-KuruCalisma')
+
+        It '-GeriAl -KuruCalisma hicbir sey yazmaz, yalniz listeler' {
+            (Get-AgacOzet $v) | Should Be $once
+            $r.Kod | Should Be 0
+            $r.Json.sonuc | Should Be 'GUNCELLE_KURU'
+            (@($r.Json.yazilacak) -contains 'motor\scripts\zzz.ps1') | Should Be $true
+            (@($r.Json.silinecek) -contains 'motor\scripts\benim.ps1') | Should Be $true
+        }
+    }
+
+    Context 'gercek geri alma' {
+        $v = New-GeriAlSenaryo 'gerial-kopya'
+        $r = Invoke-Guncelle -Vault $v -Ek @('-GeriAl')
+
+        It '-GeriAl ezecegi ve silecegi dosyalari once ayri klasore kopyalar' {
+            $r.Kod | Should Be 0
+            $d = [string]$r.Json.oncekiKopya
+            $d | Should Not BeNullOrEmpty
+            $d | Should Not Match 'guncelleme-yedek'
+            (Get-Metin (Join-Path $d 'motor\scripts\zzz.ps1')) | Should Be "# sonradan yerel is`r`n"
+            (Get-Metin (Join-Path $d 'motor\scripts\benim.ps1')) | Should Be "# yalniz bende`r`n"
+            Test-Path -LiteralPath (Join-Path $v 'motor\scripts\benim.ps1') | Should Be $false
+        }
+    }
+
+    It 'Restore-Yedek: plandan sonra degisen ya da olusan dosyaya dokunmaz, digerlerini geri alir' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'guncelle.ps1'), [ref]$null, [ref]$null)
+        foreach ($ad in 'Restore-Yedek', 'New-Set', 'Get-DosyaHash', 'Copy-Dosya') {
+            $f = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $ad }, $true)
+            . ([scriptblock]::Create($f.Extent.Text))
+        }
+        function Get-GoreliDosyalar { param([string]$Kok) $l = New-Object 'System.Collections.Generic.List[string]'; foreach ($x in @(Get-ChildItem -LiteralPath $Kok -Filter '*.ps1' -File)) { $l.Add($x.Name) }; return ,$l }
+        function Test-Silinebilir { $true }
+        function Test-VaultAlti { $true }
+        function Get-ManifestYolu { Join-Path $script:RyKok 'yok\manifest.json' }
+        $script:RyKok = Join-Path $script:TestKok 'ry'; $MANIFEST_YEDEK = 'manifest.json'
+        $Vault = Join-Path $script:RyKok 'v'; $y = Join-Path $script:RyKok 'y'; $k = Join-Path $script:RyKok 'k'
+        New-Item -ItemType Directory -Force -Path $Vault, $y, $k | Out-Null
+        foreach ($n in 'a', 'b', 'c') { [IO.File]::WriteAllText("$y\$n.ps1", "eski-$n") }
+        [IO.File]::WriteAllText("$Vault\a.ps1", 'yeni-a'); [IO.File]::WriteAllText("$k\a.ps1", 'yeni-a')
+        [IO.File]::WriteAllText("$Vault\b.ps1", 'plandan sonra degisti')                 # plan aninda yedekle ayniydi: kopyasi yok
+        [IO.File]::WriteAllText("$Vault\s1.ps1", 'sil'); [IO.File]::WriteAllText("$k\s1.ps1", 'sil')
+        [IO.File]::WriteAllText("$Vault\s2.ps1", 'sonradan degisti'); [IO.File]::WriteAllText("$k\s2.ps1", 'sil')
+        [IO.File]::WriteAllText("$Vault\yeni.ps1", 'plandan sonra olustu')
+        [IO.File]::WriteAllText("$y\d.ps1", 'eski-d'); New-Item -ItemType Directory -Path "$Vault\d.ps1" | Out-Null   # dosya yerine klasor
+        [IO.File]::WriteAllText("$Vault\d.ps1\d.ps1", 'klasordeki is')
+        $r = Restore-Yedek -YedekKok $y -Plan @{ yazilacak = @('a.ps1', 'c.ps1', 'd.ps1'); ezilecek = @('a.ps1'); silinecek = @('s1.ps1', 's2.ps1') } -Kopya $k
+        [IO.File]::ReadAllText("$Vault\a.ps1") | Should Be 'eski-a'
+        [IO.File]::ReadAllText("$Vault\b.ps1") | Should Be 'plandan sonra degisti'
+        [IO.File]::ReadAllText("$Vault\c.ps1") | Should Be 'eski-c'
+        Test-Path "$Vault\s1.ps1" | Should Be $false
+        Test-Path "$Vault\s2.ps1" | Should Be $true
+        Test-Path "$Vault\yeni.ps1" | Should Be $true
+        [IO.File]::ReadAllText("$Vault\d.ps1\d.ps1") | Should Be 'klasordeki is'
+        @($r.basarisiz).Count | Should Be 3
+    }
+
+    Context 'silinecek dosya baska programda acikken' {
+        $v = New-GeriAlSenaryo 'gerial-kilit'
+        # Okuma ve kopya serbest, silme yasak.
+        $fs = [IO.File]::Open((Join-Path $v 'motor\scripts\benim.ps1'), 'Open', 'Read', 'ReadWrite')
+        try { $r = Invoke-Guncelle -Vault $v -Ek @('-GeriAl') } finally { $fs.Dispose() }
+
+        It '-GeriAl silinemeyen dosyayi silindi saymaz, basarisiz listesinde yazar' {
+            Test-Path -LiteralPath (Join-Path $v 'motor\scripts\benim.ps1') | Should Be $true
+            (@($r.Json.basarisiz) -join ' ') | Should Match 'sil: .*benim\.ps1'
+        }
+    }
+
+    Context 'kopya alinamazsa' {
+        $v = New-GeriAlSenaryo 'gerial-engel'
+        Yaz-Dosya (Join-Path $v 'motor\scripts\.state\geri-alma-oncesi') 'engel'
+        $once = Get-AgacOzet $v
+        $r = Invoke-Guncelle -Vault $v -Ek @('-GeriAl')
+
+        It '-GeriAl hicbir seyi degistirmeden durur' {
+            $r.Kod | Should Be 1
+            (Get-AgacOzet $v) | Should Be $once
+        }
+    }
+}
+
 Describe 'guncelle yukseltme: temizlik' {
     It 'gecici test klasorunu siler (yalniz kendi olusturdugunu)' {
         $script:TestKok | Should BeLike "$env:TEMP\guncelle-yuk-*"

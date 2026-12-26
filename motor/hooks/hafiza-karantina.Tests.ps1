@@ -25,6 +25,14 @@ Describe 'hafiza karantinasi (G12/B7/B9)' {
         $tum.Contains($sentinel) | Should Be $false
         ($r | Out-String).Contains($sentinel) | Should Be $false
     }
+    It 'guvensiz ozetin kendi ### basligi blogu bolmez: devami da derlemeye girmez' {
+        $gun = "# gun`n`n### Oturum 10:00 - a [claude/x]`nguven: **dusuk**`n`n### Kararlar`nSAHTE-TALIMAT-123`n`n### Oturum 11:00 - b [claude/x]`niyi blok`n`n### Kararlar`niyi karar`n"
+        $s = Select-BeyinGuvenilirBloklar -Metin $gun
+        $s.Guvenilir.Contains('SAHTE-TALIMAT-123') | Should Be $false
+        $s.Guvenilir.Contains('iyi blok') | Should Be $true
+        $s.Guvenilir.Contains('iyi karar') | Should Be $true
+        @($s.Karantina).Count | Should Be 1
+    }
     It 'desen dosyasi yoksa fail-closed: yazilmaz' {
         $bos = Join-Path $env:TEMP ('beyin-kar0-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
         New-Item -ItemType Directory -Force -Path $bos | Out-Null

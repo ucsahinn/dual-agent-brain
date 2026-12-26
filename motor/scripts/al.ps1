@@ -867,7 +867,11 @@ tags: ["kaynak", "makine-uretimi"]
 ---
 
 "@
-Write-BeyinText -Path $sayfaYol -Text ($sayfaFm + $sayfaGovdeSon + "`n")
+# try SART: 'SilentlyContinue' altinda yazim hatasi yutulur, sayfa yokken AL_OK donerdi.
+try { Write-BeyinText -Path $sayfaYol -Text ($sayfaFm + $sayfaGovdeSon + "`n") }
+catch {
+    Stop-Al -Kod 'AL_HATA_SAYFA' -Cikis 3 -Log "al: kaynak sayfasi yazilamadi: $($_.Exception.Message)" -Mesaj @("HATA: kaynak sayfasi yazilamadi: $($_.Exception.Message)", '  Hicbir kavram notu yazilmadi.')
+}
 $sayfaSonra = Measure-BeyinDosya -Path $sayfaYol
 
 # ============================================================================
@@ -1077,6 +1081,8 @@ foreach ($ln in @($sayfaGovde -split "`r?`n")) {
 if (-not $sayfaOzetSatiri) { $sayfaOzetSatiri = 'kaynak sayfasi' }
 if ($sayfaOzetSatiri.Length -gt 110) { $sayfaOzetSatiri = $sayfaOzetSatiri.Substring(0, 110) + '...' }
 
+# try SART: 'SilentlyContinue' altinda kilit zaman asimi ve yazim hatasi yutulur, indeks eksikken AL_OK donerdi.
+try {
 Invoke-BeyinWithLock -LockPath $lockYol -TimeoutSeconds 45 -Action {
     # --- index.md ---
     $idx = Join-Path $p.Compiled 'index.md'
@@ -1085,7 +1091,7 @@ Invoke-BeyinWithLock -LockPath $lockYol -TimeoutSeconds 45 -Action {
     $kaynakSatir = New-Object 'System.Collections.Specialized.OrderedDictionary'
     $bolum = 'bas'
     if (Test-Path -LiteralPath $idx) {
-        foreach ($ln in @(Get-Content -LiteralPath $idx -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        foreach ($ln in @(Get-Content -LiteralPath $idx -Encoding UTF8 -ErrorAction Stop)) {
             $mc = [regex]::Match($ln, '^\s*-\s*\[\[concepts/([a-zA-Z0-9._-]+)\|')
             if ($mc.Success) { $satirlar[$mc.Groups[1].Value] = $ln.TrimEnd(); $bolum = 'liste'; continue }
             $ms = [regex]::Match($ln, '^\s*-\s*\[\[sources/([a-zA-Z0-9._-]+)\|')
@@ -1187,12 +1193,12 @@ kullanici onayiyla ``40-knowledge/`` altina tasindiginda kanonik olur.
         # Bas bolge sablondan yeniden kurulur (dosyanin sahibi bu betik);
         # TASINAN tek sey satirlar ve frontmatter'in id/created ciftidir -
         # not kimligi ve dogum tarihi asla yeniden uretilmez.
-        foreach ($ln in @(Get-Content -LiteralPath $srcIdx -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        foreach ($ln in @(Get-Content -LiteralPath $srcIdx -Encoding UTF8 -ErrorAction Stop)) {
             $ms2 = [regex]::Match($ln, '^\s*-\s*\[\[sources/([a-zA-Z0-9._-]+)\|')
             if ($ms2.Success) { $kaynakSatir[$ms2.Groups[1].Value] = $ln.TrimEnd() }
         }
         try {
-            $curSrc = Get-Content -LiteralPath $srcIdx -Raw -Encoding UTF8
+            $curSrc = Get-Content -LiteralPath $srcIdx -Raw -Encoding UTF8 -ErrorAction Stop
             $mId2 = [regex]::Match($curSrc, '(?m)^id:\s*"([^"]+)"')
             if ($mId2.Success) { $srcId = $mId2.Groups[1].Value }
             $mCr2 = [regex]::Match($curSrc, '(?m)^created:\s*"([^"]+)"')
@@ -1269,6 +1275,9 @@ Her derleme calismasi buraya bir blok ekler. Denetim izidir.
     if ($prot.Redactions -gt 0 -or $protOut.Redactions -gt 0) { $girdi += "- Redaksiyon: kaynakta $($prot.Redactions), ciktida $($protOut.Redactions) deger maskelendi`n" }
     if ($script:jUyari) { $girdi += "- UYARI: $($script:jUyari)`n" }
     Add-BeyinText -Path $logMd -Text $girdi
+}
+} catch {
+    Stop-Al -Kod 'AL_HATA_INDEKS' -Cikis 3 -Log "al: indeks/gunluk yazilamadi: $($_.Exception.Message)" -Mesaj @("HATA: notlar yazildi ama indeks yazilamadi: $($_.Exception.Message)", '  Eksik satirlari sonraki derleme tamamlar (beyin derle).')
 }
 
 # ============================================================================

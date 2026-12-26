@@ -54,3 +54,56 @@ Describe 'beyin yedek: brain-cli backup-* budamasi (2026-11-10)' {
         try { (Kos $k @()).Count | Should Be 6 } finally { Remove-Item $k -Recurse -Force }
     }
 }
+
+Describe 'beyin yedek: uzun yol ve okunamayan klasor' {
+    BeforeAll {
+        $script:kokler = @()
+        function script:Uzun([string]$Yol) { '\\?\' + $Yol }
+        function script:Yeni-Vault {
+            $v = Join-Path ([IO.Path]::GetTempPath()) ('yd-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+            New-Item -ItemType Directory -Force -Path (Join-Path $v 'motor\hooks') | Out-Null
+            $lib = Join-Path $PSScriptRoot '..\hooks\lib.ps1'
+            [IO.File]::WriteAllText((Join-Path $v 'motor\hooks\lib.ps1'), ". '$lib'", (New-Object Text.UTF8Encoding($true)))
+            [IO.File]::WriteAllText((Join-Path $v 'not.md'), 'kisa')
+            $script:kokler += $v
+            return $v
+        }
+        function script:Kos-Yedek([string]$V, [string[]]$Ek = @()) {
+            $c = @(& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'yedek.ps1') -Vault $V @Ek)
+            $kod = $LASTEXITCODE
+            $d = @(Get-ChildItem -LiteralPath (Join-Path $V '.brain\backups') -Directory | Sort-Object Name)
+            @{ Kod = $kod; Metin = ($c -join "`n"); Klasorler = $d }
+        }
+    }
+    AfterAll {
+        foreach ($k in $script:kokler) { try { [IO.Directory]::Delete((Uzun $k), $true) } catch { } }
+    }
+    It '260 karakteri asan dosyayi da yedekler; uzun yollu eski yedek budanabilir' {
+        $v = Yeni-Vault
+        $rel = ((1..6 | ForEach-Object { 'a' * 45 }) -join '\') + '\uzun.md'
+        [IO.Directory]::CreateDirectory((Uzun (Split-Path "$v\$rel" -Parent))) | Out-Null
+        [IO.File]::WriteAllText((Uzun "$v\$rel"), 'uzun icerik')
+        $r = Kos-Yedek $v
+        $r.Kod | Should Be 0
+        $h = $r.Klasorler[-1].FullName
+        [IO.File]::Exists((Uzun "$h\$rel")) | Should Be $true
+        Test-Path -LiteralPath (Join-Path $h 'TAMAM.txt') | Should Be $true
+        Start-Sleep -Milliseconds 1100
+        $r2 = Kos-Yedek $v @('-Tut', '1')
+        $r2.Kod | Should Be 0
+        $r2.Klasorler.Count | Should Be 1
+    }
+    It 'listelenemeyen klasor varsa TAMAM.txt yazmaz' {
+        $v = Yeni-Vault
+        $kapali = Join-Path $v 'kapali'
+        New-Item -ItemType Directory -Force -Path $kapali | Out-Null
+        [IO.File]::WriteAllText((Join-Path $kapali 'gizli.md'), 'x')
+        $kim = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & icacls $kapali /deny "*${kim}:(RD)" | Out-Null
+        try {
+            $r = Kos-Yedek $v
+            $r.Kod | Should Be 3
+            Test-Path -LiteralPath (Join-Path $r.Klasorler[-1].FullName 'TAMAM.txt') | Should Be $false
+        } finally { & icacls $kapali /remove:d "*$kim" | Out-Null }
+    }
+}

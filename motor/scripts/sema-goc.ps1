@@ -290,7 +290,9 @@ foreach ($path in $targets) {
     $report.Add("GUNCELLENECEK: $rel$detay")
     $mkOnce = Measure-BeyinDosya -Path $path
     if ($Uygula) {
-        Write-BeyinText -Path $path -Text $new
+        # try SART: 'SilentlyContinue' altinda yazim hatasi yutulur, dosya guncellendi sayilirdi.
+        try { Write-BeyinText -Path $path -Text $new }
+        catch { $changed--; $atlandi++; $report.Add("YAZILAMADI: $rel - $($_.Exception.Message)"); continue }
         $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $path); b = $mkOnce; a = (Measure-BeyinDosya -Path $path) })
     } else {
         $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $path); b = $mkOnce; a = $mkOnce })
@@ -299,7 +301,7 @@ foreach ($path in $targets) {
 
 "Hedef dosya : $($targets.Count)"
 "Degisecek   : $changed"
-"Atlanan     : $atlandi (guvenle ayristirilamayan / cok satirli alan degisimi gereken not)"
+"Atlanan     : $atlandi (yazilamayan / guvenle ayristirilamayan / cok satirli alan degisimi gereken not)"
 ''
 $report | ForEach-Object { "  $_" }
 ''

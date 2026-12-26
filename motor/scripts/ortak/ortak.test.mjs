@@ -3,9 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat, portAcikMi, servisHazirla, altAjanMi, servisEskiMi, bagliIstemci } from './ortak.mjs';
 
@@ -43,6 +45,68 @@ test('kuyrukta kapanan, degisen veya kaybolan aktarim eski haliyle baslatilmaz',
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('teslim: sunucu turn/start alip yanitsiz kapanirsa uc taramada da tek istek gider', async () => {
+  const { Istemci, teslimDene } = await import('./ortak.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-kopma-'));
+  const k = { id: 'deneme', question: 'is', status: 'acik', to: 'codex' };
+  const teslim = { ids: {}, saat: [] }, deneme = new Map();
+  let sayi = 0;
+  try {
+    fs.writeFileSync(path.join(dir, 'deneme.json'), JSON.stringify(k));
+    for (let i = 0; i < 3; i++) {
+      const ws = { readyState: 1, send(metin) {
+        const m = JSON.parse(metin);
+        if (m.method === 'initialize') this.onmessage({ data: JSON.stringify({ id: m.id, result: {} }) });
+        if (m.method === 'turn/start') { sayi++; this.readyState = 3; this.onclose(); }
+      } };
+      const baglanti = new Istemci().elSikis(ws);
+      ws.onopen();
+      const c = await baglanti;
+      await teslimDene(c, 'bir', k, teslim, deneme, dir);
+    }
+    assert.equal(sayi, 1);
+    assert.equal(teslim.ids.deneme.belirsiz, true);
+    assert.equal(teslim.ids.deneme.hata, undefined);
+    assert.equal(teslim.saat.length, 1);
+    assert.equal(deneme.size, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('teslim: yanit zaman asiminda da yeniden gonderim yok', async (t) => {
+  const { Istemci } = await import('./ortak.mjs');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const c = new Istemci();
+  c.ws = { readyState: 1, send() {} };
+  const istek = c.iste('turn/start', {});
+  t.mock.timers.tick(30000);
+  assert.equal((await istek).belirsiz, true);
+  assert.equal(c.bek.size, 0);
+});
+
+test('teslim: acik retler uc kez denenir, basari veya son ret yeniden gonderilmez', async () => {
+  const { teslimDene } = await import('./ortak.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-ret-'));
+  try {
+    const k = { id: 'deneme', status: 'acik', to: 'codex' };
+    fs.writeFileSync(path.join(dir, 'deneme.json'), JSON.stringify(k));
+    for (const basarili of [false, true]) {
+      const teslim = { ids: {}, saat: [] }, deneme = new Map();
+      let sayi = 0;
+      const c = { iste: () => ++sayi === 2 && basarili ? { result: { turn: { id: 't' } } } : { error: { message: 'ret' } } };
+      const yeniden = [];
+      for (let i = 0; i < 4; i++) {
+        const r = await teslimDene(c, 'bir', k, teslim, deneme, dir);
+        if (r?.bekleMs) yeniden.push(r.bekleMs);
+      }
+      assert.deepEqual(yeniden, basarili ? [5000] : [5000, 10000]);
+      assert.equal(sayi, basarili ? 2 : 3);
+      assert.equal(teslim.saat.length, basarili ? 1 : 0);
+      assert.equal(!!teslim.ids.deneme.hata, !basarili);
+      assert.equal(deneme.size, 0);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('ac: sistem ve kok klasorler reddedilir, proje klasoru kabul edilir', () => {
   const kok = process.env.SystemRoot || 'C:\\Windows';
   assert.equal(projeDegilMi(path.join(kok, 'System32')), 'sistem klasoru');
@@ -67,6 +131,85 @@ test('ac: evde parametresiz cagrida kasayi secer, acikca verilen kokleri reddede
   assert.equal(acDizini('motor', kasa), path.join(kasa, 'motor'));
   assert.throws(() => acDizini(BETIK), /klasor/);
   assert.throws(() => acDizini(path.join(kasa, 'yok-ortak-klasoru')), /klasor/);
+});
+
+test('ac: Windows PowerShell 5.1 bosluklu dizinin son ayiracini tirnaga cevirirse duzeltir', { skip: process.platform !== 'win32' }, async () => {
+  const { acDizini } = await import('./ortak.mjs');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak bosluk-'));
+  try {
+    const son = path.basename(d);
+    assert.equal(acDizini(son + '"', path.dirname(d)), d);
+    assert.equal(acDizini(d + path.sep), d);
+    assert.throws(() => acDizini(d + '""'), /bulunamadi/);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('ac: baslatici hata veya sifir disi cikis verdiginde basari bildirmez', async () => {
+  const { terminalAc } = await import('./ortak.mjs');
+  for (const olay of [['error', new Error('ENOENT')], ['exit', 7], ['exit', null, 'SIGTERM']]) {
+    const baslat = () => {
+      const p = new EventEmitter();
+      process.nextTick(() => p.emit(...olay));
+      return p;
+    };
+    await assert.rejects(terminalAc(os.tmpdir(), { cli: BETIK, env: {}, baslat }), /baslatilamadi/);
+  }
+});
+
+test('ac: iki bekleyen pencere farkli proje, Unicode ve yuzde isaretini korur', { skip: process.platform !== 'win32' }, async () => {
+  const { terminalAc } = await import('./ortak.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-ac-'));
+  try {
+    const cli = path.join(dir, 'deneme %ORTAK_ORNEK% & !.cmd');
+    fs.writeFileSync(cli, '@echo off\r\n"%ORTAK_NODE%" -e "process.stdout.write(JSON.stringify([process.cwd(),process.argv.slice(1)]))" -- %*\r\n');
+    const yollar = ['ilk Şehir %ORTAK_ORNEK% & (özel)!', 'ikinci çığ'].map(x => path.join(dir, x));
+    const bekleyen = [];
+    for (const [i, d] of yollar.entries()) {
+      fs.mkdirSync(d);
+      const env = { ...process.env, ORTAK_NODE: process.execPath, ORTAK_ORNEK: 'degismesin',
+        BEYIN_ORTAK_MODEL: i ? '-' : 'model-1', BEYIN_ORTAK_EFOR: i ? '-' : 'medium' };
+      await terminalAc(d, { cli, env, baslat: (exe, args, opts) => {
+        bekleyen.push({ exe, args, opts });
+        const p = new EventEmitter();
+        process.nextTick(() => p.emit('exit', 0));
+        return p;
+      } });
+    }
+    assert.equal(bekleyen.length, 2);
+    for (const [i, { exe, args, opts }] of bekleyen.entries()) {
+      assert.ok(!args.join(' ').includes(dir));
+      // Gercek Windows cmd ve START zinciri, ancak pencere acmadan ve yalniz sahte CLI ile.
+      assert.match(args.at(-1), /^start /i);
+      args[args.length - 1] = args.at(-1).replace(/^start /i, 'start /b /wait ');
+      const r = spawnSync(exe, args, { ...opts, detached: false, windowsHide: true, stdio: 'pipe', encoding: 'utf8', timeout: 8000 });
+      assert.equal(r.status, 0, String(r.error || r.stderr));
+      const [cwd, argv] = JSON.parse(r.stdout);
+      assert.equal(cwd, yollar[i]);
+      assert.equal(argv[0], '--remote');
+      assert.match(argv[1], /^ws:\/\/127\.0\.0\.1:\d+$/);
+      assert.deepEqual(argv.slice(2), ['--remote-auth-token-env', 'BEYIN_ORTAK_TOKEN',
+        ...(i ? [] : ['-m', 'model-1', '-c', 'model_reasoning_effort=medium']), '-C', yollar[i]]);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('ac: portu acik ama hazir olmayan servis kimlik veya terminal istegi almaz', async () => {
+  const { sunucuHazirMi } = await import('./ortak.mjs');
+  const istekler = [];
+  let durum = 503;
+  const s = http.createServer((req, res) => {
+    istekler.push([req.url, !!req.headers.authorization]);
+    if (durum) { res.writeHead(durum, { Location: '/diger' }); res.end(); }
+  });
+  await new Promise(resolve => s.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = s.address().port;
+    assert.equal(await portAcikMi(port), true);
+    for (durum of [503, 302, 200, 0]) {
+      assert.equal(await sunucuHazirMi(port, durum ? 2500 : 300), durum === 200);
+    }
+    assert.deepEqual(istekler, Array(4).fill(['/readyz', false]));
+  } finally { s.closeAllConnections(); await new Promise(resolve => s.close(resolve)); }
 });
 
 test('durum: kapali kanalda kimlik dosyasi uretmez, ulasilamayan servisi acik gostermez', () => {
@@ -211,6 +354,7 @@ test('iletiMetni: kimlik/tur temizlenir, onay kapilari ve guvenilmez veri uyaris
   assert.match(m, /-Yanit gecersiz/);
   const y = iletiMetni({ id: '20261212T000000-abcd', kind: 'yanit', from: 'claude', question: 'tamam' });
   assert.match(y, /yeni is acma/);
+  assert.doesNotMatch(y, /-Yanit/);
 });
 
 test('temizId / temizKisa', () => {

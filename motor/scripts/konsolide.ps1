@@ -285,7 +285,9 @@ if ($Uygula) {
         $red = Test-KonsolideCikti -Cikti $cikti -Girdi $girdi
         if ($red) { $plan.sonuc += "$($j.tur) $($j.a): REDDEDILDI - $red (not degismedi)"; continue }
         $maske = Protect-BeyinSecrets -Text $cikti -Vault $Vault
-        if ($maske -and $null -ne $maske.Text) { $cikti = [string]$maske.Text }
+        # Fail-closed: maskeleme tam uygulanamadiysa cikti nota yazilmaz (compile/flush ile ayni kural).
+        if (-not $maske -or $null -eq $maske.Text -or [int]$maske.Failed -gt 0) { $plan.sonuc += "$($j.tur) $($j.a): sir maskesi uygulanamadi - ATLANDI (not degismedi)"; continue }
+        $cikti = [string]$maske.Text
         $ilgili = $sa.Ilgili
         if ($j.tur -eq 'birlestir') {
             # A kendine ve arsive giden B'ye baglanmasin: govdede duz metne, Ilgili bolumunde satir atilir.

@@ -4537,7 +4537,7 @@ function Add-BeyinHandoff {
           [string]$Sonraki = '', [string]$Proje = '', [string]$Kind = 'soru', [string]$Ref = '', [string]$Coordinator = '',
           [string]$FromAgent = '', [string]$FromSession = '', [switch]$GorunumYok, [string]$HedefProje = '',
           [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$TeslimToken = '',
-          [string]$Elenen = '', [string]$Yarim = '', [string]$Kaynak = '',
+          [string]$Elenen = '', [string]$Yarim = '', [string]$Kaynak = '', [string]$YanitOturum = '',
           [ValidateSet('submitted','working','input-required','completed','failed','canceled')][string]$A2aStatus = 'submitted')
     $handoffArgs = @{}; foreach ($key in $PSBoundParameters.Keys) { $handoffArgs[$key] = $PSBoundParameters[$key] }
     New-Item -ItemType Directory -Force -Path $Paths.Handoff | Out-Null
@@ -4559,7 +4559,7 @@ function Add-BeyinHandoffCore {
           [string]$Sonraki = '', [string]$Proje = '', [string]$Kind = 'soru', [string]$Ref = '', [string]$Coordinator = '',
           [string]$FromAgent = '', [string]$FromSession = '', [switch]$GorunumYok, [string]$HedefProje = '',
           [string]$ToWorker = '', [string]$ToSession = '', [string]$FromWorker = '', [string]$A2aStatus = 'submitted', [string]$TeslimToken = '',
-          [string]$Elenen = '', [string]$Yarim = '', [string]$Kaynak = '')
+          [string]$Elenen = '', [string]$Yarim = '', [string]$Kaynak = '', [string]$YanitOturum = '')
     $r = @{ Ok = $false; Id = ''; Hata = ''; Kod = ''; Maske = 0 }
     $kisalt = { param([string]$T, [int]$Max) $t = ([string]$T -replace '\s+', ' ').Trim(); if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max - 3) + '...' }; $t }
     # HEDEF DOGRULAMASI (2026-10-07): claude|codex disinda bir hedefe yazilan aktarimi hic
@@ -4648,6 +4648,8 @@ function Add-BeyinHandoffCore {
     # elenen yol + neden, yarim kalan degisiklik ve kaynak surum: alan kisi ayni yolu yeniden denemesin.
     foreach ($ek in @('rejected', 'partial')) { if ($alanlar[$ek]) { $kayit[$ek] = $alanlar[$ek] } }
     if (([string]$Kaynak).Trim() -cmatch '^[0-9a-f]{7,40}$') { $kayit['rev'] = ([string]$Kaynak).Trim() }
+    # Yanit once soruyu soran oturuma gider. Baglayici adres degil: o oturum kapandiysa eski yol gecerli.
+    if ($YanitOturum) { $kayit['replySession'] = $YanitOturum }
     if ($TeslimToken) { $kayit['teslimToken'] = $TeslimToken; $kayit['yukHash'] = $yukHash }
     $yaz = Set-BeyinHandoff -Paths $Paths -Kayit $kayit
     if (-not $yaz.Ok) { $r.Kod = 'YAZILAMADI'; $r.Hata = $yaz.Hata; return $r }

@@ -49,6 +49,8 @@ test('TTL: 7 days, devir 3 days, unreadable ts is stale (F7 fail-closed)', () =>
   assert.equal(isStale({ kind: 'soru', ts: 'bozuk' }, 7, now), true);
   assert.equal(isGeneral({ toProject: '*' }), true);
   assert.equal(isGeneral({ toProject: '', toSession: 's' }), false);
+  assert.equal(isGeneral({ toProject: '', replySession: 's' }, 's'), false);
+  assert.equal(isGeneral({ toProject: '', replySession: 's' }, 'b'), true);
 });
 
 test('handoffContext: canonical project from state, genel count line outside vault, claims releasable', () => {

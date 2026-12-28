@@ -324,6 +324,9 @@ test('hedefSec: adressiz aktarim baska klasordeki oturuma dusmez (2026-12-17 reg
   assert.equal(hedefSec(l, k), null);
   assert.equal(hedefSec([...l, { id: 'mv', cwd: 'C:/d/ornek-a', guncel: 1 }], k)?.id, 'mv');
   assert.equal(hedefSec(l, { ...k, toSession: 'yt' })?.id, 'yt');
+  // Yanit soran oturuma gider; o oturum kapaliysa proje kurali aynen surer.
+  assert.equal(hedefSec(l, { ...k, replySession: 'yt' })?.id, 'yt');
+  assert.equal(hedefSec(l, { ...k, replySession: 'kapali' }), null);
 });
 
 test('altAjanMi: alt ajan oturumu teslim hedefi sayilmaz', () => {

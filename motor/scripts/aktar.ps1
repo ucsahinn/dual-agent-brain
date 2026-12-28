@@ -246,7 +246,7 @@ if ($Yanit) {
     $yanitIsci = $(if ($soru.from.PSObject.Properties['worker'] -and $soru.from.worker -and $yanitKime -eq 'codex') { [string]$soru.from.worker } else { '' })
     $yr = Add-BeyinHandoff -Paths $p -Metin $Metin -Kime $yanitKime -Kanit $Kanit -Kapsam $Kapsam -Risk $Risk -Sonraki $Sonraki -Elenen $Elenen -Yarim $Yarim -Kaynak (Bul-Surum) `
         -Proje ([string]$soru.from.project) -Kind 'yanit' -Ref $Yanit -FromAgent $ajan -FromSession $gonderenOturum -HedefProje $Hedef `
-        -ToWorker $yanitIsci -FromWorker $gonderenIsci
+        -ToWorker $yanitIsci -FromWorker $gonderenIsci -YanitOturum $(if ($Hedef -or $yanitIsci) { '' } else { [string]$soru.from.session })
     if (-not $yr.Ok) { Hata "yanit yazilamadi ($($yr.Kod): $($yr.Hata))" 3 }
     $kapandi = Close-BeyinHandoff -Paths $p -Id $Yanit -DoneBy "$ajan (yanitladi: $($yr.Id))"
     Write-BeyinMakbuz -Paths $p -Script 'aktar' -Outcome 'AKTAR_YANITLANDI' -Agent $ajan -Note "$Yanit -> $($yr.Id)"

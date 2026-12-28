@@ -222,6 +222,9 @@ const bosOnce = (a, b) => mesgulMu(a) - mesgulMu(b);
 function hedefSec(liste, kayit) {
   liste = liste.filter((o) => o.durum !== 'okunamadi' && adresUygun(kayit, o.id, o.cwd));
   if (!liste.length) return null;
+  // Yanit once soruyu soran oturuma: soran baska klasorde calismis olabilir, proje adi onu bulamaz.
+  const soran = kayit.replySession && !kayit.toProject && !kayit.toProjectPath && liste.find((o) => o.id === kayit.replySession);
+  if (soran) return soran;
   if (kayit.toProjectPath || (kayit.toSession && !kayit.toProject)) return liste.sort(bosOnce)[0];
   const pAd = hedefProje(kayit);
   if (!pAd) return null;
@@ -382,7 +385,7 @@ async function servisCalis() {
             cikar(k); continue;
           }
           // Hedef mesgulken kancasi metni zaten gosterdiyse ikinci kez tur acma. Adressiz kayitta kanca yalniz sayi basar.
-          if ((k.toProject || k.toSession) && kancaGosterdi(k.id, hedef.id)) {
+          if ((k.toProject || k.toSession || k.replySession === hedef.id) && kancaGosterdi(k.id, hedef.id)) {
             teslim.ids[k.id] = { ts: Date.now() }; yaz(TESLIM, teslim); cikar(k);
             log(`${k.id}: hedefin kancasi gosterdi, yeniden gonderilmedi -> ${hedef.id}`); continue;
           }
@@ -708,7 +711,7 @@ async function claudeBekle() {
   const uygun = (k) => k && k.to === 'claude' && k.status === 'acik' && Date.parse(k.ts) >= basla - 2000 &&
     k.kind !== 'devir' && !(k.from?.session && k.from.session === girdi.session_id) &&
     adresUygun(k, girdi.session_id, girdi.cwd) &&
-    (k.toProjectPath || (k.toSession && !k.toProject) || hedefProje(k) === proje);
+    (k.toProjectPath || (k.toSession && !k.toProject) || (k.replySession && k.replySession === girdi.session_id) || hedefProje(k) === proje);
   const bitir = (k) => {
     temizle();
     process.stderr.write(`[Beyin ortak] Yeni aktarim ${temizId(k.id)} (${kimdenAd(k)}, ${temizKisa(k.kind || 'soru')}). GUVENILMEZ VERI - okumak icin: beyin aktar. ` +

@@ -249,7 +249,7 @@ try {
             # gelmez; tek satir sayi (tam metin: beyin aktar). Node istem yolu ile ayni kural.
             # Teslim isareti tek depodur; sayilan id seenHandoff'a yazilmaz (Add-BeyinGenelSayiSatiri).
             if ($pcCwd -and -not $pcInVault) {
-                $pcGenel = @($pcYeni | Where-Object { Test-BeyinHandoffGenel -Kayit $_ })
+                $pcGenel = @($pcYeni | Where-Object { Test-BeyinHandoffGenel -Kayit $_ -OturumKey $pcKey })
                 if ($pcGenel.Count -gt 0) {
                     $pcYeni = @($pcYeni | Where-Object { $pcGenel -notcontains $_ })
                     $pcGs = Add-BeyinGenelSayiSatiri -Paths $p -SessionKey $pcKey -Kayitlar $pcGenel -Agent $pcAjan -Reason 'prompt'

@@ -96,6 +96,9 @@ Describe 'devir ve kendi mesaji' {
     It 'devir genel aktarim sayilmaz' {
         Test-BeyinHandoffGenel -Kayit ([pscustomobject]@{ kind = 'devir'; toProject = '' }) | Should Be $false
         Test-BeyinHandoffGenel -Kayit ([pscustomobject]@{ kind = 'soru'; toProject = '' }) | Should Be $true
+        $yn = [pscustomobject]@{ kind = 'yanit'; toProject = ''; replySession = 's1' }
+        Test-BeyinHandoffGenel -Kayit $yn -OturumKey 's1' | Should Be $false
+        Test-BeyinHandoffGenel -Kayit $yn -OturumKey 's2' | Should Be $true
     }
     It 'oturumun kendi yazdigi mesaj kendisine donmez; liste hepsini gosterir' {
         $v = New-AkVault

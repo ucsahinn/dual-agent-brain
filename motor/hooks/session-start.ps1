@@ -691,7 +691,7 @@ try {
     # toSession/toWorker yok) aktarim tam metinle gelmez; yeni olanlar tek satir sayi + makbuz.
     # Teslim isareti tek depodur (handoff-teslim): sayilan id baska yolda tekrar sayilmaz.
     if (-not $inVault) {
-        $akGenel = @($akYeni | Where-Object { Test-BeyinHandoffGenel -Kayit $_ })
+        $akGenel = @($akYeni | Where-Object { Test-BeyinHandoffGenel -Kayit $_ -OturumKey $st.key })
         if ($akGenel.Count -gt 0) {
             $akYeni = @($akYeni | Where-Object { $akGenel -notcontains $_ })
             $gs = Add-BeyinGenelSayiSatiri -Paths $p -SessionKey $st.key -Kayitlar $akGenel -Agent $akAjan -Reason 'session-start'

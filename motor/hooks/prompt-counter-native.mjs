@@ -312,7 +312,7 @@ export function hedefYolUygun(hedef, cwd) {
   const kok = norm(hedef), konum = norm(cwd);
   return konum === kok || konum.startsWith(kok + '\\');
 }
-export function isGeneral(h) { return (!h.toProject || h.toProject === '*') && !h.toSession && !h.toWorker; }
+export function isGeneral(h, sid = '') { return !(sid && h.replySession === sid) && (!h.toProject || h.toProject === '*') && !h.toSession && !h.toWorker; }
 export function logEngine(vault, msg) {
   try { const p = path.join(vault, 'motor', 'scripts', '.state', 'engine.log'); fs.mkdirSync(path.dirname(p), { recursive: true });
     const d = new Date(), z = n => String(n).padStart(2, '0');
@@ -347,7 +347,7 @@ export function handoffContext(vault, hook, state, isTeam) {
     if(h.toProject&&h.toProject!=='*'&&kisaAd(h.toProject).toLowerCase()!==kisaAd(project).toLowerCase())continue;
     if(h.kind==='devir'||seen.has(h.id)||isStale(h))continue;
     // Genel sayi kurali (tum yollarda ayni): vault disinda hedefsiz aktarim tek satir sayi.
-    if(cwd&&!inVault&&isGeneral(h)){genelAday.push(h.id);continue;}
+    if(cwd&&!inVault&&isGeneral(h,sid)){genelAday.push(h.id);continue;}
     rows.push(h);
   }
   const genel=genelAday.filter(claim);

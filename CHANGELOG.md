@@ -33,6 +33,7 @@ onu ve yayindaki surumu birlikte basar.
 - Gece derlemesi: buyuyen gunun yalniz yeni kismi modele gider (eskiden butun gun yeniden gidiyordu). Tavana takilan not kaybolmaz, sonraki kosuda yazilir. Model limiti dolunca is durur ve sonra devam eder.
 - `beyin yedek`: yarim kalan eski yedekler birikmez. `beyin gom` ayni anda iki kez kosmaz.
 - Ortak Codex: Codex kapaliyken yazilan son 12 saatin mesajlari acilista teslim edilir, ayni mesaj iki kez gelmez, servis tek kopya calisir. Acilamazsa nedeni ekrana yazilir. Codex guncellenince servis kendini yeniler.
+- `beyin aktar -Yanit`: yanit once soruyu soran oturuma gider; o oturum baska klasorde calismis olsa da metni gorunur.
 - Codex isci kanali: kullanim limiti dolunca gorev saklanir ve limit acilinca surer; onay bekleyen isci icin bildirim gelir.
 - `beyin takim`: bir iscisi gecemeyen kosunun raporlari da aktarilir; dusen isin onayi iptal edilir.
 - `yanlis`/`eskimis` isaretledigin not, gece baglanti guncellemesinden sonra da isaretli kalir.

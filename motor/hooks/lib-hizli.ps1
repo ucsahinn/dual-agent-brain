@@ -748,7 +748,9 @@ function Test-BeyinHandoffGenel {
     # Hedefsiz (genel) aktarim: toProject bos ya da '*', toSession ve toWorker yok.
     # Devir genel DEGILDIR: toProject tasimaz ama yalniz kendi projesinin acilisina gider. Genel sayilinca vault disinda metni
     # hic gosterilmeden 'N hedefsiz aktarim' satirina donup teslim edilmis isaretleniyordu.
-    param($Kayit)
+    # Soruyu bu oturum sorduysa yaniti da genel degildir (replySession): metni gosterilir.
+    param($Kayit, [string]$OturumKey = '')
+    if ($OturumKey -and $Kayit.PSObject.Properties['replySession'] -and [string]$Kayit.replySession -ceq $OturumKey) { return $false }
     if ([string]$Kayit.kind -eq 'devir') { return $false }
     $hp = $(if ($Kayit.PSObject.Properties['toProject']) { [string]$Kayit.toProject } else { '' })
     $ts = $(if ($Kayit.PSObject.Properties['toSession']) { [string]$Kayit.toSession } else { '' })

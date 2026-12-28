@@ -158,7 +158,8 @@ foreach ($path in $targets) {
     # basip sonucu SEMA_OK yaziyordu.
     $raw = $null
     try {
-        $raw = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+        # KATI UTF-8: ANSI kayitli notta gecersiz bayt sessizce U+FFFD olur ve govde oyle geri yazilirdi.
+        $raw = [System.IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false, $true)))
     } catch {
         $report.Add("ATLANDI (okunamadi - $($_.Exception.Message)): $(Split-Path -Leaf $path)")
         $atlandi++

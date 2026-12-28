@@ -150,7 +150,9 @@ export function maskele(t) {
 function projeEslesir(proje, hedef) {
   if (!hedef || hedef === "*") return true;
   if (!proje) return false;
-  return String(proje).toLowerCase() === String(hedef).toLowerCase();
+  // Kayittaki ad temizlenmis yazilir ('R&D' -> 'RD'): iki yan ayni bicime cevrilir.
+  const ad = (NATIVE && NATIVE.kisaAd) || String;
+  return ad(proje).toLowerCase() === ad(hedef).toLowerCase();
 }
 
 // Ayni depo: .state\handoff-teslim\<oturum>\<id>. Olusturma 'wx' ile ATOMIK: paralel arac
@@ -207,6 +209,7 @@ function anlikAktarim(yuk) {
     if (!h || h.status !== "acik" || h.to !== ajan || !h.id || gorulen.has(h.id)) continue;
     if (h.kind === "devir") continue;                         // devir yalniz oturum acilisinda
     if (NATIVE && NATIVE.isStale(h)) continue;                // TTL: 7 gun (beyin aktar hepsini gosterir)
+    if (h.toProjectPath && !NATIVE?.hedefYolUygun?.(h.toProjectPath, cwd)) continue;
     if (!projeEslesir(proje, h.toProject || "")) continue;
     const tw = String(h.toWorker || "").toUpperCase(), ts = String(h.toSession || "");
     if (isci) { if (!((tw && tw === isci) || (ts && ts === anahtar))) continue; }

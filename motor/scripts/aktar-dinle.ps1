@@ -42,7 +42,7 @@ while ((Get-Date) -lt $bitis) {
         if (-not $o) { continue }
         [void]$gor.Add($id)
         if ([string]$o.to -ne $Kime -or [string]$o.status -ne 'acik') { continue }
-        if ($Proje -and [string]$o.toProject -and [string]$o.toProject -ne $Proje) { continue }
+        if ($Proje -and [string]$o.toProject -and (ConvertTo-BeyinKisaAd $o.toProject) -ne (ConvertTo-BeyinKisaAd $Proje)) { continue }
         $kimden = Temiz ([string]$(if ($o.from -and $o.from.agent) { $o.from.agent } else { $o.from })) 20
         $kp = Temiz ([string]$(if ($o.from -and $o.from.project) { $o.from.project } else { '' })) 30
         Yaz ("AKTAR {0} | {1}{2} -> {3}{4} | [{5}] {6} | oku: beyin aktar" -f (Temiz $id 40), $kimden, $(if ($kp) { "/$kp" } else { '' }), $Kime,

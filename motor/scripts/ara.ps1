@@ -45,6 +45,7 @@ function Kisalt([string]$s, [int]$n) {
 }
 
 function Maskele([string]$s) {
+    $s = $s -replace '[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', ''   # not icindeki terminal kacis dizisi (ESC, C1) calismaz
     try { $m = Protect-BeyinSecrets -Text $s -Vault $Vault; if ($m -and $null -ne $m.Text) { return [string]$m.Text } } catch { }
     return '[maskelenemedi]'   # maskeleme calismadiysa metni GOSTERME (fail-closed)
 }

@@ -241,7 +241,7 @@ try {
             # Devir (BB3) yalniz oturum ACILISINDA gosterilir; oturum icinde gosterilmez.
             # -Isci (v3): isci yalniz kendi kartina adresli mesaji alir; sef toWorker'li mesaji almaz.
             $pcIsci = $(if ($isciMod) { [string]$env:AGENTCHEF_TEAM_TASK } else { [string]$st.takimKart })
-            $pcYeni = @(Get-BeyinHandoffAcik -Paths $p -Kime $pcAjan -Proje $pcProje -KonumProje $pcKonum -Isci $pcIsci -OturumKey $pcKey -TtlGun 7 | Where-Object { $pcGor -notcontains [string]$_.id -and [string]$_.kind -ne 'devir' })
+            $pcYeni = @(Get-BeyinHandoffAcik -Paths $p -KonumYol $pcCwd -Kime $pcAjan -Proje $pcProje -KonumProje $pcKonum -Isci $pcIsci -OturumKey $pcKey -TtlGun 7 | Where-Object { $pcGor -notcontains [string]$_.id -and [string]$_.kind -ne 'devir' })
             # EN YENI ONCE (2026-10-07): eski uzun aktarimlar 560 karakterlik blogu doldurup
             # yeni geleni (ornek: yanit) disarida birakiyordu (olculdu).
             $pcYeni = @($pcYeni | Sort-Object -Property ts -Descending)
@@ -253,7 +253,7 @@ try {
                 if ($pcGenel.Count -gt 0) {
                     $pcYeni = @($pcYeni | Where-Object { $pcGenel -notcontains $_ })
                     $pcGs = Add-BeyinGenelSayiSatiri -Paths $p -SessionKey $pcKey -Kayitlar $pcGenel -Agent $pcAjan -Reason 'prompt'
-                    if ($pcGs) { $parcalar.Add($pcGs) }
+                    if ($pcGs) { $parcalar.Add($pcGs); $pcGenelId = @($pcGenel | ForEach-Object { [string]$_.id }) }
                 }
             }
             if ($pcYeni.Count -gt 0) {
@@ -294,7 +294,7 @@ try {
 } catch { }
 
 # 1.15.0 SESSIZ KAYIP YOK: suresi dolarsa alinan teslim hakki geri birakilir (cikti basilmayacak).
-if (Test-PromptCounterDeadline) { try { if ($gosterilenId -and $gosterilenId.Count -gt 0) { Undo-BeyinTeslimHakki -Paths $p -SessionKey $pcKey -Id @($gosterilenId) } } catch { }; exit 0 }
+if (Test-PromptCounterDeadline) { try { if ($gosterilenId -and $gosterilenId.Count -gt 0) { Undo-BeyinTeslimHakki -Paths $p -SessionKey $pcKey -Id @($gosterilenId) }; if ($pcGenelId) { Undo-BeyinTeslimHakki -Paths $p -SessionKey $pcKey -Id $pcGenelId } } catch { }; exit 0 }
 # --- 4) INSAN ONAYI (2026-10-06, kullanici karari): yalniz onay komutundan olusan bir
 # kullanici SATIRI ('onayla TASK-012' ya da 'onayla TASK-012, TASK-013') onay kaydi
 # yazar. Ajan kullanici mesaji uretemez; sentetik turlar (ajan raporu, oturumlar arasi

@@ -117,11 +117,23 @@ Describe 'kavram sogumasi ve ozet bayragi' {
             (Get-Content (Join-Path $v 'motor\scripts\.state\kavram-soguma.tsv'))[0] | Should Match '^a-not\.md\t'
         } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
     }
-    It 'BEYIN_OZET_AYAR_KAYNAK yalniz gecerli degerle --setting-sources ekler (varsayilan eski bayraklar)' {
+    It 'BEYIN_OZET_AYAR_KAYNAK yalniz gecerli degerle --setting-sources ekler (bos: otomatik)' {
         $eski = $env:BEYIN_OZET_AYAR_KAYNAK
         try {
             $env:BEYIN_OZET_AYAR_KAYNAK = $null
-            (Get-BeyinClaudeArgs -Model haiku) | Should Not Match 'setting-sources'
+            $eskiKok = $env:CLAUDE_CONFIG_DIR; $env:CLAUDE_CONFIG_DIR = Join-Path $TestDrive 'claude-kok'
+            try {
+                New-Item -ItemType Directory -Force -Path $env:CLAUDE_CONFIG_DIR | Out-Null
+                (Get-BeyinClaudeArgs -Model haiku) | Should Match '--setting-sources local --disable-slash-commands$'
+                # Giris ya da saglayici ayari settings.json'dan geliyorsa kullanici kaynagi dusurulmez.
+                foreach ($j in '{"apiKeyHelper":"x"}', '{"env":{"ANTHROPIC_BASE_URL":"x"}}', '{"env":{"CLAUDE_CODE_USE_BEDROCK":"1"}}',
+                    '{"cleanupPeriodDays":99999}', '{"modelOverrides":{}}', '{"env":{"DISABLE_TELEMETRY":"1"}}', '{"env":{"NO_PROXY":"x"}}', '{"env":{"CLOUD_ML_REGION":"x"}}', '{"proxyAuthHelper":"x"}') {
+                    [IO.File]::WriteAllText((Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'), $j)
+                    (Get-BeyinClaudeArgs -Model haiku) | Should Not Match 'setting-sources'
+                }
+                [IO.File]::WriteAllText((Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'), '{"model":"opus"}')
+                (Get-BeyinClaudeArgs -Model haiku) | Should Match 'setting-sources local'
+            } finally { $env:CLAUDE_CONFIG_DIR = $eskiKok }
             $env:BEYIN_OZET_AYAR_KAYNAK = 'local'
             (Get-BeyinClaudeArgs -Model haiku) | Should Match '--setting-sources local --disable-slash-commands$'
             $env:BEYIN_OZET_AYAR_KAYNAK = 'local; rm'

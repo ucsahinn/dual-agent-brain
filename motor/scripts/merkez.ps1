@@ -1402,6 +1402,11 @@ function IlkSoruBul {
 }
 function TusIsle($kk) {
     # tus -> eylem; donus $true: cik
+    if ($script:EylemVar -and $script:modal -and $kk.Key -ne 'Escape') {
+        # Dar pencerede onay penceresi CIZILMEZ: gorunmeyen istek onaylanamaz.
+        $b = PencereBoyu
+        if ($b[2] -lt 90 -and $b[2] -ge 10) { return $false }
+    }
     if ($script:EylemVar -and $script:modal) { ModalTus $kk; return $false }   # onay penceresi acikken her tus ona gider
     switch ($kk.Key) {
         'UpArrow' { SecimKaydir -1; return $false } 'DownArrow' { SecimKaydir 1; return $false }

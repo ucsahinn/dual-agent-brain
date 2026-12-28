@@ -317,7 +317,11 @@ function KuyrukIlerlet {
     $k = $script:kuyruk[0]; $script:kuyruk.RemoveAt(0)
     $r = Start-MerkezKomut -Paths $p -Argv $k.Argv -Gorunur:([bool]$k.Gorunur)
     if ($r.Ok) { $script:aktifIs = @{ Id = $r.Id; Argv = $k.Argv; Basladi = Get-Date; Gorunur = $k.Gorunur; Oto = $k.Oto }; $script:sonIsOku = [datetime]::MinValue }
-    else { Mesaj "başlatılamadı: $($r.Neden)" $cErr }
+    else {
+        # Baslamayan isin onayi acik kalmaz; ona bagli olabilecek kalan isler de yurumez.
+        if (-not $k.Oto) { $script:kuyruk.Insert(0, $k); KuyrukIptal 'başlatılamadı' }
+        Mesaj "başlatılamadı: $($r.Neden)" $cErr
+    }
 }
 function KuyrukIptal([string]$neden) {
     # Kalan isler atilir; onlara ait (henuz kullanilmamis) kart onaylari gecersizlenir.

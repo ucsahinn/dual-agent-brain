@@ -394,7 +394,7 @@ function Update-CompileKavramNotu {
     # 3 not var ve sema-goc.ps1 o alani okuyup yeniden yaziyor, yani vault'un
     # kendi goc betigi onu kanonik sayiyor. Lib duzelene kadar bu notlar
     # GUNCELLENMEZ; silinmeleri guncellenememelerinden cok daha pahali.
-    $bilinen = @('brain_schema','id','type','title','project_id','status','privacy','confidence','retention','created','updated','source_refs','tags')
+    $bilinen = @('brain_schema','id','type','title','project_id','status','privacy','confidence','retention','created','updated','source_refs','tags','invalid_at','expires','superseded_by','generated_by')   # son dordu Write-BeyinKavramNotu korur
     $fmAlanlar = @([regex]::Matches([string]$not.Fm, '(?m)^([a-z_]+):') | ForEach-Object { $_.Groups[1].Value })
     $fazla = @($fmAlanlar | Where-Object { $bilinen -notcontains $_ })
     if ($fazla.Count -gt 0) {
@@ -731,6 +731,14 @@ function Invoke-CompileCiktiUygula {
         }
     }
 
+    # KESIK CIKTI: son kapanistan sonra acilan blogun <<<END>>> isareti yoktur; malzemesi hicbir yere girmedi.
+    $sonBitis = 0
+    foreach ($m in @($fileEsl) + @($updEsl)) { if ($m) { $sonBitis = [math]::Max($sonBitis, $m.Index + $m.Length) } }
+    if ([regex]::IsMatch($Out.Substring($sonBitis), '<<<(?:FILE|GUNCELLE):[^>\r\n]+>>>')) {
+        $yazimHatasi++
+        Write-BeyinLog -Vault $Vault -Message 'compile: model ciktisi kesik (kapanmamis blok)'
+    }
+
     return @{
         Written  = @($written.ToArray())
         Updated  = @($updated.ToArray())
@@ -862,7 +870,11 @@ $script:CompileOkunanBoy = @{}
 foreach ($l in $logs) {
     try { $script:CompileOkunanBoy[$l.Name] = [long](Get-Item -LiteralPath $l.FullName -ErrorAction Stop).Length } catch { }
     # G12: guven: dusuk bloklar kalici hafizaya TERFI ETMEZ; karantinaya (trust: unreviewed) gider, korpustan cikar.
-    $gunMetni = Get-Content -LiteralPath $l.FullName -Raw -Encoding UTF8
+    # Okunamayan (kilitli) gun korpusa girmez ve isaretlenmez: eskiden yalniz basligi gidip 'final' oluyordu.
+    try { $gunMetni = Get-Content -LiteralPath $l.FullName -Raw -Encoding UTF8 -ErrorAction Stop } catch {
+        Write-BeyinLog -Vault $Vault -Message "compile: $($l.BaseName) okunamadi, bu derlemeye girmedi: $($_.Exception.Message)"
+        continue
+    }
     if (Get-Command Move-BeyinGuvensizBloklarKarantina -ErrorAction SilentlyContinue) {
         try {
             $gz = Move-BeyinGuvensizBloklarKarantina -Vault $Vault -Metin $gunMetni -Gun $l.BaseName
@@ -1326,7 +1338,7 @@ Her derleme calismasi buraya bir blok ekler. Denetim izidir.
     if ([int]$uygula.YazimHatasi -gt 0) {
         # Kilitli/okunamayan not: malzeme hicbir yere girmedi. Yazilabilenler iz ile taninir, yinelenmez;
         # yeniden deneme Add-BeyinCompileAttempt tavaniyla sinirlidir.
-        Write-BeyinLog -Vault $Vault -Message "compile: $($uygula.YazimHatasi) not yazilamadi, gunler isaretlenMEDI - yeniden denenir"
+        Write-BeyinLog -Vault $Vault -Message "compile: $($uygula.YazimHatasi) not yazilamadi ya da kesik, gunler isaretlenMEDI - yeniden denenir"
     } elseif ($written.Count -gt 0 -or $updated.Count -gt 0 -or $skipped.Count -gt 0) {
         Complete-CompileGunleri -Gunler @($logs)
     } else {

@@ -625,7 +625,7 @@ $ciftMetin
             if (-not $res.Ok) {
                 $errKisa = Get-BeyinFailDetail -Result $res
                 # KOTA/KIMLIK: cagri hizmet ALMADI -> butceyi iade et (compile/flush ile ayni kural).
-                if ($errKisa -and (Test-BeyinMatch -Text $errKisa -Pattern 'KOTA/LIMIT|KIMLIK')) { Restore-BeyinBudget -Paths $p; $script:mkBudget = 0 }
+                if ($errKisa -and (Test-BeyinMatch -Text $errKisa -Pattern 'KOTA/LIMIT|KIMLIK')) { Restore-BeyinBudget -Paths $p; $script:mkBudget = 0; $script:derinHizmetYok = $true }
                 $derinDurum = 'hata'
                 $derinNot = "model cagrisi basarisiz ($($res.Reason), exit=$($res.ExitCode))$errKisa"
                 $sonKod = "DENETIM_HATA_$($res.Reason)"
@@ -904,6 +904,8 @@ $script:mkConcepts = @($slugTumu | Select-Object -First $MakbuzSlugTavan)
 $slugFazlasi = ''
 if ($slugTumu.Count -gt $MakbuzSlugTavan) { $slugFazlasi = " (slug $($slugTumu.Count) -> ilk $MakbuzSlugTavan)" }
 $script:mkNote = "cift=$($ciftTumu.Count) bosluk=$($boslukAday.Count) yetim=$($yetim.Count) bayat=$($bayat.Count) yol=$yol derin=$derinDurum kapsam=${kapsamGun}g$slugFazlasi"
+# Rapor yazilsa da model hatasi basari sayilmaz: zamanli gorev 0 gorurse kimse fark etmez. Kota/kimlik ariza degildir.
+$cikis = $(if ($sonKod -cmatch '^DENETIM_HATA_' -and -not $script:derinHizmetYok) { 1 } else { 0 })
 Write-DenetimMakbuz $sonKod
 Write-BeyinLog -Vault $Vault -Message "denetle: $sonKod - $($script:mkNote) ($($sw.ElapsedMilliseconds) ms)"
 
@@ -938,7 +940,7 @@ if ($Json) {
     $out['rapor'] = $raporRel
     $out['sureMs'] = $sw.ElapsedMilliseconds
     ConvertTo-Json -InputObject $out -Depth 6
-    exit 0
+    exit $cikis
 }
 
 $bayrak = ''
@@ -991,7 +993,7 @@ if ($derinDurum -eq 'ok' -and $derinSayi -gt 0) {
 "Rapor: $raporRel"
 'Karar SENIN: bu betik hicbir kavram notunu duzenlemez, kuratorlu bolgeye yazmaz.'
 "($($sw.ElapsedMilliseconds) ms; cift taramasi $($swCift.ElapsedMilliseconds) ms)"
-exit 0
+exit $cikis
 
 } catch {
     # Mesaj ham gelir ve mutlak yol tasiyabilir; Stop-Denetim onu temizler.

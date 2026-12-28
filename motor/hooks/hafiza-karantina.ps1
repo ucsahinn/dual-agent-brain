@@ -43,6 +43,8 @@ function Add-BeyinKarantinaKaydi {
     try {
         New-Item -ItemType Directory -Force -Path $dizin | Out-Null
         $dosya = Join-Path $dizin ((Get-Date).ToString('yyyy-MM') + '.md')
+        # Basarisiz derlemenin tekrari ayni blogu yeniden eklemez.
+        if ((Test-Path -LiteralPath $dosya) -and [IO.File]::ReadAllText($dosya).Contains("`n---`n$Metin`n")) { return @{ Yazildi = $true; Neden = 'zaten kayitli'; Dosya = $dosya } }
         $guvenliOturum = ($Oturum -replace '[^\w-]', '').PadRight(0).Substring(0, [Math]::Min(40, ($Oturum -replace '[^\w-]', '').Length))
         $guvenliKaynak = ($Kaynak -replace '[^\w.-]', '')
         $blok = "`n---`ntrust: unreviewed`nts: $((Get-Date).ToUniversalTime().ToString('o'))`nkaynak: $guvenliKaynak`noturum: $guvenliOturum`n---`n$Metin`n"

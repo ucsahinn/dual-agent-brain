@@ -588,6 +588,14 @@ function Get-BeyinHandoff {
     return $null
 }
 
+function ConvertTo-BeyinKisaAd {
+    # Aktarim kaydinin kisa alanlari (proje, oturum, ref): yalniz guvenli karakterler, sinirli uzunluk. Yazan da
+    # karsilastiran da bunu kullanir; yoksa 'R&D' kayitta 'RD' olur ve o projeye hic teslim edilmez.
+    param([string]$T, [int]$Max = 64)
+    $t = ([string]$T -replace '[^\p{L}\p{Nd} ._@*:()-]', '').Trim()
+    if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max) }
+    return $t
+}
 function Get-BeyinHandoffAcik {
     # Hedef ajana (ve istenirse projeye) gore acik aktarimlar.
     # -KonumProje: oturumun BULUNDUGU projenin adi (vault icinde de verilir). -Hedef'li bir mesaj
@@ -599,7 +607,7 @@ function Get-BeyinHandoffAcik {
     # mesaji ALMAZ, toSession'li mesaji yalniz kendi anahtariysa alir. v2 kayitlar degismez.
     # -TtlGun (1.10.7): >0 ise enjeksiyon yollari icin bayat kayit elenir (devir: en fazla 3 gun).
     # Kayit silinmez; `beyin aktar` listesi TtlGun vermez, hepsini gorur.
-    param([hashtable]$Paths, [string]$Kime = '', [string]$Proje = '', [string]$KonumProje = '', [string]$Isci = '', [string]$OturumKey = '', [int]$TtlGun = 0)
+    param([hashtable]$Paths, [string]$Kime = '', [string]$Proje = '', [string]$KonumProje = '', [string]$Isci = '', [string]$OturumKey = '', [int]$TtlGun = 0, [string]$KonumYol = '')
     $acik = @(Get-BeyinHandoffListe -Paths $Paths)
     if ($TtlGun -gt 0) { $acik = @($acik | Where-Object { -not (Test-BeyinHandoffBayat -Kayit $_ -TtlGun $TtlGun) }) }
     if ($Kime)  { $acik = @($acik | Where-Object { [string]$_.to -eq $Kime }) }
@@ -609,6 +617,21 @@ function Get-BeyinHandoffAcik {
         if ($Isci) { ($tw -and $tw -eq $Isci) -or ($ts -and $OturumKey -and $ts -eq $OturumKey) }
         else { (-not $tw) -and ((-not $ts) -or ($OturumKey -and $ts -eq $OturumKey)) }
     })
+    # Listeleme icin KonumYol verilmez. Kancada tam hedef varsa klasor adi tek basina yetmez.
+    if ($PSBoundParameters.ContainsKey('KonumYol')) {
+        $acik = @($acik | Where-Object {
+            if (-not $_.PSObject.Properties['toProjectPath'] -or -not $_.toProjectPath) { return $true }
+            $hedef = [string]$_.toProjectPath
+            $tam = '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)'
+            if ($hedef -notmatch $tam -or $KonumYol -notmatch $tam) { return $false }
+            try {
+                $kok = [IO.Path]::GetFullPath($hedef).TrimEnd('\') + '\'
+                $konumTam = [IO.Path]::GetFullPath($KonumYol).TrimEnd('\') + '\'
+                $konumTam.StartsWith($kok, [StringComparison]::OrdinalIgnoreCase)
+            } catch { $false }
+        })
+    }
+    $Proje = ConvertTo-BeyinKisaAd $Proje; $KonumProje = ConvertTo-BeyinKisaAd $KonumProje
     $konum = $(if ($KonumProje) { $KonumProje } else { $Proje })
     if ($konum) {
         $acik = @($acik | Where-Object {

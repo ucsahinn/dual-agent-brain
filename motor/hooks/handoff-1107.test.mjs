@@ -76,3 +76,24 @@ test('handoffContext: canonical project from state, genel count line outside vau
     assert.match(r3.context, /GENEL-METIN/);
   } finally { fs.rmSync(v, { recursive: true, force: true }); }
 });
+
+test('proje adindaki ozel karakter teslimi durdurmaz (R&D kayitta RD olur)', () => {
+  const v = tempVault();
+  try {
+    add(v, '20991231T000001-aaaa', 'HEDEF-OZEL', { toProject: 'RD' });
+    add(v, '20991231T000002-bbbb', 'HEDEF-BASKA', { toProject: 'XRD' });
+    const r = handoffContext(v, { session_id: 'h8', cwd: 'D:\\x\\R&D' }, { proje: 'R&D', seenHandoff: [], handoffDamga: '', agent: 'claude' }, false);
+    assert.deepEqual(r.claimed, ['20991231T000001-aaaa']);
+  } finally { fs.rmSync(v, { recursive: true, force: true }); }
+});
+
+test('tam yol: ayni adli diger proje, alt dizin ve worktree', () => {
+  const v = tempVault();
+  try {
+    add(v, '20991231T000001-aaaa', 'TAM', { toProject: 'demo', toProjectPath: 'D:/A/demo/' });
+    for (const [i, cwd] of ['D:/B/demo','D:/A/demo2','D:/A/demo/../x','', 'd:/a/DEMO','D:/A/demo/src','D:/A/demo/.claude/worktrees/fix'].entries()) {
+      const r = handoffContext(v, {session_id:'path'+i, cwd}, {proje:'demo',agent:'claude'}, false);
+      assert.equal(r.claimed.length,i<4?0:1,cwd);
+    }
+  } finally { fs.rmSync(v, {recursive:true,force:true}); }
+});

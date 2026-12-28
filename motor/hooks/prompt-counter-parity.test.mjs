@@ -19,6 +19,10 @@ const cases = [
   ['long retrieval miss', 'This long prompt should have no matching notes because it discusses unrelated random terms.'],
   ['retrieval duplicate', 'Kavram indeksinde semantic retrieval oturum state parity ariyorum', 0],
   ['open handoff to claude', 'Bu oturumda yeni aktarimlari kontrol et lutfen'],
+  ['approval line', 'onayla TASK-012'],
+  ['approval quoted', '"onayla TASK-012, TASK-013"'],
+  ['approval team form', 'takim baslat R-20261227-000000-abcd'],
+  ['approval inside multi-line prompt', 'tamam bakiyorum\nonayla TASK-012\ntesekkurler'],
   ['closed handoff', 'Kapali aktarim kaydini gosterme davranisini kontrol et lutfen'],
   ['secret in prompt', `Bu anahtar ve istem icin test yap: ${fakeKey}`],
   ['secret assignment', `Test icin ${fakeAssign} kullan`],
@@ -114,6 +118,7 @@ function snapshot(root) {
         // 1.10.7 cross-session cooldown: unix seconds differ between the two runs; rows stay compared.
         if (p.endsWith('kavram-soguma.tsv')) body = body.replace(/\t\d{9,11}\t/g, '\t<unix>\t');
         if (p.includes(`${path.sep}makbuz${path.sep}`)) body = body.replace(/"ms":\d+/g, '"ms":<elapsed>');
+        body = body.replace(/"nonce":"[0-9a-f]+","approvedAt":"[^"]+"/g, '"nonce":"<n>","approvedAt":"<t>"').replace(/"(hash|onceki|prev|ozet)":"[0-9a-f]{16,}"/g, '"$1":"<hash>"');
         body = body.replace(/"ts":"[^"]+"/g, '"ts":"<timestamp>"').replace(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/g, '<timestamp>');
         body = body.replace(/\b\d{18}\b/g, '<ticks>');
         files.push([path.relative(root, p).replaceAll('\\', '/'), body]);
@@ -147,6 +152,8 @@ test(`${cases.length} prompt-counter cases match PowerShell output and written s
           const closed = label === 'closed handoff';
           const record = { v:3, id:'20261208T100000-ab12', ts:'2026-12-08T10:00:00.000Z', from:{agent:'codex',project:'parity'}, to:'claude', kind:'soru', question:'Parity handoff fixture question', evidence:'', status:closed?'tamam':'acik', a2aStatus:'submitted', occurrences:1, next:'review the result' };
           fs.writeFileSync(path.join(root, 'motor', 'scripts', '.state', 'handoff', `${record.id}.json`), JSON.stringify(record));
+          // Tam saniyeli mtime (kopyalanan/zip'ten cikan kayit): Node damgasi yeni mesaji 'goruldu' saymamali.
+          const tam = new Date('2026-12-08T10:00:00.000Z'); fs.utimesSync(path.join(root, 'motor', 'scripts', '.state', 'handoff', `${record.id}.json`), tam, tam);
         }
         if (label.startsWith('retrieval ') || label === 'long retrieval hit' || label === 'retrieval hit') {
           fs.mkdirSync(path.join(root, '86-compiled', 'concepts'), { recursive: true });
@@ -206,7 +213,7 @@ test(`${cases.length} prompt-counter cases match PowerShell output and written s
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   }
   } finally { embedding.child.kill(); }
-  assert.equal(fallbackCount, 1, 'only the team-run case uses PowerShell fallback');
+  assert.equal(fallbackCount, 5, 'only the team-run case and the four approval prompts use PowerShell fallback');
   console.log(`Parity corpus fallback count: ${fallbackCount}/${cases.length}`);
 });
 

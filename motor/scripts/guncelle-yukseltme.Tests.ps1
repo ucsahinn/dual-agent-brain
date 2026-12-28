@@ -438,6 +438,9 @@ Describe 'guncelle -GeriAl: kuru calisma ve sonradan yapilan yerel is' {
         [IO.File]::WriteAllText("$Vault\yeni.ps1", 'plandan sonra olustu')
         [IO.File]::WriteAllText("$y\d.ps1", 'eski-d'); New-Item -ItemType Directory -Path "$Vault\d.ps1" | Out-Null   # dosya yerine klasor
         [IO.File]::WriteAllText("$Vault\d.ps1\d.ps1", 'klasordeki is')
+        [IO.File]::WriteAllText("$y\e.ps1", 'eski-e')                                   # plan aninda ayniydi, sonra silindi
+        New-Item -ItemType Directory -Force -Path (Split-Path (Get-ManifestYolu)) | Out-Null
+        [IO.File]::WriteAllText((Get-ManifestYolu), 'sonradan yazildi'); [IO.File]::WriteAllText("$k\manifest.json", 'plan ani'); [IO.File]::WriteAllText("$y\manifest.json", 'yedek')
         $r = Restore-Yedek -YedekKok $y -Plan @{ yazilacak = @('a.ps1', 'c.ps1', 'd.ps1'); ezilecek = @('a.ps1'); silinecek = @('s1.ps1', 's2.ps1') } -Kopya $k
         [IO.File]::ReadAllText("$Vault\a.ps1") | Should Be 'eski-a'
         [IO.File]::ReadAllText("$Vault\b.ps1") | Should Be 'plandan sonra degisti'
@@ -446,7 +449,12 @@ Describe 'guncelle -GeriAl: kuru calisma ve sonradan yapilan yerel is' {
         Test-Path "$Vault\s2.ps1" | Should Be $true
         Test-Path "$Vault\yeni.ps1" | Should Be $true
         [IO.File]::ReadAllText("$Vault\d.ps1\d.ps1") | Should Be 'klasordeki is'
-        @($r.basarisiz).Count | Should Be 3
+        Test-Path "$Vault\e.ps1" | Should Be $false
+        [IO.File]::ReadAllText((Get-ManifestYolu)) | Should Be 'sonradan yazildi'
+        @($r.basarisiz).Count | Should Be 5
+        [IO.File]::WriteAllText((Get-ManifestYolu), 'plan ani')
+        $null = Restore-Yedek -YedekKok $y -Plan @{ yazilacak = @(); ezilecek = @(); silinecek = @() } -Kopya $k
+        [IO.File]::ReadAllText((Get-ManifestYolu)) | Should Be 'yedek'
     }
 
     Context 'silinecek dosya baska programda acikken' {

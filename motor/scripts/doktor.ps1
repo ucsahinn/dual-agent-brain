@@ -1359,6 +1359,23 @@ Add-Row 'Codex SessionEnd' $codexOk `
       else { "7 gunde diskte $codexOturum codex oturumu, hafizada $codexBlok codex blogu, session-end tetigi: $($codexSe.Count), son kanit damgasi: $seDamgaNe" }) `
     'Codex oturumlari diskte var ama hicbiri hafizaya girmemis. Sirayla: (1) Codex TUI''de /hooks ac, beyin girdileri Trusted mi bak - Modified/Untrusted ise kanca SESSIZCE atlanir; (2) oturumlari /exit ile kapat, pencere kapatinca SessionEnd atesmez; (3) yine de olmazsa yetim tarayici 72 saat icinde toplar, daha eskisi icin: beyin topla-uygula 7'
 
+# Codex kanca guveni (2026-12-26): tanimi degisen kanca 'modified' olur ve kullanici onaylayana kadar SESSIZCE atlanir.
+# Bizimki guvensizse SORUN, baska eklentininki UYARI. Yalniz okur (codex-kanca-guven.mjs, en cok 10 sn).
+try {
+    if ($Ozet) { $script:DoktorOzetDisi.Add('Codex kanca guveni') }
+    elseif (-not (Get-Command codex -ErrorAction SilentlyContinue)) { Add-Row 'Codex kanca guveni' $true 'codex CLI yok; bakilmadi' }
+    elseif (-not (Get-Command node -ErrorAction SilentlyContinue)) { Add-Row 'Codex kanca guveni' $true 'node yok (olculemedi)' '' -Durum 'OLCULEMEDI' }
+    elseif (Butce-Var 'Codex kanca guveni') {
+        $kgHam = [string](& node (Join-Path $PSScriptRoot 'codex-kanca-guven.mjs') $env:USERPROFILE 2>$null | Select-Object -Last 1)
+        $kg = $null; try { $kg = $kgHam | ConvertFrom-Json } catch { }
+        $kgCare = 'Codex penceresinde /hooks yaz, Modified/Untrusted gorunen kancayi incele ve onayla. Guven kaydini elle degistirme.'
+        if (-not $kg -or -not $kg.ok) { Add-Row 'Codex kanca guveni' $true "olculemedi: $(if ($kg) { $kg.neden } else { 'yanit okunamadi' })" '' -Durum 'OLCULEMEDI' }
+        elseif (@($kg.bizim).Count) { Add-Row 'Codex kanca guveni' $false "Beyin kancasi onay bekliyor, CALISMIYOR: $(@($kg.bizim) -join ', ')" $kgCare }
+        elseif (@($kg.diger).Count) { Add-Row 'Codex kanca guveni' $true "UYARI: Beyin kancalari guvenli; baska eklentinin $(@($kg.diger).Count) kancasi onay bekliyor: $(@($kg.diger) -join ', ')" $kgCare -Durum 'UYARI' }
+        else { Add-Row 'Codex kanca guveni' $true "$($kg.toplam) kanca guvenli" }
+    }
+} catch { Add-Row 'Codex kanca guveni' $true "olculemedi: $($_.Exception.Message)" '' -Durum 'OLCULEMEDI' }
+
 # 4) Kuratorlu katman gecikmesi: current-context guncellemesinden beri kac oturum blogu yazildi
 $ctxFile = Join-Path $p.Memory 'current-context.md'
 $geride = 0

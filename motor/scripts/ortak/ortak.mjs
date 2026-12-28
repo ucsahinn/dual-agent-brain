@@ -48,7 +48,9 @@ const yaz = (f, o) => { const t = `${f}.tmp-${process.pid}`; const v = JSON.stri
 const temizId = (v) => (/^[\w.-]{1,64}$/.test(String(v || '')) ? String(v) : 'gecersiz');
 const temizKisa = (v) => String(v || '').replace(/[^\p{L}\p{N} _./-]/gu, '').slice(0, 40) || '?';
 const kimdenAd = (k) => (typeof k.from === 'object' && k.from ? `${temizKisa(k.from.agent)}${k.from.project ? '/' + temizKisa(k.from.project) : ''}` : temizKisa(k.from));
-const yaprak = (p) => (p ? path.basename(String(p).replace(/[\\/]+$/, '')) : '').toLowerCase();
+// Kayittaki proje adi temizlenmis yazilir (lib-hizli.ps1 ConvertTo-BeyinKisaAd); klasor adi da ayni bicime cevrilir.
+const kisaAd = (s) => String(s ?? '').replace(/[^\p{L}\p{Nd} ._@*:()-]/gu, '').trim().slice(0, 64).toLowerCase();
+const yaprak = (p) => (p ? kisaAd(path.basename(String(p).replace(/[\\/]+$/, ''))) : '');
 
 function token() {
   fs.mkdirSync(DURUM_DIR, { recursive: true });
@@ -194,11 +196,11 @@ function adresUygun(k, id, cwd) {
   if (k.toSession && (!id || k.toSession !== id)) return false;
   if (!k.toProjectPath) return true;
   const yol = (p) => path.win32.normalize(String(p)).replace(/[\\/]+$/, '').toLowerCase();
-  return !!cwd && yol(k.toProjectPath) === yol(cwd);
+  return !!cwd && (yol(cwd) + '\\').startsWith(yol(k.toProjectPath) + '\\');   // hedef klasor ya da alt klasoru
 }
 
 // Hedef proje yazilmamissa gonderenin projesi gecerlidir (claude-bekle ile ayni kural).
-const hedefProje = (k) => String(k.toProject || (k.from && typeof k.from === 'object' && k.from.project) || '').toLowerCase();
+const hedefProje = (k) => kisaAd(k.toProject || (k.from && typeof k.from === 'object' && k.from.project) || '');
 
 // Eslesen klasorde oturum yoksa null: kayit acik kalir, baska projenin oturumuna ASLA dusmez.
 function hedefSec(liste, kayit) {
@@ -414,13 +416,13 @@ function servisBaslat() {
   spawn(nodeYolu(), [fileURLToPath(import.meta.url), 'servis'], { cwd: BURASI, detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 async function servisHazirla({ port = PORT, baslat = servisBaslat, sure = 30e3 } = {}) {
-  if (await portAcikMi(port)) return true;
-  console.log('Ortak servis kapali, baslatiliyor...');
-  baslat();
+  // Port, sunucudan once acilir: /readyz 200 donene kadar beklenir, yoksa ilk acilista 'hazir degil' ile cikiliyordu.
+  if (await sunucuHazirMi(port)) return true;
+  if (!(await portAcikMi(port))) { console.log('Ortak servis kapali, baslatiliyor...'); baslat(); }
   const son = Date.now() + sure;
   while (Date.now() < son) {
     await new Promise((c) => setTimeout(c, 300));
-    if (await portAcikMi(port)) return true;
+    if (await sunucuHazirMi(port, Math.max(200, Math.min(3000, son - Date.now())))) return true;
   }
   return false;
 }
@@ -613,7 +615,10 @@ async function claudeBekle() {
   // Hedefsiz aktarim yalniz gonderenin projesindeki oturumu uyandirir; digerleri onu bir sonraki
   // mesajda/acilista zaten alir. (2026-12-13: 24 saatte 217 aktarimin 216'si hedefsizdi ve
   // ilgisiz tum bos Claude oturumlarini uyandiriyordu: 556 uyanma, ~45M onbellek okuma.)
+  // Devir ozeti yalniz yeni oturum acilisi icindir; oturumun kendi kaydi da ona donmez. Her uyandirma tam bir model
+  // turudur (2026-12-28: motorun kendi yazdigi devir, onu ureten oturumu yeniden calistiriyordu).
   const uygun = (k) => k && k.to === 'claude' && k.status === 'acik' && Date.parse(k.ts) >= basla - 2000 &&
+    k.kind !== 'devir' && !(k.from?.session && k.from.session === girdi.session_id) &&
     adresUygun(k, girdi.session_id, girdi.cwd) &&
     (k.toProjectPath || (k.toSession && !k.toProject) || hedefProje(k) === proje);
   const bitir = (k) => {

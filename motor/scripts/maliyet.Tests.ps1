@@ -20,7 +20,7 @@ function New-MaliyetOrtami {
 }
 function Satir-Claude([string]$Id, [int]$In, [int]$Out, [int]$Cw1h, [int]$Cr) {
     $ts = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-    '{"parentUuid":"x","cwd":"C:\\Users\\t\\proje","sessionId":"oturum-1","message":{"model":"claude-opus-5-5","id":"' + $Id + '","type":"message","role":"assistant","content":[{"type":"text","text":"tamam"}],"usage":{"input_tokens":' + $In + ',"cache_creation_input_tokens":' + $Cw1h + ',"cache_read_input_tokens":' + $Cr + ',"output_tokens":' + $Out + ',"cache_creation":{"ephemeral_1h_input_tokens":' + $Cw1h + ',"ephemeral_5m_input_tokens":0},"speed":"standard"}},"type":"assistant","uuid":"u","timestamp":"' + $ts + '"}'
+    '{"parentUuid":"x","cwd":"D:\\is\\proje","sessionId":"oturum-1","message":{"model":"claude-opus-5-5","id":"' + $Id + '","type":"message","role":"assistant","content":[{"type":"text","text":"tamam"}],"usage":{"input_tokens":' + $In + ',"cache_creation_input_tokens":' + $Cw1h + ',"cache_read_input_tokens":' + $Cr + ',"output_tokens":' + $Out + ',"cache_creation":{"ephemeral_1h_input_tokens":' + $Cw1h + ',"ephemeral_5m_input_tokens":0},"speed":"standard"}},"type":"assistant","uuid":"u","timestamp":"' + $ts + '"}'
 }
 function Satir-Codex([int]$In, [int]$Cached, [int]$Out) {
     $ts = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
@@ -38,7 +38,7 @@ Describe 'beyin maliyet (BB1)' {
     It 'Claude: ayni message.id tek sayilir, dolar dogru, ikinci kosu yalniz yeni satiri sayar' {
         $o = New-MaliyetOrtami
         try {
-            $baslik = '{"type":"session_meta","cwd":"C:\\Users\\t\\proje","session_id":"cx-1"}'
+            $baslik = '{"type":"session_meta","cwd":"D:\\is\\proje","session_id":"cx-1"}'
             Yaz $o.Codex @($baslik, (Satir-Codex 1000 400 50))
             # ayni yanitin iki parcasi + ikinci yanit
             Yaz $o.Claude @((Satir-Claude 'msg_A' 1000 1000 10000 100000), (Satir-Claude 'msg_A' 1000 1000 10000 100000), (Satir-Claude 'msg_B' 0 0 0 0))

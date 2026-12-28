@@ -488,6 +488,9 @@ function Restore-Yedek {
                 $hh = Get-DosyaHash $hedefYol
                 if ($hh -and $hh -eq (Get-DosyaHash (Join-Path $YedekKok $rel))) { $geri++; continue }
                 if (-not (Test-KopyasiVar $rel)) { $basarisiz.Add("yaz: $rel  (geri alma sirasinda degisti, uzerine YAZILMADI)"); continue }
+            } elseif (@($Plan.yazilacak) -notcontains $rel) {
+                # Plan aninda yedekle ayniydi, sonra silindi: kullanicinin sildigini geri getirme.
+                $basarisiz.Add("yaz: $rel  (geri alma sirasinda silindi, yeniden OLUSTURULMADI)"); continue
             }
         }
         try {
@@ -519,7 +522,12 @@ function Restore-Yedek {
     try {
         $mYedek = Join-Path $YedekKok $MANIFEST_YEDEK
         $mYol = Get-ManifestYolu
-        if (Test-Path -LiteralPath $mYedek -PathType Leaf) {
+        $mSimdi = if (Test-Path -LiteralPath $mYol -PathType Leaf) { Get-DosyaHash $mYol } else { '' }
+        $mAyni = [bool]($mSimdi -and (Test-Path -LiteralPath $mYedek -PathType Leaf) -and $mSimdi -eq (Get-DosyaHash $mYedek))
+        if ($mAyni) {
+        } elseif ($null -ne $Plan -and $mSimdi -and -not ($Kopya -and $mSimdi -eq (Get-DosyaHash (Join-Path $Kopya $MANIFEST_YEDEK)))) {
+            $basarisiz.Add('manifest: geri alma sirasinda degisti, dokunulmadi')
+        } elseif (Test-Path -LiteralPath $mYedek -PathType Leaf) {
             Copy-Dosya -Kaynak $mYedek -Hedef $mYol
         } elseif (Test-Path -LiteralPath $mYol -PathType Leaf) {
             Remove-Item -LiteralPath $mYol -Force

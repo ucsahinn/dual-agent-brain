@@ -300,6 +300,17 @@ export function isStale(h, ttlDays = 7, now = Date.now()) {
   // F7: okunamayan ts BAYAT sayilir (fail-closed: tarihsiz kayit sonsuza dek enjekte edilmez).
   return !Number.isFinite(t) || (now - t) / 86400000 > gun;
 }
+// lib-hizli.ps1 ConvertTo-BeyinKisaAd ile ayni: kayittaki proje adi bu bicimdedir, karsilastiran da ayni bicime cevirir.
+export const kisaAd = (s) => String(s ?? '').replace(/[^\p{L}\p{Nd} ._@*:()-]/gu, '').trim().slice(0, 64);
+// Tam adres proje adi filtresini daraltir. Alt dizin ve ic worktree ayni kokte kalir.
+export function hedefYolUygun(hedef, cwd) {
+  if (!hedef) return true;
+  const tam = p => typeof p === 'string' && /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(p);
+  if (!tam(hedef) || !tam(cwd)) return false;
+  const norm = p => path.win32.normalize(p).replace(/[\\/]+$/, '').toLowerCase();
+  const kok = norm(hedef), konum = norm(cwd);
+  return konum === kok || konum.startsWith(kok + '\\');
+}
 export function isGeneral(h) { return (!h.toProject || h.toProject === '*') && !h.toSession && !h.toWorker; }
 export function logEngine(vault, msg) {
   try { const p = path.join(vault, 'motor', 'scripts', '.state', 'engine.log'); fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -310,10 +321,10 @@ export function releaseClaims(delivered, ids) { for (const id of ids || []) { tr
 
 export function handoffContext(vault, hook, state, isTeam) {
   const dir=path.join(vault,'motor','scripts','.state','handoff'); if(!fs.existsSync(dir))return {context:'',seen:null,stamp:'',claimed:[],genel:[],delivered:''};
-  const files=fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith('.json')); let latest=0;
+  const files=fs.readdirSync(dir).filter(n=>n.toLowerCase().endsWith('.json')); let latest=0n;
   if (!files.length) return {context:'',seen:null,stamp:'',claimed:[],genel:[],delivered:''};
-  for(const n of files)try{latest=Math.max(latest,fs.statSync(path.join(dir,n)).mtimeMs)}catch{}
-  const stamp=`${files.length}-${621355968000000000n+BigInt(Math.floor(latest))*10000n}`;
+  for(const n of files)try{{const t=fs.statSync(path.join(dir,n),{bigint:true}).mtimeNs/100n;if(t>latest)latest=t}}catch{}
+  const stamp=`${files.length}-${621355968000000000n+latest}`;
   if(stamp===state.handoffDamga)return {context:'',seen:null,stamp,claimed:[],genel:[],delivered:''};
   const cwd=hook.cwd||state.cwd||'';
   const project=state.proje||projectLeaf(cwd,vault); const seen=new Set(state.seenHandoff||[]);
@@ -330,7 +341,8 @@ export function handoffContext(vault, hook, state, isTeam) {
   for(const n of files){let h;try{h=JSON.parse(fs.readFileSync(path.join(dir,n),'utf8').replace(/^﻿/,''))}catch(e){logEngine(vault,`handoff: bozuk kayit atlandi (${n}): ${e.message}`);continue}
     if(!h||!h.id||!h.question||h.status==='tamam'||h.to!==(process.env.BEYIN_AGENT||state.agent||'claude'))continue;
     const tw=h.toWorker||'', ts=h.toSession||''; if(isTeam ? !((tw&&tw===process.env.AGENTCHEF_TEAM_TASK)||(ts&&ts===sid)) : (tw|| (ts&&ts!==sid)))continue;
-    if(h.toProject&&h.toProject!=='*'&&h.toProject.toLowerCase()!==String(project).toLowerCase())continue;
+    if(!hedefYolUygun(h.toProjectPath,cwd))continue;
+    if(h.toProject&&h.toProject!=='*'&&kisaAd(h.toProject).toLowerCase()!==kisaAd(project).toLowerCase())continue;
     if(h.kind==='devir'||seen.has(h.id)||isStale(h))continue;
     // Genel sayi kurali (tum yollarda ayni): vault disinda hedefsiz aktarim tek satir sayi.
     if(cwd&&!inVault&&isGeneral(h)){genelAday.push(h.id);continue;}

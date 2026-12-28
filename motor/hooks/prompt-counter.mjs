@@ -67,13 +67,11 @@ async function main() {
   if (env.BEYIN_VAULT && path.resolve(env.BEYIN_VAULT).toLowerCase() !== vault.toLowerCase()) return;
 
   const prompt = String(hook.prompt || hook.user_prompt || '');
-  const handoff = path.join(vault, 'motor', 'scripts', '.state', 'handoff');
-  let handoffFiles = [];
-  try { handoffFiles = fs.readdirSync(handoff).filter((n) => n.toLowerCase().endsWith('.json')).map((n) => path.join(handoff, n)); } catch { /* absent directory */ }
   const isTeam = Boolean(env.AGENTCHEF_TEAM_TASK && env.AGENTCHEF_TEAM_RUN);
   // Approval writes remain on their reviewed PowerShell path. Team-run prompts
   // also retain the established worker filtering and approval semantics.
-  if (isTeam || /^\s*(?:onayla\s+TASK-|(?:baslat|birlestir)\s+[A-Za-z0-9][A-Za-z0-9._-]{2,63})\s*[,.;!"']?\s*$/i.test(prompt)) {
+  // This is only a coarse gate; Get-BeyinOnayKomutlari is the strict parser.
+  if (isTeam || /^[ \t]*["'\u201C\u2018]?[ \t]*(?:onayla[ \t]+TASK-|(?:takim[ \t]+)?(?:baslat|birlestir)[ \t]+[A-Za-z0-9])/im.test(prompt)) {
     runPowerShell(raw);
     return;
   }
@@ -122,16 +120,8 @@ async function main() {
       takimRun: String(old.takimRun || ''), takimKart: String(old.takimKart || ''),
       ...(old.projeKimlik ? { projeKimlik: String(old.projeKimlik) } : {}),   // B2: oturum basinda yazilan kimlik korunur
     };
-    if (handoffFiles.length > 0) {
-      let latest = 0n;
-      for (const f of handoffFiles) {
-        try {
-          const ticks = fileTicks(f);
-          if (ticks > latest) latest = ticks;
-        } catch { /* file raced */ }
-      }
-      state.handoffDamga = `${handoffFiles.length}-${latest.toString()}`;
-    }
+    // Damgayi yalniz handoffContext ilerletir; klasor degistiyse hedefli aktarimlar yeniden bakilir.
+    if (state.cwd !== String(old.cwd || '')) state.handoffDamga = '';
     if (!state.start) state.start = Math.floor(Date.now() / 1000);
     const synthetic = SYNTHETIC.some((s) => prompt.trimStart().slice(0, 300).toLowerCase().includes(s.toLowerCase()));
     const parts = [];

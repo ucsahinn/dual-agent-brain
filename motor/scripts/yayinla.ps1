@@ -93,7 +93,7 @@ $ASLA = @('.state', 'node_modules', '.git', '.brain', 'fixtures')
 # ===========================================================================
 # TARAMA: sizinti olan hicbir sey gitmesin
 # ===========================================================================
-$rxYol   = [regex]::new('(?:[A-Za-z]:[\\/]Users[\\/][^\\/\s"''<]+|/(?:home|Users)/[^/\s"''<]+)', 'IgnoreCase, CultureInvariant')
+$rxYol   = [regex]::new('(?:[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"''<]+|/(?:home|Users)/[^/\s"''<]+)', 'IgnoreCase, CultureInvariant')
 $rxMail  = [regex]::new('[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', 'IgnoreCase, CultureInvariant')
 # Kullanici adi: vault yolundan turetilir, boylece betik her makinede calisir
 $kadi = ''
@@ -304,13 +304,8 @@ foreach ($ad in $YASAK_ADLAR) {
 # Simdi kural tersi: bilinen IKILI uzantilar ve ilk 8 KB'inda NUL bayti olan
 # dosyalar disinda HER SEY taranir; yeni bir metin uzantisi kendiliginden
 # kapsama girer.
-$IKILI_UZANTI = @(
-    'png', 'jpg', 'jpeg', 'gif', 'ico', 'svgz', 'webp', 'bmp', 'tif', 'tiff',
-    'zip', 'gz', '7z', 'rar', 'tar', 'xz',
-    'exe', 'dll', 'pdb', 'msi', 'bin', 'dat', 'pdf',
-    'woff', 'woff2', 'ttf', 'otf', 'eot',
-    'mp4', 'mp3', 'wav', 'ogg', 'webm', 'avi', 'mov'
-)
+# 2026-12-27: uzantiya gore atlama kalkti. Depoda ikili dosya yoktur; icinde NUL olan dosya
+# taranamadigi icin BULGU sayilir (BOM'suz UTF-16 ve metin tasiyan .bin taranmadan yayina giriyordu).
 # Cok buyuk dosya icin tavan. TAVANI ASAN ATLANMAZ, BULGU OLARAK RAPORLANIR:
 # 'taranamadi' ile 'temiz' ayni sey degil - sessiz atlama yine yanlis negatif
 # olurdu. Yayin durur, kullanici o dosyayi elle dogrular.
@@ -318,11 +313,6 @@ $MAX_TARAMA_BAYT = 8MB
 
 function Test-Sizinti([string]$Yol, [string]$Rel) {
     $bulgu = New-Object System.Collections.Generic.List[string]
-
-    $uz = ''
-    try { $uz = [IO.Path]::GetExtension($Yol) } catch { $uz = '' }
-    if ($uz) { $uz = $uz.TrimStart('.') }
-    if ($uz -and ($IKILI_UZANTI -contains $uz)) { return $bulgu }   # -contains: harf duyarsiz
 
     $bilgi = $null
     try { $bilgi = Get-Item -LiteralPath $Yol -Force -ErrorAction Stop }
@@ -350,13 +340,16 @@ function Test-Sizinti([string]$Yol, [string]$Rel) {
         elseif ($bas[0] -eq 0xFE -and $bas[1] -eq 0xFF) { $kodlama = 'BigEndianUnicode' }
     }
     if ($kodlama -eq 'UTF8' -and $bas.Length -gt 0 -and [Array]::IndexOf($bas, [byte]0) -ge 0) {
-        return $bulgu   # gercekten ikili
+        $bulgu.Add('TARANAMADI (ikili icerik ya da BOM''suz UTF-16). Metinse UTF-8 kaydet, degilse yayindan cikar.')
+        return $bulgu
     }
 
     $icerik = ''
     try { $icerik = Get-Content -LiteralPath $Yol -Raw -Encoding $kodlama }
     catch { $bulgu.Add("TARANAMADI (icerik okunamadi): $($_.Exception.Message)"); return $bulgu }
-    if (-not $icerik) { return $bulgu }
+    # Sezgi yalniz ilk 8 KB'a bakar: daha sonra gelen ikili/UTF-16 bolum metin gibi okunur ama desenlere uymaz.
+    if ($icerik -and $icerik.IndexOf([char]0) -ge 0) { $bulgu.Add('TARANAMADI (8 KB sonrasinda ikili icerik). Metinse UTF-8 kaydet, degilse yayindan cikar.'); return $bulgu }
+    $icerik = "$Rel`n$icerik"   # dosya ve klasor adi da taranir
 
     foreach ($m in $rxYol.Matches($icerik)) {
         # YANLIS POZITIF ELEMESI. Motorun kendisi yol ARAYAN regex'ler
@@ -365,10 +358,11 @@ function Test-Sizinti([string]$Yol, [string]$Rel) {
         # sizinti sayip yayini gereksiz yere durdurdu.
         #
         # Ayirt etme: gercek bir kullanici yolunda regex meta karakteri olmaz.
-        if ($m.Value -match '[\[\]\^\$\*\+\?\(\)\|]') { continue }
+        $yolD = $m.Value.TrimEnd(')', ']')   # sondaki ) ] Markdown baglantisindandir
+        if ($yolD -match '[\[\]\^\$\*\+\?\(\)\|]') { continue }
         # '<ad>' gibi yer tutucular ve '...' ile biten ornekler sorun degil
-        if ($m.Value -match '<[^>]*>?$' -or $m.Value -match '\.\.\.$') { continue }
-        $bulgu.Add("mutlak yol: $($m.Value)")
+        if ($yolD -match '<[^>]*>?$' -or $yolD -match '\.\.\.$') { continue }
+        $bulgu.Add("mutlak yol: $yolD")
     }
     if ($kadi) {
         $rxKadi = [regex]::new('(?<![A-Za-z0-9])' + [regex]::Escape($kadi) + '(?![A-Za-z0-9])', 'IgnoreCase, CultureInvariant')
@@ -394,7 +388,7 @@ function Test-Sizinti([string]$Yol, [string]$Rel) {
     # atlanir - yol, kullanici adi ve e-posta taramasi yine yapilir.
     # 1.10.6: desenler tek kaynaga tasindi (hooks\gizli-desenler.json); ayni
     # gerekce o dosya icin de gecerli.
-    if ($Rel -notmatch '(?:^|[\\/])(?:lib(?:-hizli)?\.ps1|gizli-desenler\.json)$') {
+    if ($Rel -notmatch '^motor[\\/]hooks[\\/](?:lib(?:-hizli)?\.ps1|gizli-desenler\.json)$') {
         try {
             $r = Protect-BeyinSecrets -Text $icerik -Vault $Vault
             if ($r -and $r.Redactions -gt 0) { $bulgu.Add("sir deseni: $($r.Redactions) eslesme") }
@@ -578,6 +572,8 @@ if (-not (Test-Path -LiteralPath $Hedef)) { New-Item -ItemType Directory -Force 
 foreach ($it in @(Get-ChildItem -LiteralPath $Hedef -Force -ErrorAction SilentlyContinue)) {
     if ($it.Name -eq '.git') { continue }
     Remove-Item -LiteralPath $it.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    # Silinemeyen eski dosya 'git add -A' ile yayinda kalirdi.
+    if (Test-Path -LiteralPath $it.FullName) { throw "eski yayin dosyasi silinemedi, yayin durduruldu: $($it.FullName)" }
 }
 
 foreach ($g in $gidecek) {
@@ -709,6 +705,7 @@ if ($degisiklik.Count -eq 0) {
     } else { 'bilinmiyor' }
     $mesaj = "motor $surum - $($gidecek.Count) dosya`n`nBeyin motoru + kurulum katmani. Notlar bilerek yok."
     & git -C $Hedef -c user.name='beyin' -c user.email='beyin@localhost' commit -q -m $mesaj
+    if ($LASTEXITCODE -ne 0) { throw "git commit basarisiz (kod $LASTEXITCODE), paket uretilmedi" }
     "  commit: $($degisiklik.Count) degisiklik"
 }
 

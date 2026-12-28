@@ -193,6 +193,23 @@ test('ac: iki bekleyen pencere farkli proje, Unicode ve yuzde isaretini korur', 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('ac: Codex hata verirse ileti ve kod pencerede kalir, basarida beklemez', { skip: process.platform !== 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-hata-'));
+  try {
+    const cli = path.join(dir, 'codex.cmd');
+    const cmd = path.join(process.env.SystemRoot, 'System32', 'cmd.exe');
+    for (const kod of [3, 0, -1073741819]) {
+      fs.writeFileSync(cli, `@echo off\r\necho sahte codex iletisi\r\nexit /b ${kod}\r\n`);
+      const env = { ...process.env, BEYIN_ORTAK_CLI: cli, BEYIN_ORTAK_PROJE: dir, BEYIN_ORTAK_URL: 'ws://x', BEYIN_ORTAK_EK: '' };
+      delete env.BEYIN_ORTAK_IC;
+      const r = spawnSync(cmd, ['/d', '/v:off', '/c', '.\\ortak-ac.cmd'], { cwd: path.dirname(BETIK), env, input: '\r\n', encoding: 'utf8', timeout: 8000, windowsHide: true });
+      assert.equal(r.status | 0, kod, String(r.error || r.stderr));
+      assert.match(r.stdout, /sahte codex iletisi/);
+      assert.equal(r.stdout.includes(`hata ile kapandi (kod ${kod})`), kod !== 0);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('ac: portu acik ama hazir olmayan servis kimlik veya terminal istegi almaz', async () => {
   const { sunucuHazirMi } = await import('./ortak.mjs');
   const istekler = [];
@@ -468,6 +485,8 @@ test('claude-bekle: baska oturum, isci ve ayni adli farkli proje uyandirmaz', as
   kayit(dir, 'b1', { ...ortak, toSession: 's4' });
   kayit(dir, 'b2', { ...ortak, toWorker: 'TASK-1' });
   kayit(dir, 'b3', { ...ortak, toProjectPath: 'C:/y/demo' });
+  kayit(dir, 'b5', { ...ortak, kind: 'devir', from: { agent: 'claude', session: 's9', project: 'demo' } });
+  kayit(dir, 'b6', { ...ortak, from: { agent: 'claude', session: 's3', project: 'demo' } });
   await new Promise((r) => setTimeout(r, 2200));
   kayit(dir, 'b4', { ...ortak, toSession: 's3', toProjectPath: 'C:/x/demo' });
   const { kod, err } = await p;
@@ -485,8 +504,9 @@ test('claude-bekle: yeni nesil gelince eskisi exit 0; omur dolunca exit 0', asyn
   assert.equal((await yeni).kod, 0);
 });
 
-test('ac: kapali servis baslatilir ve port acilinca devam edilir; acik servise dokunulmaz', async () => {
-  const s = net.createServer((c) => c.destroy());
+test('ac: kapali servis baslatilir, /readyz 200 olana kadar beklenir; acik servise dokunulmaz', async () => {
+  let red = 2;
+  const s = http.createServer((q, r) => { r.writeHead(red-- > 0 ? 503 : 200); r.end(); });
   await new Promise((c) => s.listen(0, '127.0.0.1', c));
   const port = s.address().port;
   await new Promise((c) => s.close(c));
@@ -497,7 +517,14 @@ test('ac: kapali servis baslatilir ve port acilinca devam edilir; acik servise d
     assert.equal(await servisHazirla({ port, baslat, sure: 10e3 }), true);
     assert.equal(await servisHazirla({ port, baslat, sure: 10e3 }), true);
     assert.equal(kac, 1);
-  } finally { await new Promise((c) => s.close(c)); }
+    assert.ok(red < 0);
+    // Port acik ama sunucu hic hazir olmuyor: ikinci servis baslatilmaz, sure dolunca vazgecilir.
+    red = 1e9;
+    const t = Date.now();
+    assert.equal(await servisHazirla({ port, baslat, sure: 900 }), false);
+    assert.equal(kac, 1);
+    assert.ok(Date.now() - t < 6000);
+  } finally { s.closeAllConnections(); await new Promise((c) => s.close(c)); }
   assert.equal(await servisHazirla({ port, baslat: () => {}, sure: 700 }), false);
 });
 
@@ -513,4 +540,10 @@ test('bagliIstemci: yalniz sunucuya bagli farkli pencereler sayilir', () => {
   ].join('\r\n');
   assert.equal(bagliIstemci(n, 47616, [11]), 1);
   assert.equal(bagliIstemci('', 47616), 0);
+});
+
+test('hedefSec: klasor adindaki ozel karakter hedefi bozmaz', () => {
+  const liste = [{ id: 'a', cwd: path.resolve('RDX'), durum: 'idle', guncel: 2 }, { id: 'b', cwd: path.resolve('R&D'), durum: 'idle', guncel: 1 }];
+  assert.equal(hedefSec(liste, { toProject: 'RD' })?.id, 'b');
+  assert.equal(hedefSec(liste, { from: { project: 'RD' } })?.id, 'b');
 });

@@ -577,6 +577,11 @@ FLUSH_BOS
     # Node baglami) ve POSIX ev dizini (WSL / uzak sunucu oturumlari). Onceki
     # desen yalniz ilkini kapsiyordu; gunluk loglarda 'C:/Users/<ad>/' ve
     # '/home/<ad>/' bicimleri commit edilmis halde bulundu.
+    # Once gercek ev klasoru: ad bosluk tasiyorsa ('Ad Soyad') asagidaki genel desenler onu yakalayamaz.
+    if ($env:USERPROFILE -cmatch '^([A-Za-z]):\\(.+?)\\*$') {
+        $evRx = '(?i)(?:' + $Matches[1] + ':|(?<![\w:/])/' + $Matches[1] + ')[\\/]+' + (($Matches[2] -split '\\+' | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+') + '(?![\w-])'
+        $summary = Invoke-BeyinReplace -Text $summary -Pattern $evRx -Replacement '~'
+    }
     $summary = Invoke-BeyinReplace -Text $summary -Pattern '[A-Za-z]:\\Users\\[^\\\s"'']+\\' -Replacement '~\'
     $summary = Invoke-BeyinReplace -Text $summary -Pattern '[A-Za-z]:/Users/[^/\s"'']+/' -Replacement '~/'
     $summary = Invoke-BeyinReplace -Text $summary -Pattern '/home/[^/\s"'']+/' -Replacement '~/'
@@ -613,8 +618,8 @@ FLUSH_BOS
     $meta = "ajan: **$Agent**"
     if ($projLeaf) { $meta += " · proje: **$projLeaf**" }
     try {
-        $gv = Get-BeyinOturumGuveni -TranscriptPath $TranscriptPath
-        if ($gv.Guven -eq 'dusuk') { $meta += " · guven: **dusuk** (dis kaynak: $((@($gv.Araclar | Select-Object -First 4)) -join ', '))" }
+        $gv = Get-BeyinOturumGuveni -TranscriptPath $TranscriptPath -MaxBayt 4294967296   # akarak okunur; 64 MB ustu oturum isaretsiz kaliyordu
+        if ($gv.Guven -ne 'normal') { $meta += " · guven: **dusuk** (dis kaynak: $(if ($gv.Araclar.Count) { (@($gv.Araclar | Select-Object -First 4)) -join ', ' } else { 'taranamadi' }))" }
     } catch { }
     $notes.Add($meta)
     if ($buyuk -and $tr.SkippedBytes -gt 0) {

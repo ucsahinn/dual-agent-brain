@@ -169,6 +169,28 @@ public sealed class BeyinCopcuOlcumV1 {
         }
         return result.ToArray();
     }
+    // Silinecek klasorun HERHANGI bir derinliginde git deposu var mi? "" = yok, "ic-repo", "okunamadi" (ikisi de
+    // silmeyi durdurur). Calisan depo/worktree '.git' girdisiyle, ciplak depo HEAD + objects + refs ile taninir.
+    // Yollar '\\?\' onekiyle okunur: derleme klasorlerindeki 260 karakteri asan yollar 'okunamadi' sayilmasin.
+    public static string InnerRepository(string path) {
+        var stack = new Stack<string>();
+        stack.Push(path.StartsWith(@"\\") ? path : @"\\?\" + path);
+        while (stack.Count > 0) {
+            bool head = false, objects = false, refs = false;
+            try {
+                foreach (FileSystemInfo info in new DirectoryInfo(stack.Pop()).EnumerateFileSystemInfos()) {
+                    string name = info.Name.ToLowerInvariant();
+                    if (name == ".git") return "ic-repo";
+                    if ((info.Attributes & FileAttributes.Directory) == 0) { if (name == "head") head = true; continue; }
+                    if (name == "objects") objects = true;
+                    if (name == "refs") refs = true;
+                    if ((info.Attributes & FileAttributes.ReparsePoint) == 0) stack.Push(info.FullName);
+                }
+            } catch { return "okunamadi"; }
+            if (head && objects && refs) return "ic-repo";
+        }
+        return "";
+    }
     public static BeyinCopcuOlcumV1 Measure(string path) {
         var result = new BeyinCopcuOlcumV1();
         var stack = new Stack<string>();
@@ -202,6 +224,9 @@ public sealed class BeyinCopcuOlcumV1 {
 }
 function Get-CopcuOlcum([string]$Yol) {
     return [BeyinCopcuOlcumV1]::Measure($Yol)
+}
+function Get-CopcuIcDepo([string]$Yol) {
+    return [BeyinCopcuOlcumV1]::InnerRepository($Yol)
 }
 function Get-CopcuGitDurumlari {
     param([string[]]$Repolar)

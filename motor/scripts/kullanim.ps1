@@ -93,7 +93,7 @@ foreach ($k in $oturumlar.Keys) {
     }
     # Transkript buyuk olabilir; yalniz tool_use ve assistant metni ilgilendirir.
     # Satir satir, bellek dostu; en fazla 64 MB okunur.
-    $acilan = @{}; $anilan = @{}
+    $acilan = @{}; $anilan = @{}; $okundu = $false
     try {
         $fi = Get-Item -LiteralPath $tp
         if ($fi.Length -le 64MB) {
@@ -101,7 +101,11 @@ foreach ($k in $oturumlar.Keys) {
             try {
                 while (-not $okuyucu.EndOfStream) {
                     $ln = $okuyucu.ReadLine()
-                    if (-not $ln -or $ln.IndexOf('86-compiled', [System.StringComparison]::Ordinal) -lt 0) { continue }
+                    if (-not $ln) { continue }
+                    # Cevapta yalniz dosya adi anilabilir: '86-compiled' ya da enjekte edilen adlardan biri yeter.
+                    $ilgili = ($ln.IndexOf('86-compiled', [System.StringComparison]::Ordinal) -ge 0)
+                    if (-not $ilgili) { foreach ($c in $o.Kavramlar.Keys) { if ($ln.IndexOf($c, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $ilgili = $true; break } } }
+                    if (-not $ilgili) { continue }
                     # ACILDI (1.10.7): ajanin KENDI arac cagrisi (Read/read_file/shell) kavram dosyasini hedefliyorsa.
                     if ($ln -match '"type"\s*:\s*"(tool_use|function_call)"') {
                         foreach ($c in $o.Kavramlar.Keys) {
@@ -116,12 +120,15 @@ foreach ($k in $oturumlar.Keys) {
                         if ($plain.IndexOf($c, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $anilan[$c] = $true }
                     }
                 }
+                $okundu = $true
             } finally { $okuyucu.Dispose() }
         }
     } catch { }
+    if (-not $okundu) { $transkriptYok++ }   # buyuk ya da okunamayan dokum 'olculdu, kullanilmadi' DEGILDIR
     foreach ($c in $o.Kavramlar.Keys) {
         if (-not $kavramToplam.ContainsKey($c)) { $kavramToplam[$c] = @{ enj = 0; acildi = 0; anildi = 0; yok = 0 } }
         $kavramToplam[$c].enj++
+        if (-not $okundu) { $kavramToplam[$c].yok++; continue }
         if ($acilan.ContainsKey($c)) { $kavramToplam[$c].acildi++ }
         elseif ($anilan.ContainsKey($c)) { $kavramToplam[$c].anildi++ }
         $sonuc.Add([pscustomobject]@{ oturum = $k; ajan = $o.Ajan; kavram = $c; acildi = $acilan.ContainsKey($c); anildi = $anilan.ContainsKey($c) })

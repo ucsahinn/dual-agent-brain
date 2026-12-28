@@ -222,9 +222,9 @@ function aktarimVault(adet, soruUzunluk) {
   }
   return { root, ids };
 }
-function arac(root, oturum) {
+function arac(root, oturum, cwd = 'D:\\proje\\projex') {
   const r = spawnSync(process.execPath, [hook], {
-    input: JSON.stringify({ session_id: oturum, tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: 'D:\\proje\\projex' }),
+    input: JSON.stringify({ session_id: oturum, tool_name: 'Bash', tool_input: { command: 'git status' }, cwd }),
     encoding: 'utf8', timeout: 30000, env: { ...process.env, BEYIN_VAULT: root, BEYIN_CHILD: '', BEYIN_KILL_GUARD: '', BEYIN_AKTAR_ANLIK: '' },
   });
   return { kod: r.status, out: r.stdout };
@@ -272,5 +272,25 @@ test('E03: tasmayan kucuk aktarim kumesi eskisi gibi tam metinle gelir (kontrol)
     assert.match(m, /TASMA-0/);
     assert.match(m, /TASMA-1/);
     assert.equal(/aktarim bekliyor/.test(m), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('anlik teslim: klasor adindaki ozel karakter hedefi bozmaz (R&D kayitta RD)', () => {
+  const { root, ids } = aktarimVault(1, 5);
+  try {
+    const f = path.join(root, 'motor', 'scripts', '.state', 'handoff', `${ids[0]}.json`);
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), toProject: 'RD' }));
+    assert.doesNotMatch(ctx(arac(root, 'ozel-0', 'D:\\proje\\baska').out), /TASMA-0/);
+    assert.match(ctx(arac(root, 'ozel-1', 'D:\\proje\\R&D').out), /TASMA-0/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('anlik teslim: tam hedef yolu ayni adli baska projeye gitmez', () => {
+  const { root, ids } = aktarimVault(1, 5);
+  try {
+    const f = path.join(root, 'motor', 'scripts', '.state', 'handoff', `${ids[0]}.json`);
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), toProject: 'RD', toProjectPath: 'D:/proje/R&D' }));
+    assert.doesNotMatch(ctx(arac(root, 'ozel-0', 'D:\\diger\\R&D').out), /TASMA-0/);
+    assert.match(ctx(arac(root, 'ozel-1', 'D:\\proje\\R&D').out), /TASMA-0/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

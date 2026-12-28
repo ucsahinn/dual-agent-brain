@@ -21,6 +21,33 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.9
+
+- `beyin al` kaynak listesindeki onceki girisleri silmez; "Index" baslikli kaynagin sayfasi listenin uzerine yazilmaz.
+- `beyin doktor`: Codex'te onay bekledigi icin sessizce atlanan kancalari gosterir ("Codex kanca guveni").
+- `beyin guncelle -GeriAl`: islem sirasinda silinen dosyayi geri getirmez, degisen kurulum kaydina dokunmaz.
+- `beyin copcu-uygula` icinde git deposu, hicbir dalda olmayan commit ya da yok sayilan yerel dosya bulunan klasoru silmez.
+- Not bakimi, arsivlenen nota benzer adli canli notun indeks satirini dusurmez; tablodan baglanan notu olu saymaz. Sema gocu UTF-8 olmayan notu atlar.
+- `beyin kullanim`: okunamayan ya da cok buyuk dokum "not kullanilmadi" sayilmaz.
+- Codex'in betik icinden yaptigi web ve MCP cagrilari da oturumu "dusuk guven" yapar.
+- Klasor adinda `&`, `+`, `#`, `[ ]` gibi isaret olan projeye devir ve hedefli mesaj ulasir; gunluk logda proje adi dogru okunur.
+- Pano brifingi yazilamazsa sonraki kosu yeniden dener. Boyut sinirinda kesilen UTF-8 kaynak bozulmaz. `BEYIN_KAPASITE_MIN_RAM_GB` ondalik virgulu kabul eder.
+- Koseli parantezli klasorde arka plan betikleri baslar; model 429 yaniti kota hatasi sayilir.
+- Gece derlemesi okunamayan (kilitli) gunu ve kesik model ciktisini islenmis saymaz. Gecersizlik tarihi gibi ek alan tasiyan not guncellenir; ayni gun icin bosa model cagrisi yapilmaz.
+- 64 MB ustu ya da taranamayan oturum da "dusuk guven" isareti alir. Bosluklu kullanici klasoru gunluge yazilmaz.
+- Claude'da `onayla TASK-..`, `takim baslat ..` onaylari (tirnakli, cok satirli mesaj dahil) kaydedilir.
+- `beyin merkez`: kuyruk iptalinde takim onayi da geri alinir; onay penceresi cizilemeyecek kadar dar terminalde onay tusu calismaz.
+- Yayin taramasi okuyamadigi dosyada durur; dosya adini, ikili uzantili metni, Markdown ve JSON bicimli yollari da tarar.
+- `beyin ara` not icindeki terminal kacis dizilerini basmaz. Acilistaki pano, indeks ve kart metni maskelenir ve sinirlanir.
+- Acilis metni kisaldi: uzun doktor komutu yerine `beyin doktor`; devam edilen oturumda gereksiz "dusuruldu" satiri yok.
+- Motorun kendi yazdigi devir ozeti bekleyen Claude oturumunu uyandirmaz (her uyandirma tam bir model turuydu). Oturumun kendi aktarimi kendisine donmez.
+- Tam klasor yoluyla hedeflenen aktarim ayni adli baska klasordeki oturuma gosterilmez; alt klasorler eslesir.
+- `beyin denetle -Derin` model hatasinda 1 ile cikar; zamanli gorev hatayi gorur.
+- `beyin ortak ac`: servis yeni acilirken "hazir degil" deyip cikmaz, hazir olmasini bekler. Codex acilirken hata verirse pencere kapanmaz, neden okunur.
+- Arka plan ozetleri kullanicinin kurallarini ve beceri listesini yuklemez: ayni istem ~10.900 yerine ~5.200 jeton (olculdu). Giris, saglayici, vekil, telemetri ya da saklama ayari `settings.json`'dan gelen kurulumda eski davranis surer; elle: `BEYIN_OZET_AYAR_KAYNAK=user,project,local`.
+- Bekleyen ozet uyarisi nedeni olcerek yazar; butce bosken "tavan dolu" demez.
+- Tam saniyeli zaman damgasi olan aktarim kaydi Node yolunda atlanmaz; sure dolunca genel aktarim sayisi kaybolmaz.
+
 ## 1.16.8 - 2026-12-26 - sessiz kayiplar ve ortak kanal
 
 Guvenlik

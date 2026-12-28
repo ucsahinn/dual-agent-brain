@@ -175,6 +175,24 @@ function Izlenen-Var([string]$Repo, [string]$Rel) {
     $lf = Git-Calistir @('-C', $Repo, 'ls-files', '-z', '--', (':(literal)' + $Rel.Replace('\', '/')))
     return ((-not $lf.Ok) -or (([string]$lf.Out).Length -gt 0))
 }
+function Worktree-Engeli([string]$Yol) {
+    # Temiz worktree bile is tasiyabilir: hicbir dalda olmayan commit (detached HEAD) ve yok sayilan yerel dosyalar
+    # (.env, yerel veritabani). 'git worktree remove' ikisine de itiraz etmez. '' = engel yok; git hatasi = engel.
+    $r = Git-Calistir @('-C', $Yol, 'for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)')
+    if (-not $r.Ok -or [string]::IsNullOrWhiteSpace($r.Out)) { return 'dalsiz-commit' }
+    $s = Git-Calistir @('-C', $Yol, 'status', '--porcelain', '-z', '--ignored=matching')
+    if (-not $s.Ok) { return 'git-hatasi' }
+    foreach ($kayit in ([string]$s.Out -split "`0")) {
+        if (-not $kayit.StartsWith('!! ')) { continue }
+        $rel = $kayit.Substring(3)
+        if (-not $rel.EndsWith('/')) { return "yok-sayilan-dosya: $rel" }
+        $rel = $rel.TrimEnd('/')
+        $ad = ($rel -split '/')[-1]
+        if (-not (Allow-Mi $ad) -and $ATLA_INIS -notcontains $ad.ToLowerInvariant()) { return "yok-sayilan-klasor: $rel" }
+        if (Get-CopcuIcDepo (Join-Path $Yol $rel.Replace('/', '\'))) { return "ic-repo: $rel" }
+    }
+    return ''
+}
 function Olc-Dizin([string]$Yol) {
     # Identical traversal in compiled code; no per-file PowerShell allocation.
     return (Get-CopcuOlcum $Yol)
@@ -244,6 +262,8 @@ foreach ($repo in $repolar) {
         if ($taze)      { $kapilar.Add('24s-taze') }
         if ($baskaRepo) { $kapilar.Add('baska-repo') }
         if ($izlenen)   { $kapilar.Add('izlenen') }
+        # Adayin icindeki klon/worktree push edilmemis is tasiyabilir; dis repo onu yalniz 'yok sayilan klasor' gorur.
+        if ($kapilar.Count -eq 0) { $ic = Get-CopcuIcDepo $yol; if ($ic) { $kapilar.Add($ic) } }
         $adaylar.Add([pscustomobject]@{
             proje    = $repoAd
             yol      = $rel
@@ -281,7 +301,7 @@ foreach ($repo in $repolar) {
             $temiz = $false
             if ($kayit -and -not (Reparse-Mi $wt.FullName)) {
                 $st = Git-Calistir @('-C', $wt.FullName, 'status', '--porcelain')
-                $temiz = ($st.Ok -and [string]::IsNullOrWhiteSpace($st.Out))
+                $temiz = ($st.Ok -and [string]::IsNullOrWhiteSpace($st.Out) -and -not (Worktree-Engeli $wt.FullName))
             }
             $worktreeler.Add([pscustomobject]@{ proje = $repoAd; worktree = $wt.Name; tamYol = $wt.FullName; repoYol = $repo; MB = [math]::Round($olc.Bayt / 1MB, 1); gun = [int]($simdi - $sonYazim).TotalDays; temiz = $temiz; kayitli = $kayit; silinebilir = ($temiz -and $eski -and $kayit) })
         }
@@ -346,6 +366,8 @@ if ($Uygula) {
         # NEDEN (ic ice repo): silme aninda git'e yeniden sor - aday hala DIS reponun altinda mi, izlenen dosya var mi?
         if (-not [string]::Equals((Git-UstRepo $a.tamYol), $a.repoYol.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { $hatalar.Add("baska repo altinda, atlandi: $($a.tamYol)"); continue }
         if (Izlenen-Var $a.repoYol $a.yol) { $hatalar.Add("izlenen dosya iceriyor, atlandi: $($a.tamYol)"); continue }
+        $ic = Get-CopcuIcDepo $a.tamYol
+        if ($ic) { $hatalar.Add("$ic, atlandi: $($a.tamYol)"); continue }
         # NEDEN: makbuz yolu -Kok profil disindayken (D:\work) Substring ile bozuluyor ya da firlatiyordu
         # ('~/tput', ArgumentOutOfRange - olculdu) ve silinen klasor 'silinemedi' diye kaydediliyordu.
         # Yol lib'in ConvertTo-BeyinMakbuzYol'uyla ONCEDEN hesaplanir; try yalniz silmeyi sarar.
@@ -376,6 +398,8 @@ if ($Uygula) {
         if (-not (Test-Path -LiteralPath $w.tamYol -PathType Container)) { continue }
         $st = Git-Calistir @('-C', $w.tamYol, 'status', '--porcelain')
         if (-not $st.Ok -or -not [string]::IsNullOrWhiteSpace($st.Out)) { $hatalar.Add("worktree temiz degil ya da git hatasi, atlandi: $($w.tamYol)"); continue }
+        $we = Worktree-Engeli $w.tamYol
+        if ($we) { $hatalar.Add("worktree $we, atlandi: $($w.tamYol)"); continue }
         $mkYol = ConvertTo-BeyinMakbuzYol -Paths $p -Path $w.tamYol
         $wr = Git-Calistir @('-C', $w.repoYol, 'worktree', 'remove', $w.tamYol)
         if (-not $wr.Ok) { $hatalar.Add("worktree remove basarisiz (kod $($wr.Kod)), atlandi: $($w.tamYol)"); continue }

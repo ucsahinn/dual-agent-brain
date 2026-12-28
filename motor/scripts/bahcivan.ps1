@@ -138,7 +138,8 @@ if ($Bolum -in @('kavram', 'hepsi')) {
             if ($f.DirectoryName -eq $conceptDir) { $txt = [regex]::Replace($txt, $rxMakineBolum, '', $rxMakineOpt) }
             $kendi = [IO.Path]::GetFileNameWithoutExtension($f.Name).ToLowerInvariant()
             foreach ($mm in $rxLink.Matches($txt)) {
-                $hedef = $mm.Groups[1].Value.Trim().Replace('\', '/')
+                # Tablo icinde ayirici '\|' yazilir; sondaki '\' atilmazsa hedef bos kalir ve bagli not 'olu' sayilirdi.
+                $hedef = $mm.Groups[1].Value.Trim().TrimEnd('\').Replace('\', '/')
                 $hedef = $hedef.Split('/')[-1]
                 if ($hedef.EndsWith('.md')) { $hedef = $hedef.Substring(0, $hedef.Length - 3) }
                 $hedef = $hedef.ToLowerInvariant()
@@ -164,7 +165,7 @@ if ($Bolum -in @('kavram', 'hepsi')) {
         $yas = [math]::Floor(($simdi - $olus).TotalDays)
         $enj = if ($enjeksiyon.ContainsKey($slug)) { $enjeksiyon[$slug] } else { 0 }
         $lnk = if ($gelen.ContainsKey($slug)) { $gelen[$slug] } else { 0 }
-        $idxVar = ($idxRaw.IndexOf("[[concepts/$slug", [StringComparison]::OrdinalIgnoreCase) -ge 0)
+        $idxVar = [regex]::IsMatch($idxRaw, ('\[\[concepts/' + [regex]::Escape($slug) + '(\.md)?(\\?\||\]\]|#)'), 'IgnoreCase, CultureInvariant')
         $sinif = if ($enj -ge 1 -or $lnk -ge 1) { 'canli' }
                  elseif ($yas -le $Gun) { 'uyuyor' }
                  elseif ($kapsamYeterli) { 'olu-aday' }
@@ -240,7 +241,8 @@ if ($Bolum -in @('kavram', 'hepsi')) {
                         $at = $false
                         foreach ($t in $tasinan) {
                             $s2 = [IO.Path]::GetFileNameWithoutExtension(([string]$t.p).Split('/')[-1])
-                            if ($ln.IndexOf("[[concepts/$s2", [StringComparison]::OrdinalIgnoreCase) -ge 0) { $at = $true; break }
+                            # Tam ad ve satirin ILK baglantisi: 'api' arsivlenince 'api-design' satiri da silinmesin.
+                            if ([regex]::IsMatch($ln, ('^[^\[]*\[\[concepts/' + [regex]::Escape($s2) + '(\.md)?(\\?\||\]\]|#)'), 'IgnoreCase, CultureInvariant')) { $at = $true; break }
                         }
                         if (-not $at) { $kalan.Add($ln) }
                     }

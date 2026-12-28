@@ -554,6 +554,7 @@ if ($alakali.Count -gt 0) {
 
 $baslikMetni = if ($dizinMi) { (Split-Path -Leaf $kaynakYol) } elseif ($ilkBaslik) { $ilkBaslik } else { [IO.Path]::GetFileNameWithoutExtension($kaynakYol) }
 $sayfaSlug   = ConvertTo-BeyinSlug -Text $baslikMetni
+if ($sayfaSlug -eq 'index') { $sayfaSlug = 'index-kaynak' }   # sources/index.md listenin kendisidir; sayfa orada ezilirdi
 $sayfaBaslik = if ($dizinMi) { "$baslikMetni ($($okunanAd.Count) kaynak)" } else { $baslikMetni }
 $srcDir      = Join-Path $p.Compiled 'sources'
 $sayfaYol    = Join-Path $srcDir ($sayfaSlug + '.md')
@@ -1003,7 +1004,7 @@ foreach ($m in $rxGuncelle.Matches($cikti)) {
     elseif (-not $fmId)                                      { $fmRet = 'id yok' }
     elseif ([string]$eskiNot.Fm -cnotmatch '(?m)^brain_schema:') { $fmRet = 'brain_schema yok' }
     else {
-        $bilinen = @('brain_schema','id','type','title','project_id','status','privacy','confidence','retention','created','updated','source_refs','tags')
+        $bilinen = @('brain_schema','id','type','title','project_id','status','privacy','confidence','retention','created','updated','source_refs','tags','invalid_at','expires','superseded_by','generated_by')   # son dordu Write-BeyinKavramNotu korur
         $fmAlanlar = @([regex]::Matches([string]$eskiNot.Fm, '(?m)^([a-z_]+):') | ForEach-Object { $_.Groups[1].Value })
         $fazla = @($fmAlanlar | Where-Object { $bilinen -notcontains $_ })
         if ($fazla.Count -gt 0) { $fmRet = "sablon disi alan: $($fazla -join ', ')" }
@@ -1194,7 +1195,8 @@ kullanici onayiyla ``40-knowledge/`` altina tasindiginda kanonik olur.
         # TASINAN tek sey satirlar ve frontmatter'in id/created ciftidir -
         # not kimligi ve dogum tarihi asla yeniden uretilmez.
         foreach ($ln in @(Get-Content -LiteralPath $srcIdx -Encoding UTF8 -ErrorAction Stop)) {
-            $ms2 = [regex]::Match($ln, '^\s*-\s*\[\[sources/([a-zA-Z0-9._-]+)\|')
+            # Satirlar '[[slug|' diye yazilir; 'sources/' yalniz eski bicimde var. Zorunluyken her kosu oncekileri siliyordu.
+            $ms2 = [regex]::Match($ln, '^\s*-\s*\[\[(?:sources/)?([a-zA-Z0-9._-]+)\|')
             if ($ms2.Success) { $kaynakSatir[$ms2.Groups[1].Value] = $ln.TrimEnd() }
         }
         try {

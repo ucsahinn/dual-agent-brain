@@ -293,7 +293,9 @@ function Revoke-MerkezOnay {
     param([hashtable]$Paths, [string[]]$Idler, [string]$Neden = 'merkez-iptal')
     $n = 0
     foreach ($id in @($Idler | Where-Object { $_ } | Select-Object -Unique)) {
-        if (Use-BeyinOnay -Paths $Paths -TaskId $id -Kullanan $Neden) { $n++; try { Write-BeyinMakbuz -Paths $Paths -Script 'pano' -Outcome 'ONAY_IPTAL' -Agent 'merkez' -Reason 'merkez' -Note "$id $Neden" } catch { } }
+        # Takim onayi 'baslat <id>' / 'birlestir <id>' biciminde gelir; turu ayri dosyadadir.
+        $tur = ''; $kid = [string]$id; if ($kid -cmatch '^(baslat|birlestir) (.+)$') { $tur = $Matches[1]; $kid = $Matches[2] }
+        if (Use-BeyinOnay -Paths $Paths -TaskId $kid -Kullanan $Neden -Tur $tur) { $n++; try { Write-BeyinMakbuz -Paths $Paths -Script 'pano' -Outcome 'ONAY_IPTAL' -Agent 'merkez' -Reason 'merkez' -Note "$id $Neden" } catch { } }
     }
     return $n
 }
@@ -353,7 +355,7 @@ function Invoke-MerkezEylemAdimlari {
         }
         $hedef = ''; for ($i = 0; $i -lt @($a.Argv).Count; $i++) { if ([string]$a.Argv[$i] -in @('--task', '--run') -and $i + 1 -lt @($a.Argv).Count) { $hedef = [string]$a.Argv[$i + 1] } }
         if ($hedef -and $dusen.ContainsKey($hedef)) { continue }
-        $r.Kuyruk.Add(@{ Argv = @($a.Argv); Gorunur = [bool]$a.Gorunur; OnayId = $(if ($hedef -and $r.Onay -contains $hedef) { $hedef } else { '' }) })
+        $r.Kuyruk.Add(@{ Argv = @($a.Argv); Gorunur = [bool]$a.Gorunur; OnayId = $(if ($hedef) { [string]@($r.Onay | Where-Object { $_ -eq $hedef -or $_ -eq "baslat $hedef" -or $_ -eq "birlestir $hedef" } | Select-Object -First 1)[0] } else { '' }) })
     }
     return $r
 }

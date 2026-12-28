@@ -240,3 +240,22 @@ Describe 'Takim (2026-10-12): isci session-end' {
     }
     Remove-Item -Recurse -Force $tv -ErrorAction SilentlyContinue
 }
+
+Describe 'Tam hedef yolu - kanca teslimi' {
+    It 'ayni adli baska klasore gitmez, alt dizin ve ic worktree korunur' {
+        $tv = New-TakimVault
+        try {
+            $tp = Get-BeyinPaths -Vault $tv
+            $r = Add-BeyinHandoff -Paths $tp -Metin 'TAM-YOL' -Kime codex -FromAgent claude -HedefProje 'D:\A\demo' -GorunumYok
+            foreach ($yer in @('D:\B\demo','D:\A\demo2','D:\A\demo\..\x','')) {
+                @(Get-BeyinHandoffAcik -Paths $tp -Kime codex -KonumProje demo -KonumYol $yer).Count | Should Be 0
+            }
+            foreach ($yer in @('d:/a/DEMO','D:\A\demo\src','D:\A\demo\.claude\worktrees\fix')) {
+                @(Get-BeyinHandoffAcik -Paths $tp -Kime codex -KonumProje demo -KonumYol $yer).Count | Should Be 1
+            }
+            @(Get-BeyinHandoffAcik -Paths $tp -Kime codex).Count | Should Be 1
+        } finally {
+            if ($tv -and (Split-Path $tv -Leaf) -match '^beyin-takim-[a-f0-9]{8}$' -and (Split-Path ([IO.Path]::GetFullPath($tv)) -Parent) -eq $env:TEMP.TrimEnd('\')) { Remove-Item -LiteralPath $tv -Recurse -Force }
+        }
+    }
+}

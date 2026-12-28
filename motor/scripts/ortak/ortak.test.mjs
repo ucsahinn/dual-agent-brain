@@ -8,8 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { fileURLToPath } from 'node:url';
-import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat, portAcikMi, servisHazirla, altAjanMi, servisEskiMi, bagliIstemci } from './ortak.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { siradakiKayit, MESGUL_TAVAN, hedefSec, iletiMetni, temizId, temizKisa, projeDegilMi, guncelseBaslat, portAcikMi, servisHazirla, altAjanMi, servisEskiMi, bagliIstemci, servisKilidi, sunucuHazirMi } from './ortak.mjs';
 
 test('servis sahibi: PID tek basina yetmez, sorgu hatasi ve yeniden kullanilan PID yenilemeye izin vermez', async () => {
   const { servisSahibiMi } = await import('./ortak.mjs');
@@ -546,4 +546,200 @@ test('hedefSec: klasor adindaki ozel karakter hedefi bozmaz', () => {
   const liste = [{ id: 'a', cwd: path.resolve('RDX'), durum: 'idle', guncel: 2 }, { id: 'b', cwd: path.resolve('R&D'), durum: 'idle', guncel: 1 }];
   assert.equal(hedefSec(liste, { toProject: 'RD' })?.id, 'b');
   assert.equal(hedefSec(liste, { from: { project: 'RD' } })?.id, 'b');
+});
+
+// ---------- servis/ac surec testleri: gecici klasor, rastgele port, sahte app-server ----------
+// Sahte "codex app-server": /readyz + ws. Sahibi olen ya da 60 sn gecen surec kendiliginden cikar.
+const SAHTE_CODEX = String.raw`
+const http = require('node:http'), fs = require('node:fs'), { createHash } = require('node:crypto');
+const url = new URL(process.argv[process.argv.indexOf('--listen') + 1]);
+process.stderr.on('error', () => process.exit(0)); setInterval(() => process.stderr.write('.'), 300); setTimeout(() => process.exit(0), 60000);
+const s = http.createServer((req, res) => res.end());
+s.on('upgrade', (req, soket) => {
+  const kabul = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  soket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + kabul + '\r\n\r\n');
+  soket.on('error', () => {});
+  let tampon = Buffer.alloc(0);
+  const yolla = (m) => { const b = Buffer.from(JSON.stringify(m)); const bas = b.length < 126 ? Buffer.from([129, b.length]) : Buffer.from([129, 126, b.length >> 8, b.length & 255]); soket.write(Buffer.concat([bas, b])); };
+  soket.on('data', (parca) => {
+    tampon = Buffer.concat([tampon, parca]);
+    while (tampon.length >= 6) {
+      if ((tampon[0] & 15) === 8) return soket.end();
+      let n = tampon[1] & 127, o = 2;
+      if (n === 126) { if (tampon.length < 8) return; n = tampon.readUInt16BE(2); o = 4; }
+      if (tampon.length < o + 4 + n) return;
+      const maske = tampon.subarray(o, o + 4), veri = Buffer.from(tampon.subarray(o + 4, o + 4 + n)); tampon = tampon.subarray(o + 4 + n);
+      for (let i = 0; i < veri.length; i++) veri[i] ^= maske[i % 4];
+      const m = JSON.parse(veri.toString());
+      if (m.id === undefined) continue;
+      let result = {};
+      if (m.method === 'initialize') result = { userAgent: 'sahte' };
+      if (m.method === 'thread/loaded/list') result = { data: ['t1'] };
+      if (m.method === 'thread/read') result = { thread: { id: 't1', cwd: process.env.SAHTE_CWD, status: { type: 'idle' } } };
+      if (m.method === 'turn/start') { fs.appendFileSync(process.env.SAHTE_KAYIT, m.params.input[0].text.split('\n')[0] + '\n'); result = { turn: { id: 'u1' } }; }
+      yolla({ id: m.id, result });
+    }
+  });
+});
+s.listen(Number(url.port), '127.0.0.1');
+`;
+const bekle = (ms) => new Promise((c) => setTimeout(c, ms));
+const bosPort = () => new Promise((c) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => c(port)); }); });
+async function surecOrtami() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-surec-'));
+  const paket = path.join(dir, 'cli', 'node_modules', '@openai', 'codex');
+  for (const d of [path.join(paket, 'bin'), path.join(dir, 'd'), path.join(dir, 'h'), path.join(dir, 'alpha')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(paket, 'package.json'), JSON.stringify({ version: '1.2.3' }));
+  fs.writeFileSync(path.join(paket, 'bin', 'codex.js'), SAHTE_CODEX);
+  fs.writeFileSync(path.join(dir, 'cli', 'codex.cmd'), '');
+  const port = await bosPort();
+  const env = { ...process.env, BEYIN_ORTAK_DIR: path.join(dir, 'd'), BEYIN_ORTAK_HANDOFF: path.join(dir, 'h'), BEYIN_ORTAK_PORT: String(port),
+    BEYIN_CODEX_CMD: path.join(dir, 'cli', 'codex.cmd'), CODEX_HOME: path.join(dir, 'codex-ev'), SAHTE_CWD: path.join(dir, 'alpha'), SAHTE_KAYIT: path.join(dir, 'turlar.txt') };
+  return { dir, port, env, codexJs: path.join(paket, 'bin', 'codex.js'), sil: () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) };
+}
+function kos(args, env) {
+  const c = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let cikti = ''; for (const a of [c.stdout, c.stderr]) a.on('data', (d) => { cikti += d; });
+  return new Promise((ok) => c.on('close', (kod) => ok({ kod, cikti })));
+}
+const gunluk = (o) => { try { return fs.readFileSync(path.join(o.dir, 'd', 'ortak.log'), 'utf8'); } catch { return ''; } };
+
+test('servis: acilistan once dusen yeni ve hic gosterilmemis is teslim edilir; eski, gosterilmis ve devir edilmez', async () => {
+  const o = await surecOrtami();
+  const once = (dk) => new Date(Date.now() - dk * 60e3).toISOString();
+  const yaz = (id, ek) => kayit(o.dir, id, { to: 'codex', toProject: 'alpha', from: { agent: 'claude' }, question: 'is', ...ek });
+  yaz('20260101T000000-yeni', { ts: once(10) });
+  yaz('20260101T000000-eski', { ts: once(13 * 60) });
+  yaz('20260101T000000-gordu', { ts: once(10) });
+  yaz('20260101T000000-devir', { ts: once(10), kind: 'devir' });
+  fs.mkdirSync(path.join(o.dir, 'handoff-teslim', 'oturum1'), { recursive: true });
+  fs.writeFileSync(path.join(o.dir, 'handoff-teslim', 'oturum1', '20260101T000000-gordu'), '');
+  const servis = spawn(process.execPath, [BETIK, 'servis'], { env: o.env, stdio: 'ignore' });
+  const turlar = () => { try { return fs.readFileSync(o.env.SAHTE_KAYIT, 'utf8').trim().split('\n'); } catch { return []; } };
+  try {
+    for (let i = 0; i < 250 && !turlar().length; i++) await bekle(100);
+    await bekle(1500);
+    assert.equal(turlar().length, 1, gunluk(o));
+    assert.match(turlar()[0], /20260101T000000-yeni/);
+    assert.equal(fs.readFileSync(path.join(o.dir, 'd', 'servis.codex'), 'utf8'), '1.2.3');
+  } finally {
+    const cikti = new Promise((c) => servis.once('exit', c)); servis.kill(); await cikti; await bekle(800); o.sil();
+  }
+});
+
+test('servisKilidi: ayni anda iki servisten yalniz biri alir, birakilinca yeniden alinir', async () => {
+  const ad = 'test-' + process.pid;
+  const iki = await Promise.all([servisKilidi(ad), servisKilidi(ad)]);
+  const alan = iki.filter(Boolean);
+  assert.equal(alan.length, 1);
+  await new Promise((c) => alan[0].close(c));
+  const yeni = await servisKilidi(ad);
+  assert.ok(yeni); yeni.close();
+});
+
+test('servis: acilis aninda dusen devir ve hedefin kancasinin gosterdigi is tur acmaz', async () => {
+  const o = await surecOrtami();
+  const yaz = (id, ek) => kayit(o.dir, id, { to: 'codex', toProject: 'alpha', from: { agent: 'claude' }, question: 'is', ts: new Date().toISOString(), ...ek });
+  yaz('20260101T000000-devir', { kind: 'devir' });
+  const servis = spawn(process.execPath, [BETIK, 'servis'], { env: o.env, stdio: 'ignore' });
+  const turlar = () => { try { return fs.readFileSync(o.env.SAHTE_KAYIT, 'utf8'); } catch { return ''; } };
+  try {
+    for (let i = 0; i < 250 && !(await sunucuHazirMi(o.port, 300)); i++) await bekle(100);
+    fs.mkdirSync(path.join(o.dir, 'handoff-teslim', 't1'), { recursive: true });
+    fs.writeFileSync(path.join(o.dir, 'handoff-teslim', 't1', '20260101T000000-gordu'), '');
+    yaz('20260101T000000-gordu', {});
+    await bekle(1000);
+    yaz('20260101T000000-yeni', {});
+    for (let i = 0; i < 250 && !turlar(); i++) await bekle(100);
+    await bekle(1000);
+    assert.match(turlar(), /-yeni/, gunluk(o));
+    assert.doesNotMatch(turlar(), /-gordu|-devir/);
+    assert.match(gunluk(o), /-gordu: hedefin kancasi gosterdi/);
+  } finally {
+    const cikti = new Promise((c) => servis.once('exit', c)); servis.kill(); await cikti; await bekle(800); o.sil();
+  }
+});
+
+test('hedefSec: ayni klasorde iki pencere varsa bosta olan secilir', () => {
+  const liste = [{ id: 'a', cwd: path.resolve('alpha'), durum: 'active', guncel: 2 }, { id: 'b', cwd: path.resolve('alpha'), durum: 'idle', guncel: 1 }];
+  assert.equal(hedefSec(liste, { toProject: 'alpha' }).id, 'b');
+  assert.equal(hedefSec(liste, { from: { project: 'alpha' } }).id, 'b');
+  assert.equal(hedefSec(liste, { toProjectPath: path.resolve('alpha'), toProject: 'alpha' }).id, 'b');
+  assert.equal(hedefSec([liste[0], { ...liste[1], durum: 'active' }], { toProject: 'alpha' }).id, 'a');
+});
+
+test('worktree oturumu asil proje adiyla bulunur; tam yol kurali addan gucludur', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ortak-wt-'));
+  const wt = path.join(dir, 'alpha', '.claude', 'worktrees', 'wt-7');
+  try {
+    fs.mkdirSync(path.join(dir, 'h'), { recursive: true });
+    const liste = [{ id: 'w', cwd: wt, durum: 'idle', guncel: 1 }];
+    assert.equal(hedefSec(liste, { toProject: 'alpha' })?.id, 'w');
+    assert.equal(hedefSec(liste, { toProject: 'alpha', toProjectPath: path.join(dir, 'baska') }), null);
+    const sonuc = bekleyici(dir, { session_id: 'wt', cwd: wt }, { BEYIN_ORTAK_BEKLE_SN: '10' });
+    await bekle(2500);
+    kayit(dir, '20260101T000000-wtre', { to: 'claude', toProject: 'alpha', kind: 'soru' });
+    assert.equal((await sonuc).kod, 2);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('servisHazirla: gorev basarili gorunup servis acmazsa bir kez dogrudan baslatir; canli servise dokunmaz', async () => {
+  const port = await bosPort();
+  let sunucu, kac = 0;
+  const yedek = () => { kac++; sunucu = http.createServer((_, res) => res.end()).listen(port, '127.0.0.1'); };
+  const ortak = { port, baslat: () => 'gorev', yedek, yedekSure: 300 };
+  try {
+    assert.equal(await servisHazirla({ ...ortak, canli: () => true, sure: 1200 }), false);
+    assert.equal(kac, 0);
+    assert.equal(await servisHazirla({ ...ortak, canli: () => false, sure: 4000 }), true);
+    assert.equal(kac, 1);
+  } finally { sunucu?.closeAllConnections(); sunucu?.close(); }
+});
+
+test('ac: port dolu ama sunucu hazir degilse neden ve kontrol komutu yazilir, gunluge dusulur', async () => {
+  const o = await surecOrtami();
+  const s = http.createServer((_, res) => { res.statusCode = 500; res.end(); });
+  await new Promise((c) => s.listen(o.port, '127.0.0.1', c));
+  try {
+    const r = await kos([BETIK, 'ac', o.env.SAHTE_CWD], o.env);
+    assert.equal(r.kod, 1, r.cikti);
+    assert.match(r.cikti, /readyz/);
+    assert.match(r.cikti, /netstat -ano/);
+    assert.ok(gunluk(o).includes('ac: ' + o.env.SAHTE_CWD), gunluk(o));
+    assert.match(gunluk(o), /ac: basarisiz/);
+  } finally { s.closeAllConnections(); s.close(); o.sil(); }
+});
+
+test('ac: basarili acilis klasor ve sonucuyla gunluge dusulur', async () => {
+  const o = await surecOrtami();
+  fs.writeFileSync(path.join(o.dir, 'd', 'token'), 'sahte');
+  const sunucu = spawn(process.execPath, [o.codexJs, '--listen', `ws://127.0.0.1:${o.port}`], { env: o.env, stdio: ['ignore', 'ignore', 'pipe'] });
+  sunucu.stderr.resume();
+  try {
+    for (let i = 0; i < 100 && !(await portAcikMi(o.port)); i++) await bekle(100);
+    const kod = "import { EventEmitter } from 'node:events'; const m = await import(process.argv[1]); await m.ac(process.argv[2], { baslat: () => { const p = new EventEmitter(); setImmediate(() => p.emit('exit', 0)); return p; } });";
+    const r = await kos(['--input-type=module', '-e', kod, pathToFileURL(BETIK).href, o.env.SAHTE_CWD], o.env);
+    assert.equal(r.kod, 0, r.cikti);
+    assert.ok(gunluk(o).includes('ac: ' + o.env.SAHTE_CWD), gunluk(o));
+    assert.match(gunluk(o), /ac: terminal komutu calisti/);
+  } finally { const cikti = new Promise((c) => sunucu.once('exit', c)); sunucu.kill(); await cikti; o.sil(); }
+});
+
+test('servisEskiMi: codex surumu degistiyse servis eski sayilir', () => {
+  assert.equal(servisEskiMi(Date.now(), [], '1.0.0', '1.1.0'), true);
+  assert.equal(servisEskiMi(Date.now(), [], '1.0.0', '1.0.0'), false);
+  assert.equal(servisEskiMi(Date.now(), [], '', '1.1.0'), false);
+});
+
+test('durum: jeton reddedilirse olasi neden ve yeniden baslatma yolu yazilir', async () => {
+  const o = await surecOrtami();
+  fs.writeFileSync(path.join(o.dir, 'd', 'token'), 'sahte');
+  const s = http.createServer((_, res) => res.end());
+  s.on('upgrade', (_, soket) => soket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n'));
+  await new Promise((c) => s.listen(o.port, '127.0.0.1', c));
+  try {
+    const r = await kos([BETIK, 'durum'], o.env);
+    assert.match(r.cikti, /jeton/);
+    assert.match(r.cikti, /beyin ortak ac/);
+  } finally { s.closeAllConnections(); s.close(); o.sil(); }
 });

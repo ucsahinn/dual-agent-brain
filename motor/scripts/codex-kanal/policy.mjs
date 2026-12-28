@@ -75,7 +75,8 @@ export function channelBudget(usage,limit,model,prices,mode,limits){
  return {billingMode:mode,cost:null,apiEquivalent:false,usedPercent,blocked,reason:mode!=='subscription'?'billing-unknown':usedPercent===null?'rate-limits-unavailable':blocked?'rate-limit':'within-rate-limit'};
 }
 export function detectLimit(error,now=Date.now()){
- if(!error||!['rate_limit_exceeded','usage_limit_reached'].includes(error.code))return null;
+ // Codex TurnError carries codexErrorInfo; the Claude engine passes its result subtype as code.
+ if(!error||!(['usageLimitExceeded','rateLimitExceeded'].includes(error.codexErrorInfo)||['rate_limit_exceeded','usage_limit_reached'].includes(error.code)))return null;
  const dueAt=Number.isFinite(Number(error.resetsAt))&&Number(error.resetsAt)>0?Number(error.resetsAt)*1000:now+5*3600000;
  return {dueAt:Math.max(now,dueAt)};
 }

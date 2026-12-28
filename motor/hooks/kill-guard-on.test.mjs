@@ -294,3 +294,25 @@ test('anlik teslim: tam hedef yolu ayni adli baska projeye gitmez', () => {
     assert.match(ctx(arac(root, 'ozel-1', 'D:\\proje\\R&D').out), /TASMA-0/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('anlik teslim: kendi yazdigi mesaj oturuma donmez, baska oturuma gider', () => {
+  const { root, ids } = aktarimVault(1, 5);
+  try {
+    const f = path.join(root, 'motor', 'scripts', '.state', 'handoff', `${ids[0]}.json`);
+    const h = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ ...h, from: { ...h.from, session: 'yazan-oturum' } }));
+    assert.doesNotMatch(ctx(arac(root, 'yazan-oturum').out), /TASMA-0/);
+    assert.match(ctx(arac(root, 'baska-oturum').out), /TASMA-0/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('anlik teslim: gosterilen yanit kapanir, soru acik kalir', () => {
+  const { root, ids } = aktarimVault(2, 5);
+  try {
+    const yol = (i) => path.join(root, 'motor', 'scripts', '.state', 'handoff', `${ids[i]}.json`);
+    fs.writeFileSync(yol(0), JSON.stringify({ ...JSON.parse(fs.readFileSync(yol(0), 'utf8')), kind: 'yanit' }));
+    assert.match(ctx(arac(root, 'yanit-1').out), /TASMA-0/);
+    assert.equal(JSON.parse(fs.readFileSync(yol(0), 'utf8')).status, 'tamam');
+    assert.equal(JSON.parse(fs.readFileSync(yol(1), 'utf8')).status, 'acik');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

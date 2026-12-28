@@ -57,7 +57,14 @@ function Get-TelafiSonDerle {
     try {
         if ($GorevBilgi -and $GorevBilgi.LastRunTime -gt $son) {
             $lr = $GorevBilgi.LastTaskResult
-            if ($null -ne $lr -and [long]$lr -eq 0) { $son = [datetime]$GorevBilgi.LastRunTime }
+            # Gorev 0 ile biter ama derleme butce/slot/limit yuzunden hic kosmamis olabilir (derleme-atlandi.txt).
+            $atlandiF = Join-Path $Paths.ScrState 'derleme-atlandi.txt'
+            $atlandi = $false
+            if (Test-Path -LiteralPath $atlandiF) {
+                $at = (Get-Item -LiteralPath $atlandiF).LastWriteTime
+                $atlandi = ($at -ge [datetime]$GorevBilgi.LastRunTime -and $at -le ([datetime]$GorevBilgi.LastRunTime).AddHours(1))
+            }
+            if ($null -ne $lr -and [long]$lr -eq 0 -and -not $atlandi) { $son = [datetime]$GorevBilgi.LastRunTime }
         }
     } catch { }
     try { $cf = Get-BeyinDerlemeBasariDosyasi -Paths $Paths; if (Test-Path -LiteralPath $cf) { $t = (Get-Item -LiteralPath $cf).LastWriteTime; if ($t -gt $son) { $son = $t } } } catch { }
@@ -168,11 +175,24 @@ function Enter-TelafiKilit {
     return $false
 }
 
+function Limit-TelafiErteleme($Karar) {
+    # Ertelenen telafi (butce/slot/limit) her oturum acilisinda butun zinciri yeniden kosturmasin: bir saat beklenir.
+    if (-not $Karar.Gerekli) { return $Karar }
+    try {
+        $sonK = Get-Content -LiteralPath $sonF -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+        if ($sonK.PSObject.Properties['ertelendi'] -and ((Get-Date) - (Get-Item -LiteralPath $sonF).LastWriteTime).TotalMinutes -lt 60) {
+            return @{ Gerekli = $false; Neden = 'derleme son bir saat icinde ertelendi (butce/slot/limit)' }
+        }
+    } catch { }
+    return $Karar
+}
+
 # --- Durum toplama (salt okur) ------------------------------------------------
 $gd = Get-TelafiGorevDurum -DurumDosya $DurumDosya
 $sonDerle = Get-TelafiSonDerle -Paths $p -GorevBilgi $gd.Bilgi
 $kilitDolu = ((Read-TelafiKilit -Yol $kilitF).Durum -eq 'canli')
 $karar = Get-TelafiKarar -Simdi $simdi -SonDerle $sonDerle -EsikSaat $EsikSaat -SonrakiDerle $gd.Sonraki -YakinSaat $YakinSaat -GeceKosuyor $gd.GeceKosuyor -KilitDolu $kilitDolu
+$karar = Limit-TelafiErteleme $karar
 $planMetin = @($ZINCIR | ForEach-Object { ($_.Komut + $(if ($_.Arg) { ' ' + ($_.Arg -join ' ') } else { '' })) })
 
 if ($Dagitici -and -not (Test-Path -LiteralPath $Dagitici -PathType Leaf)) {
@@ -194,6 +214,7 @@ if (-not (Enter-TelafiKilit -Yol $kilitF)) { Write-BeyinLog -Vault $Vault -Messa
 $gd = Get-TelafiGorevDurum -DurumDosya $DurumDosya
 $sonDerle = Get-TelafiSonDerle -Paths $p -GorevBilgi $gd.Bilgi
 $karar = Get-TelafiKarar -Simdi (Get-Date) -SonDerle $sonDerle -EsikSaat $EsikSaat -SonrakiDerle $gd.Sonraki -YakinSaat $YakinSaat -GeceKosuyor $gd.GeceKosuyor -KilitDolu $false
+$karar = Limit-TelafiErteleme $karar
 if (-not $karar.Gerekli) {
     Remove-Item -LiteralPath $kilitF -Force -ErrorAction SilentlyContinue
     Write-BeyinLog -Vault $Vault -Message "[telafi] kilitten sonra gerekmedi: $($karar.Neden)"
@@ -201,7 +222,7 @@ if (-not $karar.Gerekli) {
 }
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $sonuclar = New-Object System.Collections.Generic.List[string]
-$derleKod = $null; $kesildi = ''
+$derleKod = $null; $kesildi = ''; $derleAtlandi = $false
 try {
     Write-BeyinLog -Vault $Vault -Message "[telafi] basladi: $($karar.Neden)"
     $zk = if ($ZincirBetik) { $ZincirBetik } else { Join-Path $PSScriptRoot 'zamanli-kos.ps1' }
@@ -216,8 +237,13 @@ try {
         $za = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $zk, '-Vault', $Vault, '-Komut', $z.Komut)
         if ($z.Arg) { $za += @('-Arg') + @($z.Arg) }
         $kod = 1
+        $adimBas = Get-Date
         try { $null = (& powershell.exe @za 2>$null | Out-String); $kod = [int]$LASTEXITCODE } catch { $kod = 1 }
-        if ($z.Komut -eq 'derle') { $derleKod = $kod }
+        if ($z.Komut -eq 'derle') {
+            $derleKod = $kod
+            $atlandiF = Join-Path $p.ScrState 'derleme-atlandi.txt'
+            $derleAtlandi = [bool]($kod -eq 0 -and (Test-Path -LiteralPath $atlandiF) -and (Get-Item -LiteralPath $atlandiF).LastWriteTime -ge $adimBas.AddSeconds(-2))
+        }
         $sonuclar.Add("$($z.Komut)=$kod")
     }
 } finally {
@@ -225,12 +251,18 @@ try {
     # boylece dusen bir derleme sonraki oturum acilisinda yeniden denenir.
     $kayit = [ordered]@{ neden = $karar.Neden; sonuc = @($sonuclar); kesildi = $kesildi }
     $zaman = (Get-Date).ToString('o', $inv)
-    if ($derleKod -eq 0) { $kayit.Insert(0, 'bitti', $zaman) } else { $kayit.Insert(0, 'basarisiz', $zaman) }
+    if ($derleAtlandi) { $kayit.Insert(0, 'ertelendi', $zaman) } elseif ($derleKod -eq 0) { $kayit.Insert(0, 'bitti', $zaman) } else { $kayit.Insert(0, 'basarisiz', $zaman) }
     try { Write-BeyinText -Path $sonF -Text ($kayit | ConvertTo-Json) } catch { }
     Remove-Item -LiteralPath $kilitF -Force -ErrorAction SilentlyContinue
 }
 $ozet = ($sonuclar -join ' ') + $(if ($kesildi) { " (kalan adimlar birakildi: $kesildi)" } else { '' })
 $sure = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+if ($derleAtlandi) {
+    Write-BeyinLog -Vault $Vault -Message "[telafi] derleme kosmadi (butce/slot/limit, $sure sn): $ozet - sonraki oturum acilisinda yeniden denenecek"
+    Write-BeyinMakbuz -Paths $p -Script 'telafi' -Outcome 'TELAFI_ERTELENDI' -DurationMs $sw.ElapsedMilliseconds -Note "$($karar.Neden); $ozet"
+    "TELAFI_ERTELENDI $ozet"
+    exit 0
+}
 if ($derleKod -eq 0) {
     Write-BeyinLog -Vault $Vault -Message "[telafi] bitti ($sure sn): $ozet"
     Write-BeyinMakbuz -Paths $p -Script 'telafi' -Outcome 'TELAFI_OK' -DurationMs $sw.ElapsedMilliseconds -Note "$($karar.Neden); $ozet"

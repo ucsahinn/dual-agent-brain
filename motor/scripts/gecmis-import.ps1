@@ -33,6 +33,7 @@ param(
 if (-not $Dosya) { Write-Output 'Kullanim: gecmis-import.ps1 -Dosya <disa-aktarim> [-Vault] ...'; exit 1 }
 $ErrorActionPreference = 'SilentlyContinue'
 . (Join-Path $Vault 'motor\hooks\lib.ps1')
+. (Join-Path $Vault 'motor\hooks\hafiza-karantina.ps1')
 $p = Get-BeyinPaths -Vault $Vault
 
 if (-not (Test-Path -LiteralPath $Dosya)) {
@@ -229,6 +230,10 @@ New-Item -ItemType Directory -Force -Path $p.Daylogs, $p.ScrState | Out-Null
 $lock = Join-Path $p.ScrState 'daylog.lock'
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $yazilan = 0; $atlanan = 0; $toplamRedaksiyon = 0; $injSayisi = 0; $basarisiz = 0
+$durdu = ''
+# flush.ps1 ile AYNI kapilar: slot -> limit ertelemesi -> butce; kota/kimlik hatasinda dur.
+$slot = Enter-BeyinSlot -Paths $p -MaxSlots 2
+if (-not $slot) { $durdu = 'slot dolu (baska ozetleyici calisiyor)'; $konusmalar.Clear() }
 
 foreach ($k in $konusmalar) {
     # @() bir hashtable'i sarmalar ve Count HER ZAMAN 1 olur; onceki surum
@@ -254,8 +259,24 @@ foreach ($k in $konusmalar) {
     # notr cwd (motor kendi transkriptini uretmesin), --strict-mcp-config ve
     # $OutputEncoding tuzagi hepsi tek yerde cozulmus durumda.
     $prompt = $instr + "`n`n<<<KONUSMA>>>`n" + $pre.Text + "`n<<<KONUSMA SONU>>>`n"
+    $le = Test-BeyinLimitErtele -Paths $p
+    if ($le.Aktif) { $durdu = "model limiti, $($le.Until.ToString('yyyy-MM-dd HH:mm'))'e kadar ertelendi"; break }
+    if (-not (Test-BeyinBudget -Paths $p -MaxPerDay (Get-BeyinFlushBudget))) { $durdu = 'gunluk butce doldu'; break }
     $res = Invoke-BeyinModel -Prompt $prompt -Paths $p -Model 'haiku' -TimeoutSeconds 240
-    if (-not $res.Ok) { $basarisiz++; continue }
+    if (-not $res.Ok) {
+        $basarisiz++
+        $errKisa = Get-BeyinFailDetail -Result $res
+        Write-BeyinLog -Vault $Vault -Message "gecmis-import: $($k.Tarih) ozetlenemedi ($($res.Reason))$errKisa"
+        if (Test-BeyinCompileAltyapi -Detay $errKisa) { Restore-BeyinBudget -Paths $p }
+        if (Test-BeyinMatch -Text $errKisa -Pattern 'KOTA/LIMIT') {
+            $lr = Get-BeyinLimitReset -Text (([string]$res.Err) + ' ' + ([string]$res.Out))
+            $null = Set-BeyinLimitErtele -Paths $p -Until $lr.Until -Kaynak $lr.Kaynak -Backend ([string]$res.Backend) -Ornek $errKisa
+            $durdu = 'model limiti'; break
+        }
+        if (Test-BeyinMatch -Text $errKisa -Pattern '\[KIMLIK\]') { $durdu = 'kimlik gecersiz'; break }
+        continue
+    }
+    Clear-BeyinLimitErtele -Paths $p
     $ozet = ([string]$res.Out).Trim()
 
     # TAM ANKRAJ: 'FLUSH_BOS' kelimesi ozetin ICINDE gecerse (ornek: motorun
@@ -278,7 +299,8 @@ foreach ($k in $konusmalar) {
         Write-BeyinLog -Vault $Vault -Message "gecmis-import: $($k.Tarih) ozeti YAZILMADI - cikti redaksiyonu duştu ($($post.Failed) desen)"
         continue
     }
-    $ozet = $post.Text
+    # Ozetin kendi '### Oturum' / '### Import:' satiri blok sinirini taklit edemesin.
+    $ozet = [regex]::Replace([string]$post.Text, '(?m)^(###\s+(Oturum\s|Import:))', '> $1')
     $toplamRedaksiyon += $post.Redactions
 
     $logFile = Join-Path $p.Daylogs "$($k.Tarih).md"
@@ -291,6 +313,9 @@ foreach ($k in $konusmalar) {
 
     try {
         Invoke-BeyinWithLock -LockPath $lock -TimeoutSeconds 45 -Action {
+            # ARSIVLENMIS TARIH: yeni kucuk dosya kayitli final boyutunun altinda kalir ve hic derlenmezdi; arsivdeki geri alinir.
+            $arsivde = Join-Path $Vault "90-archive\85-daylogs\$tarih.md"
+            if (-not (Test-Path -LiteralPath $logFile) -and (Test-Path -LiteralPath $arsivde)) { Move-Item -LiteralPath $arsivde -Destination $logFile -ErrorAction Stop }
             if (-not (Test-Path -LiteralPath $logFile)) {
                 $fm = @"
 ---
@@ -327,6 +352,9 @@ tags: ["gunluk-log", "makine-uretimi", "import"]
             }
             $blok += "$ozet`n"
             Add-BeyinText -Path $logFile -Text $blok
+            # Motorun yazdigi blogun ozeti: karantina YALNIZ bunu ayri blok sayar (baslik metni taklit edilebilir).
+            # Supheli (injection) import kaydedilmez, onceki blogun guven sinifinda kalir.
+            if (-not $inj.Banner) { Add-BeyinText -Path (Join-Path $p.ScrState 'import-bloklar.txt') -Text ((Get-BeyinImportIzi -Blok $blok) + "`n") }
         }
         $yazilan++
         [IO.File]::AppendAllText($defter, $k.Anahtar + "`r`n")
@@ -363,11 +391,18 @@ $sonucKod = if ($basarisiz -gt 0 -and $yazilan -eq 0) { 'ICE_AKTAR_HEPSI_DUSTU' 
             elseif ($basarisiz -gt 0) { 'ICE_AKTAR_KISMI' }
             elseif ($yazilan -gt 0) { 'ICE_AKTAR_OK' }
             else { 'ICE_AKTAR_ISYOK' }
+if ($slot) { Exit-BeyinSlot -Handle $slot }
+if ($durdu) {
+    $sonucKod = 'ICE_AKTAR_ERTELENDI'
+    "DURDU: $durdu - kalan konusmalar islenmedi, ayni komutu sonra tekrar calistir"
+}
 try {
     Write-BeyinMakbuz -Paths $p -Script 'ice-aktar' -Outcome $sonucKod `
         -DurationMs $sw.ElapsedMilliseconds `
         -Note "bicim=$format, yazilan=$yazilan, basarisiz=$basarisiz, elenen=$($script:elenenKisa), redaksiyon=$toplamRedaksiyon, kalan=$kalan"
 } catch { }
+
+if ($durdu -and $yazilan -eq 0) { exit 3 }
 
 if ($basarisiz -gt 0 -and $yazilan -eq 0) {
     ''

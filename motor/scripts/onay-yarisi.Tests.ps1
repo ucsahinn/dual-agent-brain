@@ -49,3 +49,31 @@ Describe 'merkez: biten ya da yavas acilan is yetim sayilmaz' {
         }
     }
 }
+
+Describe 'merkez: kosan is basarisiz ya da yetim kalinca onayi geri alinir (2026-12-28)' {
+    $agac = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'merkez-gelen.ps1'), [ref]$null, [ref]$null)
+    $fn = $agac.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'KuyrukIlerlet' }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+    function Read-MerkezIs { param($Paths, $Id) return $script:kayit }
+    function Test-MerkezIsCanli($Is) { return $false }
+    function IsSonucu($Is, $J, $Yetim) { }
+    function KuyrukIptal($Neden) { }
+    function Mesaj($m, $r) { }
+    function Start-MerkezKomut { param($Paths, $Argv, [switch]$Gorunur) return @{ Ok = $true; Id = 'is-1'; Neden = '' } }
+    function Revoke-MerkezOnay { param($Paths, $Idler, $Neden) $script:geri += @($Idler); return 1 }
+    foreach ($x in @(
+        @{ Ad = 'basarisiz biten is'; Durum = 'hata'; Beklenen = 'baslat R-1' }
+        @{ Ad = 'yetim kalan is'; Durum = 'calisiyor'; Beklenen = 'baslat R-1' }
+        @{ Ad = 'basarili is'; Durum = 'tamam'; Beklenen = '' }
+    )) {
+        It $x.Ad {
+            $script:geri = @(); $script:aktifIs = $null; $script:kayit = @{ durum = $x.Durum; pid = 1 }
+            $script:kuyruk = New-Object System.Collections.Generic.List[object]
+            $script:kuyruk.Add(@{ Argv = @('takim', 'start'); Gorunur = $false; Oto = $false; OnayId = 'baslat R-1' })
+            KuyrukIlerlet
+            $script:aktifIs.Basladi = (Get-Date).AddSeconds(-90)
+            KuyrukIlerlet
+            ($script:geri -join ',') | Should Be $x.Beklenen
+        }
+    }
+}

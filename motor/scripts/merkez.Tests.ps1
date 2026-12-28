@@ -1194,3 +1194,12 @@ Describe 'merkez 1.6.4: salt okunur kosu suresi son isci bitisinde durur (2026-1
         [int](Get-MerkezKosuOzet (Get-MerkezKosuEtkin $k @{}) $false ($bas.AddHours(6))).Sure | Should Be 600
     }
 }
+
+Describe 'merkez: log cagrilari (2026-12-28)' {
+    It 'her Write-BeyinLog cagrisi -Vault ve -Message ile yapilir (konumsal metin Vault parametresine baglanir)' {
+        $agac = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'merkez.ps1'), [ref]$null, [ref]$null)
+        $cagrilar = @($agac.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Write-BeyinLog' }, $true))
+        $cagrilar.Count | Should BeGreaterThan 0
+        foreach ($c in $cagrilar) { $c.Extent.Text | Should Match '-Vault '; $c.Extent.Text | Should Match '-Message ' }
+    }
+}

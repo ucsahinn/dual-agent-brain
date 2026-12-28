@@ -21,6 +21,24 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.12
+
+- Beyin klasoru disindaki projelerde onceki oturumun "nerede kaldim" notu yeniden metniyle gelir; eskiden yalniz "1 hedefsiz aktarim" yazip kapaniyordu. Sikistirma ya da devam sonrasi oturum kendi notunu harcamaz.
+- Claude'dan Claude'a yazilan mesaj yazan oturuma geri donmez. Arac sirasinda gosterilen yanit kapanir, baska oturuma ikinci kez gitmez.
+- Baglam dolu uyarisi gercek pencereye gore hesaplanir (Codex kaydi, Claude `autoCompactWindow`); Codex oturumlari da artik uyari alir.
+- Kanca yarida iptal edilirse mesaj "teslim edildi" sayilip kaybolmaz.
+- Koruma `kill 1 2` ve `Stop-Process 1,2` komutlarindaki butun surec numaralarina bakar.
+- Kullanici adi olmayan baglanti adreslerindeki parola da maskelenir.
+- Model hata metni dondururse oturum ozeti diye kaydedilmez.
+- Gece derlemesi: buyuyen gunun yalniz yeni kismi modele gider (eskiden butun gun yeniden gidiyordu). Tavana takilan not kaybolmaz, sonraki kosuda yazilir. Model limiti dolunca is durur ve sonra devam eder.
+- `beyin yedek`: yarim kalan eski yedekler birikmez. `beyin gom` ayni anda iki kez kosmaz.
+- Ortak Codex: Codex kapaliyken yazilan son 12 saatin mesajlari acilista teslim edilir, ayni mesaj iki kez gelmez, servis tek kopya calisir. Acilamazsa nedeni ekrana yazilir. Codex guncellenince servis kendini yeniler.
+- Codex isci kanali: kullanim limiti dolunca gorev saklanir ve limit acilinca surer; onay bekleyen isci icin bildirim gelir.
+- `beyin takim`: bir iscisi gecemeyen kosunun raporlari da aktarilir; dusen isin onayi iptal edilir.
+- `yanlis`/`eskimis` isaretledigin not, gece baglanti guncellemesinden sonra da isaretli kalir.
+- `beyin doktor` kurulu kopyalarin eski kaldigini soyler (cozum: `beyin kur`). `beyin guncelle` senin degistirmedigin korumali dosyalari da gunceller.
+- `beyin al` mesgul derleyici yuzunden odenmis ciktiyi atmaz. Kullanici yolu temizligi macOS, Git Bash ve WSL yollarini da tanir.
+
 ## 1.16.11
 
 - Tek kullanimlik onay ayni anda gelen iki komutta iki kez kullanilamaz (oku ve isaretle tek kilit altinda).

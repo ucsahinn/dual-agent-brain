@@ -187,7 +187,8 @@ $onayTur = ''
 if ($komut -eq 'start') { $onayTur = 'baslat' } elseif ($komut -eq 'merge') { $onayTur = 'birlestir' }
 if ($onayTur) {
     if (-not $runId) { Write-Output "HATA: $komut icin --run <runId> gerekir"; exit 2 }
-    if (-not (Get-BeyinOnay -Paths $p -TaskId $runId -Tur $onayTur)) {
+    $onayKaydi = Get-BeyinOnay -Paths $p -TaskId $runId -Tur $onayTur   # motor onayi kendisi tuketir: kaydi cagri oncesi tut
+    if (-not $onayKaydi) {
         Write-Output "HATA: insan onayi yok: '$komut' yapilamaz ($runId). Kullanici sohbete tek satir '$onayTur $runId' yazmali (ya da terminalde: beyin takim $onayTur $runId)."
         Write-BeyinMakbuz -Paths $p -Script 'takim' -Outcome 'ONAY_YOK' -Note "$komut $runId reddedildi"
         exit 5
@@ -220,7 +221,23 @@ if ($metin) { Write-Output $metin }
 if ($kod -eq 0 -and $onayTur) {
     if (Use-BeyinOnay -Paths $p -TaskId $runId -Tur $onayTur -Kullanan 'takim') {
         Write-BeyinMakbuz -Paths $p -Script 'takim' -Outcome 'ONAY_KULLANILDI' -Note "$onayTur $runId -> $komut"
+    } else {
+        # Motor tuketti (kullanan 'team-run ...', ayni nonce): makbuz ve zincir halkasi burada bir kez yazilir.
+        try {
+            $son = Get-Content -LiteralPath (Get-BeyinOnayYolu -Paths $p -Id $runId -Tur $onayTur) -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+            if ([string]$son.kullanildi -and [string]$son.nonce -ceq [string]$onayKaydi.nonce -and ([string]$son.kullanan).StartsWith('team-run ', [StringComparison]::Ordinal)) {
+                Write-BeyinMakbuz -Paths $p -Script 'takim' -Outcome 'ONAY_KULLANILDI' -Note "$onayTur $runId -> $komut (motor)"
+                if (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue) { [void](Add-BeyinZincirKaydi -Vault $p.Vault -Tur 'takim' -Olay 'onay-kullanildi' -Se 'SE2' -Veri @{ id = $runId; tur = $onayTur; kullanan = [string]$son.kullanan }) }
+            }
+        } catch { }
     }
+}
+# --run vermeyen plan: runId'yi motor uretir; stdout JSON'undan alinir, gecmeyen kimlik kullanilmaz.
+if ($kod -eq 0 -and $komut -eq 'plan' -and -not $runId) {
+    try {
+        $uretilen = [string](((@($cikti) | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join "`n") | ConvertFrom-Json).run.runId
+        if ($uretilen -and (Test-BeyinTakimKimlik $uretilen)) { $runId = $uretilen }
+    } catch { }
 }
 $panelNot = ''
 if ($kod -eq 0 -and $komut -eq 'start' -and $panelMod -eq 'on') {
@@ -229,7 +246,8 @@ if ($kod -eq 0 -and $komut -eq 'start' -and $panelMod -eq 'on') {
 }
 
 $mutasyon = @('plan', 'start', 'collect', 'integrate', 'lead-review', 'verify', 'fix', 'merge', 'pause', 'resume', 'abort', 'cleanup')
-if ($kod -eq 0 -and $runId -and -not $stateVar -and $komut -in @('plan','collect')) {
+# collect, bir isci gecemediyse 4 doner: raporlar yine aktarilir, cikis kodu korunur.
+if (($kod -eq 0 -or ($kod -eq 4 -and $komut -eq 'collect')) -and $runId -and -not $stateVar -and $komut -in @('plan','collect')) {
     try {
         $runFile = Join-Path $p.TeamRuns ($runId + '.json')
         if (Test-Path -LiteralPath $runFile) {

@@ -779,6 +779,23 @@ Describe 'Faz B BB3 (2026-10-06): devir blogu' {
         $s1 | Should Be 'tamam'
         $s2 | Should Be 'acik'
     }
+    It 'session-start: devir vault DISINDAKI projede de metniyle gelir; kendi devri gosterilmez ve acik kalir' {
+        $tv = New-KancaVault
+        $tp = Get-BeyinPaths -Vault $tv
+        $dis = Join-Path $TestDrive 'disproje'; New-Item -ItemType Directory -Force -Path $dis | Out-Null
+        $tr = Join-Path $TestDrive 'kendi.jsonl'; [IO.File]::WriteAllText($tr, "{}`n")
+        $d = Add-BeyinDevir -Paths $tp -Ozet "**Devir:** KANCATEST-DEVIR-DIS proje devri metni." -Agent 'claude' -Proje 'disproje' -SessionKey (Get-BeyinKey $tr)
+        try {
+            $kendi = Invoke-KancaIn $tv 'session-start.ps1' @{ session_id = 'kanca-dis-1'; cwd = $dis; hook_event_name = 'SessionStart'; source = 'compact'; transcript_path = $tr }
+            $s1 = [string](Get-BeyinHandoff -Paths $tp -Id $d.Id).status
+            $yeni = Invoke-KancaIn $tv 'session-start.ps1' @{ session_id = 'kanca-dis-2'; cwd = $dis; hook_event_name = 'SessionStart'; source = 'startup'; transcript_path = (Join-Path $TestDrive 'baska.jsonl') }
+            $s2 = [string](Get-BeyinHandoff -Paths $tp -Id $d.Id).status
+        } finally { Remove-Item -LiteralPath $tv -Recurse -Force -ErrorAction SilentlyContinue }
+        ([string]$kendi).Contains('KANCATEST-DEVIR-DIS') | Should Be $false
+        $s1 | Should Be 'acik'
+        $yeni.Contains('KANCATEST-DEVIR-DIS') | Should Be $true
+        $s2 | Should Be 'tamam'
+    }
     It 'session-start: uzun aktarimda bile siradaki adim, elenen yol ve yarim is gosterilir' {
         $sid = "kanca-test-alan-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
         $tv = New-KancaVault

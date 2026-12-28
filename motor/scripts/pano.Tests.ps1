@@ -199,3 +199,12 @@ Describe 'beyin pano insan onayi kapisi (2026-10-06)' {
         $o | Should Match 'etkilesimli terminalde'
     }
 }
+
+Describe 'pano: node ciktisi UTF-8 cozulur (2026-12-28)' {
+    It 'node yalniz Invoke-BeyinNodeUtf8 ile cagrilir (ciplak cagri OEM konsolda Turkce ciktiyi bozar)' {
+        $agac = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'pano.ps1'), [ref]$null, [ref]$null)
+        $komutlar = @($agac.FindAll({ param($n) $n -is [Management.Automation.Language.CommandAst] }, $true))
+        @($komutlar | Where-Object { $_.CommandElements[0].Extent.Text -eq '$nodeExe' }).Count | Should Be 0
+        @($komutlar | Where-Object { $_.GetCommandName() -eq 'Invoke-BeyinNodeUtf8' }).Count | Should BeGreaterThan 0
+    }
+}

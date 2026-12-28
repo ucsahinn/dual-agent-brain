@@ -24,6 +24,8 @@ if (cmd === "fail") { process.stderr.write(JSON.stringify({ ok: false, error: "s
 const g = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
 const state = g("--state");
 const run = g("--run") || "R-SAHTE";
+// 2026-12-28 senaryolari ortam degiskeniyle secilir.
+const mod = process.env.SAHTE_MOD || "";
 if (state) {
   const dir = path.join(path.dirname(state), "team-runs");
   fs.mkdirSync(dir, { recursive: true });
@@ -36,7 +38,24 @@ if (state) {
     fs.writeFileSync(f, JSON.stringify(cur, null, 2));
   }
 }
-process.stdout.write(JSON.stringify({ ok: true, echo: args, pane: process.env.AGENTCHEF_TEAM_PANE || null, optin: process.env.AGENTCHEF_TEAM_MODE || null }) + "\n");
+const govde = { ok: true, echo: args, pane: process.env.AGENTCHEF_TEAM_PANE || null, optin: process.env.AGENTCHEF_TEAM_MODE || null };
+if (mod === "uret" && cmd === "plan") {
+  // Gercek motor: runId'yi kendisi uretir, cok satirli JSON'da run.runId olarak bildirir; stderr uyarisi da olabilir.
+  const f = path.join(path.dirname(state), "team-runs", "R-URETILEN.json");
+  const kayit = { schemaVersion: 1, runId: "R-URETILEN", status: "planned", workers: [{ taskId: "TASK-1", role: "docs_author", status: "planned" }] };
+  fs.writeFileSync(f, JSON.stringify(kayit, null, 2));
+  process.stderr.write("uyari\n");
+  govde.run = kayit;
+  process.stdout.write(JSON.stringify(govde, null, 2) + "\n");
+  process.exit(0);
+}
+if (mod === "tuket" && (cmd === "start" || cmd === "merge")) {
+  const a = path.join(path.dirname(state), "approvals", run + "." + (cmd === "start" ? "baslat" : "birlestir") + ".json");
+  const o = JSON.parse(fs.readFileSync(a, "utf8"));
+  fs.writeFileSync(a, JSON.stringify({ ...o, kullanildi: new Date().toISOString(), kullanan: "team-run " + cmd + " pid=1" }));
+}
+process.stdout.write(JSON.stringify(govde) + "\n");
+if (mod === "gecmedi" && cmd === "collect") { process.exitCode = 4; }
 '@
     [IO.File]::WriteAllText((Join-Path $Kok 'scripts\team-run.mjs'), $js, (New-Object Text.UTF8Encoding $false))
     # Get-BeyinAgentChefKok checkout'u coordination-board.mjs ile tanir; sahte kok onu da tasir.
@@ -49,7 +68,7 @@ function Echo-Json([string]$Out) { return (($Out -split "`n" | Where-Object { $_
 Describe 'beyin takim sarmalayicisi (2026-10-12)' {
     BeforeEach {
         $script:takimSavedEnv = @{}
-        foreach ($name in @('BEYIN_AGENTCHEF_KOK','BEYIN_TAKIM_PANEL','AGENTCHEF_TEAM_PANE','AGENTCHEF_TEAM_MODE')) { $script:takimSavedEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
+        foreach ($name in @('BEYIN_AGENTCHEF_KOK','BEYIN_TAKIM_PANEL','AGENTCHEF_TEAM_PANE','AGENTCHEF_TEAM_MODE','SAHTE_MOD')) { $script:takimSavedEnv[$name] = [Environment]::GetEnvironmentVariable($name) }
         $script:kok = Join-Path $TestDrive ('ac-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
         New-SahteTeamRun -Kok $script:kok
         $script:tv = Join-Path $TestDrive ('vault-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
@@ -64,6 +83,7 @@ Describe 'beyin takim sarmalayicisi (2026-10-12)' {
         $env:BEYIN_AGENTCHEF_KOK = $script:kok
         $env:BEYIN_TAKIM_PANEL = 'off'   # testler Windows Terminal sekmesi ACMAZ
         $env:AGENTCHEF_TEAM_PANE = $null
+        $env:SAHTE_MOD = $null
     }
     AfterEach { foreach ($name in $script:takimSavedEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $script:takimSavedEnv[$name]) } }
 
@@ -159,6 +179,44 @@ Describe 'beyin takim sarmalayicisi (2026-10-12)' {
         $mk = @(Read-BeyinMakbuz -Paths $tp -Gun 1 | Where-Object { $_.script -eq 'takim' })
         @($mk | Where-Object { $_.outcome -eq 'ONAY_YOK' }).Count | Should Be 3   # start x2 + merge x1
         @($mk | Where-Object { $_.outcome -eq 'ONAY_KULLANILDI' }).Count | Should Be 2
+    }
+
+    It 'collect exit 4 (isci gecemedi) iken raporlar yine aktarilir, cikis kodu 4 kalir' {
+        $tp = Get-BeyinPaths -Vault $script:tv
+        $null = Invoke-Takim $script:tv @('plan', '--run', 'R-8')
+        $depo = Join-Path $TestDrive ('depo-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+        New-Item -ItemType Directory -Force -Path $depo, (Join-Path $tp.TeamRuns 'R-8\reports') | Out-Null
+        [IO.File]::WriteAllText((Join-Path $tp.TeamRuns 'R-8\reports\r1.md'), 'isci raporu')
+        $f = Join-Path $tp.TeamRuns 'R-8.json'
+        $k = Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json
+        $k | Add-Member -NotePropertyName repo -NotePropertyValue $depo -Force
+        $k.workers[0] | Add-Member -NotePropertyName reportId -NotePropertyValue 'r1.md' -Force
+        [IO.File]::WriteAllText($f, ($k | ConvertTo-Json -Depth 8))
+        $env:SAHTE_MOD = 'gecmedi'
+        $null = Invoke-Takim $script:tv @('collect', '--run', 'R-8')
+        $LASTEXITCODE | Should Be 4
+        Test-Path -LiteralPath (Join-Path $tp.TeamRuns 'R-8\reports\r1.md.project-path') | Should Be $true
+    }
+
+    It 'plan --run olmadan: motorun urettigi runId ile kosu notlari acilir' {
+        $tp = Get-BeyinPaths -Vault $script:tv
+        $env:SAHTE_MOD = 'uret'
+        $null = Invoke-Takim $script:tv @('plan')
+        Test-Path -LiteralPath (Join-Path $tp.TeamRuns 'R-URETILEN\plan.md') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $tp.TeamRuns 'R-URETILEN\TASK-1\notes.md') | Should Be $true
+    }
+
+    It 'motorun tukettigi onay da makbuz ve zincir kaydi birakir, bir kez' {
+        $tp = Get-BeyinPaths -Vault $script:tv
+        Copy-Item (Join-Path $vault 'motor\hooks\zincir-gunluk.ps1') (Join-Path $script:tv 'motor\hooks\zincir-gunluk.ps1')
+        $null = Invoke-Takim $script:tv @('plan', '--run', 'R-9')
+        $null = Add-BeyinOnay -Paths $tp -TaskId 'R-9' -Kanal 'sohbet' -Tur 'baslat'
+        $env:SAHTE_MOD = 'tuket'
+        $null = Invoke-Takim $script:tv @('start', '--run', 'R-9')
+        $LASTEXITCODE | Should Be 0
+        @(Read-BeyinMakbuz -Paths $tp -Gun 1 | Where-Object { $_.outcome -eq 'ONAY_KULLANILDI' }).Count | Should Be 1
+        $zincir = @(Get-Content -LiteralPath (Join-Path $tp.ScrState 'zincir\takim.jsonl'))
+        @($zincir | Where-Object { $_ -match 'onay-kullanildi' }).Count | Should Be 1
     }
 
     It 'terminal onay kanali etkilesimsiz kabukta reddedilir (exit 5); kosu yoksa exit 2' {

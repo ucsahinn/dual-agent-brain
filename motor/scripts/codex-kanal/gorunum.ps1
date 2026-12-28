@@ -17,13 +17,13 @@ function Test-KanalHistoryOwner($Record,[string]$Vault='') {
             $process=Get-Process -Id ([int]$number) -ErrorAction SilentlyContinue
             # A live PID without a usable stamp is uncertain: preserve the record.
             $expectedStart = ConvertTo-KanalUtc $stamp
-            if ($process -and (-not $expectedStart -or [math]::Abs(($process.StartTime.ToUniversalTime()-$expectedStart).TotalSeconds) -lt 1)) { return $true }
+            if ($process -and $process.StartTime -and (-not $expectedStart -or [math]::Abs(($process.StartTime.ToUniversalTime()-$expectedStart).TotalSeconds) -lt 1)) { return $true }
         } catch { return $true }
     }
     if ($Record.OwnerSession -match '^(?:agent|process):(\d+):(\d+)$') {
         try {
             $process=Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
-            if ($process -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$Matches[2]) { return $true }
+            if ($process -and $process.StartTime -and $process.StartTime.ToUniversalTime().Ticks -eq [long]$Matches[2]) { return $true }
         } catch { return $true }
     } elseif ($Vault -and $Record.OwnerSession -and (Get-Command Get-BeyinSessionState -ErrorAction SilentlyContinue)) {
         try {
@@ -31,7 +31,7 @@ function Test-KanalHistoryOwner($Record,[string]$Vault='') {
             if ($session.pid -and $session.start) {
                 $process=Get-Process -Id ([int]$session.pid) -ErrorAction SilentlyContinue
                 $began=[datetimeoffset]::FromUnixTimeSeconds([long]$session.start).UtcDateTime
-                if ($process -and $process.StartTime.ToUniversalTime() -le $began.AddSeconds(5)) { return $true }
+                if ($process -and $process.StartTime -and $process.StartTime.ToUniversalTime() -le $began.AddSeconds(5)) { return $true }
             }
         } catch { return $true }
     }

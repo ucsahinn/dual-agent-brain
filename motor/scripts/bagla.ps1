@@ -113,6 +113,25 @@ $ListeTavan       = 40   # konsol raporunda satir satir gosterilen degisiklik ta
 # HICBIR not yazilmaz, kod 4 ile cikilir ve gece gorevi kirmiziya duser.
 $SlotBekleme      = 300
 
+function Update-BaglaGeribildirim {
+    # Yalniz ilgili-notlar bolumu yeniden yazildi: icerik degismedi, yanlis/eskimis isareti dusmemeli.
+    # Satir yazimdan ONCEKI mtime ile eslesiyorsa yeni mtime ile damgalanir; eslesmiyorsa (gercek guncelleme) dokunulmaz.
+    param([hashtable]$Paths, [string]$Ad, [string]$NotYolu, [long]$EskiTik)
+    $dat = Join-Path $Paths.ScrState 'not-geribildirim.dat'
+    if (-not (Test-Path -LiteralPath $dat)) { return }
+    try {
+        $yeniTik = (Get-Item -LiteralPath $NotYolu -ErrorAction Stop).LastWriteTimeUtc.Ticks
+        Invoke-BeyinWithLock -LockPath (Join-Path $Paths.ScrState 'geribildirim.lock') -TimeoutSeconds 10 -Action {
+            $degisti = $false
+            $yeni = @(foreach ($s in [IO.File]::ReadAllLines($dat)) {
+                $par = $s.Split([char]9)
+                if ($par.Count -ge 3 -and $par[0] -eq $Ad.ToLowerInvariant() -and $par[2] -eq "$EskiTik") { $par[2] = "$yeniTik"; $degisti = $true; $par -join [char]9 } else { $s }
+            })
+            if ($degisti) { Write-BeyinText -Path $dat -Text ($yeni -join "`n") }
+        }
+    } catch { Write-BeyinLog -Vault $Paths.Vault -Message "bagla: geri bildirim damgasi yenilenemedi ($Ad)" }
+}
+
 function Get-BaglaGuvenliMesaj([string]$M) {
     # Istisna mesaji MUTLAK YOL tasiyabilir. Makbuz ve engine.log git'e girebilir;
     # icinde kullanici adi BULUNMAMALI (denetle.ps1 ile ayni kural).
@@ -746,11 +765,13 @@ try {
                     $pl.Durum = [string]$y2.Durum
                     $pl.Govde = [string]$y2.Govde
                     $pl.Oran = [double]$y2.Oran
+                    $eskiTik = [long](Get-Item -LiteralPath ([string]$pl.Path)).LastWriteTimeUtc.Ticks
                     $w = Write-BeyinKavramNotu -Paths $p -Name ($pl.Slug + '.md') -Title $pl.Baslik `
                         -Body $pl.Govde -SourceRefs @('engine:bagla.ps1') -Guncelle -GuvenKoru -EnAzOran ([double]$pl.Oran)
                     $pl.Once = [long]$w.Before
                     $pl.Sonra = [long]$w.After
                     if ($w.Ok) {
+                        Update-BaglaGeribildirim -Paths $p -Ad ($pl.Slug + '.md') -NotYolu $w.Path -EskiTik $eskiTik
                         $yazilan.Add($pl)
                         $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $w.Path); b = [long]$w.Before; a = [long]$w.After })
                     } else {

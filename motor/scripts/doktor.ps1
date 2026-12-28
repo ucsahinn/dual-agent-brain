@@ -211,6 +211,18 @@ Add-Row 'ozetleyici (claude/codex)' ([bool]$arkaUc) `
       else { "HICBIRI YOK - hicbir ozet uretilemez; su an $kuyrukSay is kuyrukta bekliyor" }) `
     'Motor iki ajanin oturumunu okur ve claude -p YA DA codex exec ile ozetler. Ikisi de yoksa kancalar calisir, kuyruk buyur, gunluk log YAZILMAZ. Cozum: Claude Code CLI ya da Codex CLI kur.'
 
+# Git ile guncellenen kaynak vault'ta surum damgasi kurulu kopyalari kanitlamaz.
+try {
+    $kurDizin = Join-Path $Vault 'kurulum'
+    . (Join-Path $kurDizin 'kurulu-kopyalar.ps1')
+    $eskiKopyalar = @(Get-BeyinKopyaFarki $kurDizin $env:USERPROFILE)
+    Add-Row 'kanca ve dagitici kopyalari' ($eskiKopyalar.Count -eq 0) `
+        $(if ($eskiKopyalar.Count) { 'eksik veya farkli: ' + ($eskiKopyalar -join ', ') } else { 'kurulu dosyalar kaynakla ayni' }) `
+        'Kurulu kopyalari yenile: beyin kur'
+} catch {
+    Add-Row 'kanca ve dagitici kopyalari' $false 'kurulum kaynagi okunamadi' 'Kurulum paketini kontrol et.' 'OLCULEMEDI'
+}
+
 # OZETLEYICI BAYRAK SONDASI (2026-10-06): model CAGIRMADAN, butce harcamadan.
 # 'claude -p' Invoke-BeyinClaude'un AYNI bayraklariyla bos stdin'le calisir: CLI
 # bayraklari dogrular, 'Input must be provided' der, API'ye gitmez. Beklenen tek

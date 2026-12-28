@@ -3466,7 +3466,8 @@ function ConvertFrom-BeyinClaudeJson {
     #   Usage  = @{ In; Out; Cw; Cr } (input / output / cache-creation / cache-read jetonu) ya da $null.
     # Tek nesne ve olay dizisi ([{type:system},...,{type:result}]) bicimleri desteklenir. Asla firlatmaz.
     param([string]$Text)
-    $r = @{ Ok = $false; Result = $null; Usage = $null }
+    #   Hata   = CLI yaniti is_error ile isaretledi (kota, giris): metin ozet DEGIL, hata iletisidir.
+    $r = @{ Ok = $false; Result = $null; Usage = $null; Hata = $false }
     try {
         if ([string]::IsNullOrWhiteSpace($Text)) { return $r }
         $o = ConvertFrom-Json -InputObject $Text -ErrorAction Stop
@@ -3474,6 +3475,7 @@ function ConvertFrom-BeyinClaudeJson {
         foreach ($x in @($o)) { if ($x -and [string]$x.type -eq 'result') { $oge = $x } }
         if (-not $oge) { return $r }
         if ($oge.result -is [string]) { $r.Result = [string]$oge.result }
+        $r.Hata = ($oge.is_error -eq $true)
         $u = $oge.usage
         if ($u) {
             $r.Usage = @{ In = [int64]$u.input_tokens; Out = [int64]$u.output_tokens; Cw = [int64]$u.cache_creation_input_tokens; Cr = [int64]$u.cache_read_input_tokens }
@@ -3689,6 +3691,8 @@ function Invoke-BeyinClaude {
             $pj = ConvertFrom-BeyinClaudeJson -Text $out
             if ($null -ne $pj.Result) { $out = [string]$pj.Result }
             $usage = $pj.Usage
+            # Belgeye gore API hatasi 'success' alt turu ve 0 koduyla da gelebilir; hata metni nota ozet diye yazilmasin.
+            if ($pj.Hata -and $code -eq 0) { $code = 1 }
         }
         if ($code -ne 0) {
             return @{ Ok = $false; Out = $out; Err = $err; ExitCode = $code; Reason = 'cikis-kodu'; Usage = $usage }

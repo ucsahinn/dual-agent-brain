@@ -147,7 +147,7 @@ Describe 'beyin dagiticisi verilen -Vault degerini kullanir' {
 
 Describe 'kill guard yardimcilari kurulur (1.10.7)' {
     It 'kur.ps1 prompt-counter-native.mjs ve gizli-desenler.json dosyalarini kill-guard-on.mjs yanina kopyalar' {
-        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'kur.ps1'))
+        $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'kurulu-kopyalar.ps1'))
         $src.Contains("K = '..\motor\hooks\prompt-counter-native.mjs'; H = (Join-Path `$beyinKok 'prompt-counter-native.mjs')") | Should Be $true
         $src.Contains("K = '..\motor\hooks\gizli-desenler.json'; H = (Join-Path `$beyinKok 'gizli-desenler.json')") | Should Be $true
     }

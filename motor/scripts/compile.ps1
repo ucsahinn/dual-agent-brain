@@ -110,6 +110,10 @@ function Stop-Compile {
     param([string]$Code, [string]$Log)
     if ($Log) { Write-BeyinLog -Vault $Vault -Message $Log }
     Write-CompileMakbuz $Code
+    # KOSMADI (butce/slot/limit): cikis kodu 0 kalir (gece gorevi ariza degildir) ama telafi basari saymasin diye iz birakilir.
+    if (@('COMPILE_SLOT_YOK', 'COMPILE_ERTELENDI', 'COMPILE_BUTCE') -contains $Code) {
+        try { Write-BeyinText -Path (Join-Path $p.ScrState 'derleme-atlandi.txt') -Text "$((Get-Date).ToString('o', [Globalization.CultureInfo]::InvariantCulture)) $Code" } catch { }
+    }
     Write-Output $Code
     if ($Code -like 'COMPILE_HATA*') { exit 1 }
     exit 0
@@ -497,6 +501,33 @@ function Find-CompileYakinKopya {
     if ($enCos -ge $Esik) { return $enIyi }
     return ''
 }
+function Limit-CompileMetin {
+    # Metni tavana satir/cumle sinirindan keser; ' [...]' isareti TAVANIN ICINDEDIR.
+    param([string]$Metin, [int]$Tavan)
+    $m = ([string]$Metin).Trim()
+    if ($m.Length -le $Tavan) { return $m }
+    $hedefUz = $Tavan - 6
+    $kes = $m.Substring(0, $hedefUz)
+    $esik = [int]($hedefUz * 0.6)
+    $son = $kes.LastIndexOf("`n")
+    if ($son -lt $esik) { $son = $kes.LastIndexOf('. ') }
+    if ($son -gt $esik) { $kes = $kes.Substring(0, $son) }
+    return ($kes.TrimEnd() + ' [...]')
+}
+
+function Get-CompileGunKuyrugu {
+    # 'final' gun buyuduyse yalniz sonradan eklenen bloklar. $null = gun BUTUN gonderilir:
+    # boyut bilinmiyor, dosya kisalmis ya da kayitli bayt bir blok siniri degil.
+    param([string]$Yol, [long]$Bayt)
+    if ($Bayt -le 0) { return $null }
+    try { $b = [IO.File]::ReadAllBytes($Yol) } catch { return $null }
+    if ($b.Length -le $Bayt) { return $null }
+    $kuyruk = [Text.Encoding]::UTF8.GetString($b, [int]$Bayt, [int]($b.Length - $Bayt))
+    if ($b[[int]$Bayt - 1] -ne 10 -and $kuyruk -cnotmatch '^\r?\n') { return $null }
+    if ($kuyruk -cnotmatch '^\s*### (Oturum\s|Import:)') { return $null }
+    return $kuyruk.TrimStart()
+}
+
 function Invoke-CompileCiktiUygula {
     # Model ciktisini AYRISTIR ve UYGULA. compile.ps1'in kalbi.
     # Donus: @{ Written; Updated; Skipped; Rejected }
@@ -509,8 +540,12 @@ function Invoke-CompileCiktiUygula {
         [string[]]$DaylogNames = @(),
         [string]$Today,
         [int]$MaxNewConcepts = 5,
-        [int]$MaxUpdates = 5
+        [int]$MaxUpdates = 5,
+        # Ayni gunlerin onceki (yarim kalan) kosusunda zaten yazilmis slug'lar.
+        [string[]]$KabulEdilmis = @()
     )
+    $ertelenen  = 0
+    $tavanaTakilan = New-Object System.Collections.Generic.List[string]
     $written    = New-Object System.Collections.Generic.List[object]
     $updated    = New-Object System.Collections.Generic.List[object]
     $skipped    = New-Object System.Collections.Generic.List[string]
@@ -605,6 +640,9 @@ function Invoke-CompileCiktiUygula {
             # Bastaki '# Baslik' satiri atilir: notun zaten bir H1'i var, ikincisi
             # '## Guncelleme' bolumunun ICINE dusup baslik hiyerarsisini bozardi.
             $malzeme = [regex]::Replace($icerik, '\A#\s+[^\r\n]*\r?\n+', '')
+            # Tam bir not govdesidir: tek GUNCELLE'den genis tavan.
+            if ($malzeme.Trim().Length -gt 4000) { Write-BeyinLog -Vault $Vault -Message "compile: FILE blogu tavanda kirpildi ($name)" }
+            $malzeme = Limit-CompileMetin -Metin $malzeme -Tavan 4000
             $bekleyen.Add([pscustomobject]@{ Name = $varOlan; Material = $malzeme; Ozet = $ozet; Kaynak = "FILE ($name)" })
             continue
         }
@@ -614,6 +652,7 @@ function Invoke-CompileCiktiUygula {
             # bloklardan cikacak GUNCELLEMELERI engellememeli.
             Write-BeyinLog -Vault $Vault -Message "compile: yeni kavram tavani ($MaxNewConcepts) doldu, atlandi: $name"
             $reddedilen.Add($name)
+            $ertelenen++; $tavanaTakilan.Add([string]$name)
             continue
         }
 
@@ -650,6 +689,8 @@ function Invoke-CompileCiktiUygula {
         }
         $ad  = ConvertTo-BeyinKavramAdi -Name (Split-Path -Leaf (($m.Groups['name'].Value).Trim()))
         $mal = ($m.Groups['body'].Value).Trim()
+        # Tavan KAYNAK BLOK basinadir; birlesim asagida daha genis tavanla yazilir.
+        if ($mal.Length -gt 1500) { Write-BeyinLog -Vault $Vault -Message "compile: guncelleme malzemesi tavanda kirpildi ($ad)"; $mal = Limit-CompileMetin -Metin $mal -Tavan 1500 }
         $bekleyen.Add([pscustomobject]@{ Name = $ad; Material = $mal; Ozet = ''; Kaynak = 'GUNCELLE' })
     }
 
@@ -682,16 +723,19 @@ function Invoke-CompileCiktiUygula {
     # ---- Guncellemeleri uygula ----------------------------------------------
     foreach ($bk in $birlesikSira) {
         $g = $birlesik[$bk]
+        if (@($KabulEdilmis) -ccontains $bk) { $skipped.Add([string]$g.Name); continue }
         if ($updated.Count -ge $MaxUpdates) {
             Write-BeyinLog -Vault $Vault -Message "compile: guncelleme tavani ($MaxUpdates) doldu, atlandi: $($g.Name)"
             $reddedilen.Add([string]$g.Name)
+            $ertelenen++; $tavanaTakilan.Add([string]$g.Name)
             continue
         }
         $mal = Repair-CompileLinkler -Text ([string]$g.Material) -ExistingNames $mevcutAd
         $u = Update-CompileKavramNotu -Paths $Paths -ConceptDir $ConceptDir -Name ([string]$g.Name) `
                  -Material $mal -Today $Today -DaylogDays $gunListesi -KaynakIz ([string]$script:CompileKaynakIz) -SlugSet $slugSet `
-                 -SourceRefs $refDizi -Ozet ([string]$g.Ozet)
+                 -SourceRefs $refDizi -Ozet ([string]$g.Ozet) -MaxKarakter 8000
 
+        if ($u.Kod -eq 'HEDEF_YOK') { $ertelenen++ }
         if ($u.Ok) {
             if ($u.Kirpildi) {
                 Write-BeyinLog -Vault $Vault -Message "compile: guncelleme malzemesi tavanda kirpildi ($($u.Name))"
@@ -746,7 +790,7 @@ function Invoke-CompileCiktiUygula {
         Updated  = @($updated.ToArray())
         Skipped  = @($skipped.ToArray())
         Rejected = @($reddedilen.ToArray())
-        YazimHatasi = $yazimHatasi
+        Ertelenen = $ertelenen; TavanaTakilan = @($tavanaTakilan.ToArray()); YazimHatasi = $yazimHatasi
     }
 }
 
@@ -799,6 +843,21 @@ if ($logs.Count -eq 0) { Stop-Compile -Code 'COMPILE_BOS' -Log 'compile: derlene
 # KRONOLOJIK: -Last degil -First.
 # Eski surum en YENI gunleri aliyordu; eski bir gun bir kez atlanirsa arkasi
 # hic sira almiyordu.
+# YARIM KALAN SONUC (tavan / HEDEF_YOK): yeniden deneme YALNIZ ayni gunlerle kosar ve onceki kosuda
+# yazilanlari atlar; araya yeni gun girerse kabul edilen bloklar ikinci kez yazilirdi.
+$kabulF = Join-Path $p.ScrState 'compile-kabul.json'
+$kabulSlug = @(); $kabulBekleyen = $false; $bekleyenSlug = @()
+if (Test-Path -LiteralPath $kabulF) {
+    $tutulan = @()
+    try {
+        $kj = Get-Content -LiteralPath $kabulF -Raw -Encoding UTF8 | ConvertFrom-Json
+        $gunAdlari = @($kj.gunler.PSObject.Properties | ForEach-Object { $_.Name })
+        $tutulan = @($logs | Where-Object { $gunAdlari -contains $_.Name -and [long]$kj.gunler.($_.Name) -eq [long]$_.Length })
+        if ($tutulan.Count -and $tutulan.Count -eq $gunAdlari.Count) { $logs = $tutulan; $kabulBekleyen = $true; $kabulSlug = @($kj.sluglar | Where-Object { $_ }); $bekleyenSlug = @($kj.bekleyen | Where-Object { $_ }) }
+        else { $tutulan = @() }
+    } catch { $tutulan = @() }
+    if (-not $tutulan.Count) { Remove-Item -LiteralPath $kabulF -Force -ErrorAction SilentlyContinue }
+}
 $logs = @($logs | Select-Object -First $MaxDays)
 
 # ----------------------------------------------------------------------------
@@ -861,6 +920,7 @@ function Complete-CompileGunleri {
     foreach ($k in $script:CompileAralik.Keys) { if ($tamam -notcontains $k) { $yeni[$k] = $script:CompileAralik[$k] } }
     foreach ($k in $script:CompileAralikIlerle.Keys) { $yeni[$k] = $script:CompileAralikIlerle[$k] }
     # Sayac yalniz ilerleme diske YAZILDIKTAN sonra sifirlanir; yoksa ayni aralik tavansiz yinelenirdi.
+    Remove-Item -LiteralPath (Join-Path $p.ScrState 'compile-kabul.json') -Force -ErrorAction SilentlyContinue
     try {
         Write-BeyinText -Path $script:CompileAralikDosya -Text ($yeni | ConvertTo-Json -Compress -Depth 3)
         if ($script:CompileAralikIlerle.Count) { Reset-BeyinCompileAttempt -Paths $p -Names @($script:CompileAralikIlerle.Keys) }
@@ -869,6 +929,7 @@ function Complete-CompileGunleri {
 $korpusaGiren = New-Object System.Collections.Generic.List[object]
 $sigmayan = New-Object System.Collections.Generic.List[string]
 $script:CompileOkunanBoy = @{}
+$gunDetay = Get-BeyinSeenDetail -Paths $p
 foreach ($l in $logs) {
     try { $script:CompileOkunanBoy[$l.Name] = [long](Get-Item -LiteralPath $l.FullName -ErrorAction Stop).Length } catch { }
     # G12: guven: dusuk bloklar kalici hafizaya TERFI ETMEZ; karantinaya (trust: unreviewed) gider, korpustan cikar.
@@ -876,6 +937,12 @@ foreach ($l in $logs) {
     try { $gunMetni = Get-Content -LiteralPath $l.FullName -Raw -Encoding UTF8 -ErrorAction Stop } catch {
         Write-BeyinLog -Vault $Vault -Message "compile: $($l.BaseName) okunamadi, bu derlemeye girmedi: $($_.Exception.Message)"
         continue
+    }
+    # Derlenmis gun buyuduyse yalniz eklenen kisim gider (olculdu: 2.4 KB icin 170 KB iki aralikta yeniden gitti).
+    $gd = $gunDetay[$l.Name]
+    if ($gd -and $gd.State -eq 'final') {
+        $kuyruk = Get-CompileGunKuyrugu -Yol $l.FullName -Bayt $gd.Bayt
+        if ($null -ne $kuyruk) { $gunMetni = $kuyruk }
     }
     if (Get-Command Move-BeyinGuvensizBloklarKarantina -ErrorAction SilentlyContinue) {
         try {
@@ -1133,6 +1200,8 @@ $corpus
     # Model acikca "kayda deger sey yok" dedi -> gunleri isaretle (gercek basari)
     # (tek basina satir olarak herhangi bir yerde: kucuk bir onsoz butce yakmasin)
     if ($bicimSayi -eq 0 -and $out -cmatch '(?m)^\s*COMPILE_BOS\s*$') {
+        # Onceki kosudan yazilamamis blok bekliyorken 'yeni bir sey yok' o blogu dusurmez (deneme tavani sinirlar).
+        if ($kabulBekleyen) { Stop-Compile -Code 'COMPILE_BOS' -Log 'compile: model bos dondu ama onceki kosudan yazilamayan blok var, gunler isaretlenMEDI' }
         Complete-CompileGunleri -Gunler @($logs)
         Stop-Compile -Code 'COMPILE_BOS' -Log 'compile: model kayda deger yeni kavram ya da guncelleme bulamadi'
     }
@@ -1153,7 +1222,7 @@ $corpus
     $uygula = Invoke-CompileCiktiUygula -Out $out -Paths $p -Vault $Vault -ConceptDir $conceptDir `
                   -ExistingNames $existingNames `
                   -DaylogNames @($logs | Select-Object -ExpandProperty BaseName) `
-                  -Today $today -MaxNewConcepts $MaxNewConcepts -MaxUpdates $MaxUpdates
+                  -Today $today -MaxNewConcepts $MaxNewConcepts -MaxUpdates $MaxUpdates -KabulEdilmis $kabulSlug
     $written    = @($uygula.Written)
     $updated    = @($uygula.Updated)
     $skipped    = @($uygula.Skipped)
@@ -1337,7 +1406,22 @@ Her derleme calismasi buraya bir blok ekler. Denetim izidir.
     # kavram notuna GIRMEDEN kapaniyordu; bu betigin kendi doktrinine aykiri.
     # 'korundu' SAYILIR: idempotent bir atlama gercekten 'yeni bir sey yok'
     # demektir, o gun islenmistir.
-    if ([int]$uygula.YazimHatasi -gt 0) {
+    # Tavana takilan adlar yazilana kadar bekler: model yerine BASKA bir not uretirse de gun kapanmaz.
+    # (Var olmayan hedef beklenmez: o ad hicbir zaman yazilamaz.)
+    $yazilanSlug = @($written + $updated | ForEach-Object { ConvertTo-CompileNormSlug -Name ([string]$_.Name) })
+    $bekleyenSlug = @(@($bekleyenSlug) + @($uygula.TavanaTakilan | ForEach-Object { ConvertTo-CompileNormSlug -Name ([string]$_) }) | Where-Object { $_ -and $yazilanSlug -cnotcontains $_ } | Select-Object -Unique)
+    if ([int]$uygula.Ertelenen -gt 0 -or $bekleyenSlug.Count -gt 0) {
+        $gunBoy = @{}; foreach ($l in @($logs)) { $gunBoy[$l.Name] = [long]$script:CompileOkunanBoy[$l.Name] }
+        $slugYeni = @(@($kabulSlug) + $yazilanSlug | Where-Object { $_ } | Select-Object -Unique)
+        try { Write-BeyinText -Path $kabulF -Text (@{ gunler = $gunBoy; sluglar = $slugYeni; bekleyen = $bekleyenSlug } | ConvertTo-Json -Compress -Depth 3) } catch { }
+    }
+    if ($kabulBekleyen -and [int]$uygula.Ertelenen -eq 0 -and [int]$uygula.YazimHatasi -eq 0 -and ($bekleyenSlug.Count -gt 0 -or ($written.Count -eq 0 -and $updated.Count -eq 0))) {
+        # Model yalniz zaten yazilanlari yineledi; bekleyen blok hala hicbir yere girmedi.
+        Write-BeyinLog -Vault $Vault -Message 'compile: bekleyen blok bu kosuda da gelmedi, gunler isaretlenMEDI - yeniden denenir'
+    } elseif ([int]$uygula.Ertelenen -gt 0 -and [int]$uygula.YazimHatasi -eq 0) {
+        # Tavana ya da var olmayan hedefe takilan blok varken gun kapanirsa o malzeme kaybolur.
+        Write-BeyinLog -Vault $Vault -Message "compile: $($uygula.Ertelenen) blok tavan/hedef nedeniyle yazilamadi, gunler isaretlenMEDI - yeniden denenir"
+    } elseif ([int]$uygula.YazimHatasi -gt 0) {
         # Kilitli/okunamayan not: malzeme hicbir yere girmedi. Yazilabilenler iz ile taninir, yinelenmez;
         # yeniden deneme Add-BeyinCompileAttempt tavaniyla sinirlidir.
         Write-BeyinLog -Vault $Vault -Message "compile: $($uygula.YazimHatasi) not yazilamadi ya da kesik, gunler isaretlenMEDI - yeniden denenir"

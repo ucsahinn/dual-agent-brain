@@ -317,13 +317,17 @@ function KuyrukIlerlet {
         }
         if (-not $bitti -and -not $yetim) { return }
         IsSonucu $script:aktifIs $j $yetim
-        if ($yetim -or ($j -and [string]$j.durum -ne 'tamam')) { KuyrukIptal 'önceki adım bitmedi' }
+        if ($yetim -or ($j -and [string]$j.durum -ne 'tamam')) {
+            KuyrukIptal 'önceki adım bitmedi'
+            # Kosan isin kendisi de dustu: onun kullanilmamis onayi 7 gun acik kalmaz (tuketilmisse no-op).
+            if ($script:aktifIs.OnayId) { $null = Revoke-MerkezOnay -Paths $p -Idler @([string]$script:aktifIs.OnayId) }
+        }
         $script:aktifIs = $null
     }
     if (-not $script:kuyruk.Count) { return }
     $k = $script:kuyruk[0]; $script:kuyruk.RemoveAt(0)
     $r = Start-MerkezKomut -Paths $p -Argv $k.Argv -Gorunur:([bool]$k.Gorunur)
-    if ($r.Ok) { $script:aktifIs = @{ Id = $r.Id; Argv = $k.Argv; Basladi = Get-Date; Gorunur = $k.Gorunur; Oto = $k.Oto }; $script:sonIsOku = [datetime]::MinValue }
+    if ($r.Ok) { $script:aktifIs = @{ Id = $r.Id; Argv = $k.Argv; Basladi = Get-Date; Gorunur = $k.Gorunur; Oto = $k.Oto; OnayId = [string]$k.OnayId }; $script:sonIsOku = [datetime]::MinValue }
     else {
         # Baslamayan isin onayi acik kalmaz; ona bagli olabilecek kalan isler de yurumez.
         if (-not $k.Oto) { $script:kuyruk.Insert(0, $k); KuyrukIptal 'başlatılamadı' }

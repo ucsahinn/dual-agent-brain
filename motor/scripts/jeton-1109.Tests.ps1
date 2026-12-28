@@ -30,6 +30,18 @@ Describe 'ConvertFrom-BeyinClaudeJson: usage ayristirma (E19)' {
         (ConvertFrom-BeyinClaudeJson -Text '').Ok | Should Be $false
         (ConvertFrom-BeyinClaudeJson -Text '{"type":"result","result":"x"}').Ok | Should Be $false
     }
+    foreach ($x in @(@{ Hata = $true; Ok = $false }, @{ Hata = $false; Ok = $true })) {
+        It "cikis kodu 0, is_error=$($x.Hata): Invoke-BeyinClaude Ok=$($x.Ok) (hata iletisi ozet sayilmaz)" {
+            $json = '{"type":"result","subtype":"success","is_error":' + ([string]$x.Hata).ToLower() + ',"result":"API metni","usage":{"input_tokens":1,"output_tokens":1}}'
+            [IO.File]::WriteAllText((Join-Path $TestDrive 'yanit.json'), $json)
+            $sahte = Join-Path $TestDrive 'model.cmd'
+            [IO.File]::WriteAllText($sahte, "@more >nul`r`n@type `"%~dp0yanit.json`"`r`n@exit /b 0`r`n")
+            function Get-BeyinClaudeExe { return $sahte }
+            $r = Invoke-BeyinClaude -Prompt 'x' -Paths @{ Vault = (Join-Path $TestDrive 'kasa') } -TimeoutSeconds 30 -OlcJson
+            $r.Ok | Should Be $x.Ok
+            $r.Out | Should Be 'API metni'
+        }
+    }
     It 'Format-BeyinJetonNotu: makbuz/log icin tek satir' {
         $u = @{ In = 1200; Out = 340; Cw = 50; Cr = 7000 }
         (Format-BeyinJetonNotu -Usage $u) | Should Be 'jeton: girdi=1200 cikti=340 onb-oku=7000 onb-yaz=50'

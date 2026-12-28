@@ -91,3 +91,36 @@ Describe 'PS istem yolu 1.10.7' {
         } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+Describe 'devir ve kendi mesaji' {
+    It 'devir genel aktarim sayilmaz' {
+        Test-BeyinHandoffGenel -Kayit ([pscustomobject]@{ kind = 'devir'; toProject = '' }) | Should Be $false
+        Test-BeyinHandoffGenel -Kayit ([pscustomobject]@{ kind = 'soru'; toProject = '' }) | Should Be $true
+    }
+    It 'oturumun kendi yazdigi mesaj kendisine donmez; liste hepsini gosterir' {
+        $v = New-AkVault
+        try {
+            $kp = Get-BeyinPaths -Vault $v
+            $k = Add-BeyinHandoff -Paths $kp -Metin 'kendi mesajim' -Kime 'claude' -Proje 'x' -FromAgent 'claude' -FromSession 'ben' -GorunumYok
+            $k.Ok | Should Be $true
+            @(Get-BeyinHandoffAcik -Paths $kp -Kime 'claude' -OturumKey 'ben').Count | Should Be 0
+            @(Get-BeyinHandoffAcik -Paths $kp -Kime 'claude' -OturumKey 'baska').Count | Should Be 1
+            @(Get-BeyinHandoffAcik -Paths $kp -Kime 'claude').Count | Should Be 1
+        } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    It 'buyuk noktali I terimi bozmaz' {
+        $a = @(Get-BeyinKelimeler ([string][char]0x130 + 'ndeksleme hatasi')) -join ','
+        $a | Should Be (@(Get-BeyinKelimeler 'indeksleme hatasi') -join ',')
+    }
+}
+
+Describe 'baglanti dizesi maskesi' {
+    foreach ($kul in '', 'kullanici') {
+        It "parola maskelenir (kullanici adi: '$kul')" {
+            $gizli = 'Zx9Kq7' + 'Wv3Tn5Rb8'
+            $r = [string](Protect-BeyinSecrets -Text ("redis://${kul}:" + $gizli + '@sunucu.ornek.com:6379/0')).Text
+            $r | Should Not Match $gizli
+            $r | Should Match 'sunucu\.ornek\.com'
+        }
+    }
+}

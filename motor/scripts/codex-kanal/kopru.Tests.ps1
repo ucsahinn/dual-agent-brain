@@ -120,4 +120,38 @@ Describe 'Persistent channel with a fake app-server process' {
             (Close-KanalWorker $ctx $r.Id).Status | Should Be 'closed'
         }finally{try{Close-KanalWorker $ctx $r.Id|Out-Null}catch{}}
     }
+    It 'stops waiting when the host exits before answering' {
+        $ctx=New-KopruFixtureContext 'dead-host'
+        $id='CK-'+[guid]::NewGuid().ToString('N')
+        New-Item -ItemType Directory -Force (Join-Path $ctx.State ($id+'/commands')),(Join-Path $ctx.State ($id+'/responses'))|Out-Null
+        # A short-lived stand-in that exits by itself; nothing reads the command.
+        $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 4' -PassThru
+        Save-KanalRecord $ctx ([pscustomobject]@{Owner='beyin-codex-kanal-v1';Engine='codex';Id=$id;OwnerSession=(Get-KanalOwnerSession);Backend='app-server';Project=[string]$TestDrive;Status='running';Pid=$child.Id;ProcessStart=$child.StartTime.ToUniversalTime().ToString('o')})
+        try{ {Send-KanalBridge $ctx $id 'limitler'}|Should Throw 'exited before answering' }finally{$child.Dispose()}
+    }
+    It 'names the status command when the answer takes longer than the wait' {
+        $ctx=New-KopruFixtureContext 'slow-host';$ctx.Timeout=1
+        $id='CK-'+[guid]::NewGuid().ToString('N')
+        New-Item -ItemType Directory -Force (Join-Path $ctx.State ($id+'/commands')),(Join-Path $ctx.State ($id+'/responses'))|Out-Null
+        Save-KanalRecord $ctx ([pscustomobject]@{Owner='beyin-codex-kanal-v1';Engine='codex';Id=$id;OwnerSession=(Get-KanalOwnerSession);Backend='app-server';Project=[string]$TestDrive;Status='running';Pid=$PID;ProcessStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')})
+        {Send-KanalBridge $ctx $id 'limitler'}|Should Throw ('beyin codex durum '+$id)
+    }
+    It 'resumes an idle-closed worker but not one the owner closed' {
+        Mock Get-KanalCapacity { @{onerilen=8} };Mock Get-KanalTeamCount { 0 }
+        $ctx=New-KopruFixtureContext 'idle-resume'
+        $ctx.BridgeLaunch=@{command=(Get-Command node.exe).Source;args=@((Join-Path $PSScriptRoot 'fixtures/app-server.mjs'))}
+        $r=Open-KanalBridge $ctx $TestDrive
+        $wait={param($w) $until=[datetime]::UtcNow.AddSeconds(15);while((Test-KanalProcessIdentity $w.Pid $w.ProcessStart) -and [datetime]::UtcNow -lt $until){[Threading.Thread]::Sleep(50)}}
+        try{
+            $null=Send-KanalBridge $ctx $r.Id 'sor' 'first'
+            $null=Close-KanalWorker $ctx $r.Id;& $wait $r
+            $idle=Read-KanalRecord $ctx $r.Id;$idle|Add-Member -NotePropertyName CloseReason -NotePropertyValue 'idle' -Force;Save-KanalRecord $ctx $idle
+            $again=Resume-KanalBridge $ctx $r.Id
+            $again.Status|Should Be 'ready'
+            $null=Close-KanalWorker $ctx $r.Id;& $wait $again
+            $idle=Read-KanalRecord $ctx $r.Id;$idle.CloseReason='idle';Save-KanalRecord $ctx $idle
+            (Close-KanalWorker $ctx $r.Id).CloseReason|Should Be 'owner'
+            {Resume-KanalBridge $ctx $r.Id}|Should Throw 'Explicitly closed'
+        }finally{try{Close-KanalWorker $ctx $r.Id|Out-Null}catch{}}
+    }
 }

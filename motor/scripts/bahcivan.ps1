@@ -209,6 +209,8 @@ if ($Bolum -in @('kavram', 'hepsi')) {
         foreach ($k in $oluAday) {
             $kaynak = Join-Path $conceptDir $k.dosya
             $hedef  = Join-Path $arsivDir $k.dosya
+            # Ad doluysa zaman damgali ikinci ad: not sonsuza dek atlanmasin, arsivdeki ezilmesin.
+            if (Test-Path -LiteralPath $hedef) { $hedef = Join-Path $arsivDir ([IO.Path]::GetFileNameWithoutExtension($k.dosya) + '.' + (Get-Date).ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture) + '.md') }
             if (Test-Path -LiteralPath $hedef) { $atlanan.Add("hedefte var: $($k.dosya)"); continue }
             try {
                 Move-Item -LiteralPath $kaynak -Destination $hedef -ErrorAction Stop

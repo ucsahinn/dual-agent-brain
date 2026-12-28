@@ -43,6 +43,9 @@ function New-Surum {
     Yaz-Dosya (Join-Path $Kok 'motor\scripts\doktor.ps1') "param([string]`$Vault, [switch]`$Ozet, [int]`$SureSiniri)`r`n# $ic`r`nexit 0`r`n"
     Yaz-Dosya (Join-Path $Kok 'kurulum\kur.ps1') "param([string]`$Vault)`r`n# $ic`r`nexit 0`r`n"
     Yaz-Dosya (Join-Path $Kok 'templates\sablon.md') "sablon $ic`r`n"
+    Yaz-Dosya (Join-Path $Kok 'AGENTS.md') "agents $ic`r`n"
+    Yaz-Dosya (Join-Path $Kok 'CLAUDE.md') "claude $ic`r`n"
+    Yaz-Dosya (Join-Path $Kok 'brain.config.json') "{`"v`":`"$ic`"}`r`n"
     if ($Surum -eq '1.0.0') { Yaz-Dosya (Join-Path $Kok 'motor\scripts\kaldirilan.ps1') "# kaldirilan`r`n" }
     else { Yaz-Dosya (Join-Path $Kok 'motor\scripts\yeni.ps1') "# yeni $ic`r`n" }
     foreach ($f in @('lib.ps1', 'lib-hizli.ps1', 'gizli-desenler.json')) {
@@ -344,6 +347,94 @@ Describe 'guncelle: kullanicinin duzenledigi yonetilen dosya (cakisma)' {
         }
     }
 
+    Context 'korumali dosyalar: degismemis manifest tabani guncellenebilir' {
+        $v = New-Kurulu 'korumali-temiz'
+        $k2 = New-Paket 'korumali-temiz-p2' '2.0.0'
+        $k3 = New-Paket 'korumali-temiz-p3' '3.0.0'
+        $null = Invoke-Guncelle -Vault $v -Kaynak $k2 -Ek @('-Zorla')
+        $r = Invoke-Guncelle -Vault $v -Kaynak $k3
+
+        It 'korumali AGENTS, CLAUDE, ayar ve sablon manifest tabanina uyuyorsa guncellenir' {
+            $r.Kod | Should Be 0
+            $r.Json.sonuc | Should Be 'GUNCELLE_OK'
+            foreach ($rel in @('AGENTS.md', 'CLAUDE.md', 'brain.config.json', 'templates\sablon.md')) {
+                (Get-Metin (Join-Path $v $rel)) | Should Be (Get-Metin (Join-Path $k3 $rel))
+                (@($r.Json.atlanan) -contains $rel) | Should Be $false
+            }
+            $m = (Get-Metin (Get-Manifest $v)) | ConvertFrom-Json
+            foreach ($rel in @('AGENTS.md', 'CLAUDE.md', 'brain.config.json', 'templates\sablon.md')) {
+                $m.dosyalar.PSObject.Properties[$rel].Value | Should Be (Get-FileHash -LiteralPath (Join-Path $k3 $rel) -Algorithm SHA256).Hash
+            }
+        }
+    }
+
+    Context 'korumali dosya yerel degismis veya taban cizgisi yoksa korunur' {
+        $v = New-Kurulu 'korumali-duzen'
+        $k2 = New-Paket 'korumali-duzen-p2' '2.0.0'
+        $k3 = New-Paket 'korumali-duzen-p3' '3.0.0'
+        $null = Invoke-Guncelle -Vault $v -Kaynak $k2 -Ek @('-Zorla')
+        $duzen = "agents benim duzenlemem`r`n"
+        Yaz-Dosya (Join-Path $v 'AGENTS.md') $duzen
+        $r = Invoke-Guncelle -Vault $v -Kaynak $k3
+
+        It 'yerel degisikligi atlar ve manifest tabanini korur' {
+            $r.Kod | Should Be 0
+            (@($r.Json.atlanan) -contains 'AGENTS.md') | Should Be $true
+            (Get-Metin (Join-Path $v 'AGENTS.md')) | Should Be $duzen
+            $m = (Get-Metin (Get-Manifest $v)) | ConvertFrom-Json
+            $m.dosyalar.'AGENTS.md' | Should Be (Get-FileHash -LiteralPath (Join-Path $k2 'AGENTS.md') -Algorithm SHA256).Hash
+        }
+    }
+
+    Context 'korumali dosya manifesti eksik veya hedefi silinmis' {
+        $v = New-Kurulu 'korumali-eksik-taban'
+        $k2 = New-Paket 'korumali-eksik-taban-p2' '2.0.0'
+        $k3 = New-Paket 'korumali-eksik-taban-p3' '3.0.0'
+        $null = Invoke-Guncelle -Vault $v -Kaynak $k2 -Ek @('-Zorla')
+        $mYol = Get-Manifest $v
+        $m = (Get-Metin $mYol) | ConvertFrom-Json
+        $m.dosyalar.PSObject.Properties.Remove('CLAUDE.md')
+        Yaz-Dosya $mYol (ConvertTo-Json -InputObject $m -Depth 5)
+        Remove-Item -LiteralPath (Join-Path $v 'AGENTS.md') -Force
+        $r = Invoke-Guncelle -Vault $v -Kaynak $k3
+
+        It 'eksik taban girdili dosyayi ve manifestte olup yerelde silineni korur' {
+            $r.Kod | Should Be 0
+            (@($r.Json.atlanan) -contains 'CLAUDE.md') | Should Be $true
+            (@($r.Json.atlanan) -contains 'AGENTS.md') | Should Be $true
+            (Get-Metin (Join-Path $v 'CLAUDE.md')) | Should Be (Get-Metin (Join-Path $k2 'CLAUDE.md'))
+            Test-Path -LiteralPath (Join-Path $v 'AGENTS.md') | Should Be $false
+        }
+    }
+
+    Context 'korumali yeni dosya icin taban yok' {
+        $v = New-Kurulu 'korumali-yeni-dosya'
+        $k = New-Paket 'korumali-yeni-dosya-paket' '2.0.0'
+        Remove-Item -LiteralPath (Join-Path $v 'CLAUDE.md') -Force
+        $r = Invoke-Guncelle -Vault $v -Kaynak $k
+
+        It 'manifestte ilk kez gorunen korumali dosyayi yeni dosya olarak ekler' {
+            $r.Kod | Should Be 0
+            Test-Path -LiteralPath (Join-Path $v 'CLAUDE.md') | Should Be $true
+            (Get-Metin (Join-Path $v 'CLAUDE.md')) | Should Be (Get-Metin (Join-Path $k 'CLAUDE.md'))
+        }
+    }
+
+    Context 'korumali dosya bozuk manifest tabaninda korunur' {
+        $v = New-Kurulu 'korumali-bozuk-taban'
+        $k = New-Paket 'korumali-bozuk-taban-paket' '2.0.0'
+        Yaz-Dosya (Join-Path $v 'motor\scripts\.state\kurulum-manifest.json') '{bozuk'
+        $r = Invoke-Guncelle -Vault $v -Kaynak $k
+
+        It 'bozuk manifesti taban saymaz ve yerel korumali icerigi atlar' {
+            $r.Kod | Should Be 0
+            (@($r.Json.atlanan) -contains 'AGENTS.md') | Should Be $true
+            (@($r.Json.atlanan) -contains 'templates\sablon.md') | Should Be $true
+            (Get-Metin (Join-Path $v 'AGENTS.md')) | Should Be "agents v1`r`n"
+            (Get-Metin (Join-Path $v 'templates\sablon.md')) | Should Be "sablon v1`r`n"
+        }
+    }
+
     Context 'geri alma sonrasi taban cizgisi tutarli (sahte cakisma yok)' {
         $v = New-Kurulu 'geri-taban'
         $k2 = New-Paket 'geri-taban-p2' '2.0.0'
@@ -442,6 +533,7 @@ Describe 'guncelle -GeriAl: kuru calisma ve sonradan yapilan yerel is' {
         New-Item -ItemType Directory -Force -Path (Split-Path (Get-ManifestYolu)) | Out-Null
         [IO.File]::WriteAllText((Get-ManifestYolu), 'sonradan yazildi'); [IO.File]::WriteAllText("$k\manifest.json", 'plan ani'); [IO.File]::WriteAllText("$y\manifest.json", 'yedek')
         $r = Restore-Yedek -YedekKok $y -Plan @{ yazilacak = @('a.ps1', 'c.ps1', 'd.ps1'); ezilecek = @('a.ps1'); silinecek = @('s1.ps1', 's2.ps1') } -Kopya $k
+        (Get-DosyaHash "$k\b.ps1") | Should BeExactly ''
         [IO.File]::ReadAllText("$Vault\a.ps1") | Should Be 'eski-a'
         [IO.File]::ReadAllText("$Vault\b.ps1") | Should Be 'plandan sonra degisti'
         [IO.File]::ReadAllText("$Vault\c.ps1") | Should Be 'eski-c'

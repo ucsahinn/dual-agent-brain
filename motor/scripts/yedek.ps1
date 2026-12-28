@@ -172,12 +172,21 @@ if ($tam) {
 # DIKKAT (guncelle.ps1'de olculdu): bir fonksiyon `,@(...)` ile donerse boru
 # hattina TEK oge verir ve 'Select-Object -Skip N' hicbir sey uretmez - orada
 # "en yeni 3 yedek tutulur" vaadi bu yuzden OLU KODDU. Once DEGISKENE al.
+# YARIM yedekler (tek okunamayan dosya her hafta bir tam kopya biriktiriyordu): bu kosu tamsa en yenisi, degilse en yeni
+# ucu kalir (bir dosyanin okunabilen tek kopyasi onlarda olabilir). Son 24 saatte yazilan baska bir kosunun canli kopyasi sayilir.
 $budanan = 0
-if ($Tut -gt 0 -and $tam) {
-    $hepsi = @(Get-ChildItem -LiteralPath $YEDEK_KOK -Directory -ErrorAction SilentlyContinue |
-               Where-Object { $_.Name -like 'beyin-*' -and (Test-Path -LiteralPath (Join-Path $_.FullName $ISARET)) } |
-               Sort-Object Name -Descending)
-    foreach ($eski in @($hepsi | Select-Object -Skip $Tut)) {
+if ($Tut -gt 0) {
+    $hepsi = @()
+    if ($tam) {
+        $hepsi = @(Get-ChildItem -LiteralPath $YEDEK_KOK -Directory -ErrorAction SilentlyContinue |
+                   Where-Object { $_.Name -like 'beyin-*' -and (Test-Path -LiteralPath (Join-Path $_.FullName $ISARET)) } |
+                   Sort-Object Name -Descending)
+    }
+    # Yalniz bu betigin ad bicimi: elle adlandirilmis klasorlere dokunulmaz.
+    $yarimlar = @(Get-ChildItem -LiteralPath $YEDEK_KOK -Directory -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Name -cmatch '^beyin-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$' -and $_.CreationTime -lt (Get-Date).AddHours(-24) -and -not (Test-Path -LiteralPath (Join-Path $_.FullName $ISARET)) } |
+                  Sort-Object Name -Descending)
+    foreach ($eski in @(@($hepsi | Select-Object -Skip $Tut) + @($yarimlar | Select-Object -Skip $(if ($tam) { 1 } else { 3 })))) {
         # Yalniz KENDI urettiklerimiz ve yalniz yedek kokunun ALTINDA.
         if ($eski.FullName -notlike (Join-Path $YEDEK_KOK '*')) { continue }
         Remove-Item -LiteralPath $eski.FullName -Recurse -Force -ErrorAction SilentlyContinue

@@ -50,14 +50,17 @@ if ($ad -cnotmatch '^[A-Za-z0-9._-]+\.md$') { "HATA: gecersiz not adi: $ad"; exi
 $nf = Join-Path $conceptDir $ad
 if (-not (Test-Path -LiteralPath $nf)) { "HATA: kavram notu yok: 86-compiled/concepts/$ad"; exit 3 }
 
-$kalan = New-Object System.Collections.Generic.List[string]
-foreach ($s in $satirlar) { if ($s.Split([char]9)[0] -ne $ad.ToLowerInvariant()) { $kalan.Add($s) } }
-if ($Tur -ne 'dogru') {
-    $ticks = (Get-Item -LiteralPath $nf).LastWriteTimeUtc.Ticks
-    $kalan.Add(($ad.ToLowerInvariant(), $carpan[$Tur], $ticks, $Tur, (Get-Date).ToString('yyyy-MM-dd')) -join [char]9)
+# Oku-yaz bagla.ps1 damga yenilemesiyle ayni kilit altinda (araya giren yazim kaybolmasin).
+Invoke-BeyinWithLock -LockPath (Join-Path $p.ScrState 'geribildirim.lock') -TimeoutSeconds 10 -Action {
+    $kalan = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $dat) { foreach ($s in [IO.File]::ReadAllLines($dat)) { if ($s -and -not $s.StartsWith('#') -and $s.Split([char]9)[0] -ne $ad.ToLowerInvariant()) { $kalan.Add($s) } } }
+    if ($Tur -ne 'dogru') {
+        $ticks = (Get-Item -LiteralPath $nf).LastWriteTimeUtc.Ticks
+        $kalan.Add(($ad.ToLowerInvariant(), $carpan[$Tur], $ticks, $Tur, (Get-Date).ToString('yyyy-MM-dd')) -join [char]9)
+    }
+    $baslik = "# not-geribildirim: ad<TAB>carpan<TAB>notMtimeTicks<TAB>tur<TAB>tarih (beyin geribildirim)"
+    Write-BeyinText -Path $dat -Text ((@($baslik) + @($kalan.ToArray())) -join "`n")
 }
-$baslik = "# not-geribildirim: ad<TAB>carpan<TAB>notMtimeTicks<TAB>tur<TAB>tarih (beyin geribildirim)"
-Write-BeyinText -Path $dat -Text ((@($baslik) + @($kalan)) -join "`n")
 Write-BeyinMakbuz -Paths $p -Script 'geribildirim' -Outcome ('GB_' + $Tur.ToUpperInvariant()) -DurationMs 0 -Concepts @($ad) -Note "tur=$Tur"
 if ($Tur -eq 'dogru') { "Tamam: $ad icin geri bildirim kaldirildi." } else { "Tamam: $ad '$Tur' isaretlendi (retrieval x$($carpan[$Tur])); not degisince kayit kendiliginden pasiflesir." }
 exit 0

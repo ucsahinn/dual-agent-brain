@@ -47,6 +47,7 @@ $binOnce = Measure-BeyinDosya -Path $bin
 # Zamanlayici 0x0, doktor yesil kaliyordu - gece gomme sessizce olup bagla
 # bayat indeksle calisiyordu. bagla/denetle gibi hata -> sifir disi (5).
 function Bitir([string]$Kod, [string]$Log, [object[]]$Files = @(), [int]$Cikis = 0) {
+    if ($script:gomKilit) { $script:gomKilit.Dispose(); $script:gomKilit = $null }
     if ($Log) { Write-BeyinLog -Vault $Vault -Message "gom: $Log" }
     Write-BeyinMakbuz -Paths $p -Script 'gom' -Outcome ($Kod -split ' ')[0] -Model $model -Files $Files -DurationMs $sw.ElapsedMilliseconds -Note $Log
     Write-Output $Kod
@@ -58,6 +59,20 @@ $tags = Invoke-BeyinOllamaJson -Yol '/api/tags' -TimeoutMs 3000
 if (-not $tags) { Bitir 'GOM_OLLAMA_YOK' "Ollama cevap vermiyor ($($script:BeyinOllamaUrl)); kelime yolu gecerli" }
 $modelVar = [bool](@($tags.models | Where-Object { ([string]$_.name) -like ($model + '*') }).Count)
 if (-not $modelVar) { Bitir 'GOM_MODEL_YOK' "model '$model' Ollama'da yok -> ollama pull $model" }
+
+# --- TEK URETICI -----------------------------------------------------------------
+# Es zamanli iki kosu .bin ve .dat'i farkli anlik goruntulerden yayinlayabiliyordu. Kilit not okumadan
+# yayina kadar tutulur (surec olurse isletim sistemi birakir); bekleyen kosu guncel notlari okur.
+New-Item -ItemType Directory -Force -Path $p.ScrState | Out-Null
+$script:gomKilit = $null
+$kilitSon = (Get-Date).AddSeconds(300)
+while ($null -eq $script:gomKilit) {
+    try { $script:gomKilit = [IO.File]::Open((Join-Path $p.ScrState 'gom.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch {
+        if ((Get-Date) -ge $kilitSon) { Bitir 'GOM_MESGUL' 'baska bir gom kosusu suruyor; bu kosu atlandi' }
+        Start-Sleep -Milliseconds 500
+    }
+}
 
 # --- 2) Kavram metinleri + hash ---------------------------------------------------
 $conceptDir = Join-Path $p.Compiled 'concepts'

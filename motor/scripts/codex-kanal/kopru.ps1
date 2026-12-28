@@ -83,14 +83,18 @@ function Resume-KanalBridge($Context,[string]$Id){
     try{
         $r=Read-KanalRecord $Context $Id
         if($r.OwnerSession -cne (Get-KanalOwnerSession)){throw 'Channel owner session mismatch'}
-        if(Test-KanalProcessIdentity $r.Pid $r.ProcessStart){return $r}
+        if($r.Status -eq 'closed'){
+            if($r.CloseReason -ne 'idle'){throw 'Explicitly closed workers cannot auto-resume'}
+            # The old host may still be shutting down; a closed record must never pass as a live worker.
+            $until=[datetime]::UtcNow.AddSeconds(15)
+            while(Test-KanalProcessIdentity $r.Pid $r.ProcessStart){if([datetime]::UtcNow -gt $until){throw 'Channel host is still closing; retry shortly'};[Threading.Thread]::Sleep(50)}
+        }elseif(Test-KanalProcessIdentity $r.Pid $r.ProcessStart){return $r}
         if(-not $r.SessionId -or -not (Resolve-KanalBackend $r.Backend)){throw 'No owned resumable checkpoint'}
         $directory=Join-Path $Context.State $Id;$launch=Join-Path $directory 'launch.json'
         $config=[IO.File]::ReadAllText($launch)|ConvertFrom-Json
         if($config.owner -cne $r.OwnerSession -or $config.id -cne $Id -or $config.state -cne $Context.State){throw 'Checkpoint launch ownership mismatch'}
         $engine=Resolve-KanalEngine $r.Engine $config.engine
         if(-not $engine -or $engine -cne $config.engine){throw 'Unknown or mismatched checkpoint engine'}
-        if($r.Status -eq 'closed'){throw 'Explicitly closed workers cannot auto-resume'}
         $cap=Get-KanalCapacity $Context;if($cap.onerilen -le (Get-KanalActiveCount $Context)){throw 'capacity rejected for checkpoint resume'}
         $r.Status='queued';$r.Error='';$r|Add-Member -NotePropertyName ResumeCheckpoint -NotePropertyValue $true -Force;Save-KanalRecord $Context $r
         $code='& '+(Quote-KanalLiteral $Context.Entry)+' -Komut sunucu -Id '+(Quote-KanalLiteral $Id)+' -Vault '+(Quote-KanalLiteral $Context.Vault)+' -EtatRacine '+(Quote-KanalLiteral $Context.State)
@@ -161,8 +165,14 @@ function Send-KanalBridge($Context,[string]$Id,[string]$Method,[string]$Text='',
     $temp=$file+'.tmp';[IO.File]::WriteAllText($temp,($message|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding $false));[IO.File]::Move($temp,$file)
     if($Background){return Read-KanalRecord $Context $Id}
     $response=Join-Path (Join-Path $directory 'responses') ($request+'.json');$until=[datetime]::UtcNow.AddSeconds($Context.Timeout)
+    $probe=[datetime]::UtcNow
     while(-not (Test-Path -LiteralPath $response)){
-        if([datetime]::UtcNow -gt $until){throw 'Channel response timeout; worker may still be running'}
+        if([datetime]::UtcNow -gt $until){throw "Channel response timeout; worker may still be running. Check: beyin codex durum $Id"}
+        if([datetime]::UtcNow -ge $probe){
+            # A dead host never answers; do not sit out the whole wait. Recheck the file after the probe.
+            $probe=[datetime]::UtcNow.AddSeconds(1)
+            if(-not (Test-KanalProcessIdentity $r.Pid $r.ProcessStart) -and -not (Test-Path -LiteralPath $response)){throw "Channel host exited before answering. Check: beyin codex durum $Id"}
+        }
         [Threading.Thread]::Sleep(50)
     }
     $result=[IO.File]::ReadAllText($response)|ConvertFrom-Json

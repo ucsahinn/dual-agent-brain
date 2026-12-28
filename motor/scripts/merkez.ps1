@@ -1542,7 +1542,7 @@ try {
                 $pm = [Diagnostics.Process]::GetCurrentProcess(); $ozelMb = [int]($pm.PrivateMemorySize64 / 1MB); $pm.Dispose()
                 $tavanMb = 1536; try { $tavanMb = [int](Get-BeyinAyar 'BEYIN_MERKEZ_BELLEK_MB' '1536') } catch { }
                 if ($tavanMb -gt 0 -and $ozelMb -gt $tavanMb -and $script:sekmeDosya -and -not $script:aktifIs -and -not ($script:kuyruk -and $script:kuyruk.Count)) {
-                    try { Write-BeyinLog "merkez: ozel bellek $ozelMb MB > $tavanMb MB, panel yeniden yukleniyor" } catch { }
+                    try { Write-BeyinLog -Vault $Vault -Message "merkez: ozel bellek $ozelMb MB > $tavanMb MB, panel yeniden yukleniyor" } catch { }
                     [Console]::Write("$ESC[H$ESC[J$cMuted merkez belleği tazeleniyor ($ozelMb MB)…$RS`n")
                     $yenidenYukle = $true; $quit = $true; break
                 }

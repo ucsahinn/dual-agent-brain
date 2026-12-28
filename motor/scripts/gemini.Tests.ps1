@@ -96,3 +96,26 @@ Describe 'beyin gemini' {
         Remove-Item -LiteralPath $kok -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+Describe 'gemini: agy ciktisi UTF-8 cozulur (2026-12-28)' {
+    $agac = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'gemini.ps1'), [ref]$null, [ref]$null)
+    $fn = $agac.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-GeminiDogrudan' }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+    function Get-GeminiAgy { return $script:agyYolu }
+    function Get-GeminiModel { return 'sahte' }
+    It 'konsol OEM 857 iken de Turkce harfler bozulmaz, kodlama geri alinir' {
+        $SINIR = 1MB
+        $beklenen = -join [char[]](0x00E7, 0x011F, 0x0131, 0x015F, 0x00F6, 0x00FC)
+        $script:agyYolu = Join-Path $TestDrive 'agy.ps1'
+        [IO.File]::WriteAllText($script:agyYolu, '$b = [byte[]](0xC3,0xA7,0xC4,0x9F,0xC4,0xB1,0xC5,0x9F,0xC3,0xB6,0xC3,0xBC); $o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length); $o.Flush()')
+        $girdi = Join-Path $TestDrive 'a.png'
+        [IO.File]::WriteAllBytes($girdi, [byte[]](1))
+        $eski = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(857)
+            $r = Invoke-GeminiDogrudan $girdi 'x'
+            [Console]::OutputEncoding.CodePage | Should Be 857
+        } finally { [Console]::OutputEncoding = $eski }
+        $r.Metin | Should BeExactly $beklenen
+    }
+}

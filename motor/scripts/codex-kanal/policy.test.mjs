@@ -35,3 +35,8 @@ test('limit queue triggers by fake clock, backs off and skips manual continuatio
  const now=1000000;assert.equal(detectLimit({code:'rate_limit_exceeded',resetsAt:2000},now).dueAt,2000000);
  const q=new LimitQueue();q.plan('thread',2,now);assert.equal(q.due(now-1,2),'wait');assert.equal(q.due(now,3),'superseded');q.plan('thread',3,now);assert.equal(q.due(now,3),'resume');q.failed(now);assert.equal(q.value.dueAt,now+15*60000);q.failed(now);assert.equal(q.value.dueAt,now+60*60000);q.failed(now);assert.equal(q.value.dueAt,now+180*60000);q.failed(now);assert.equal(q.value.status,'abandoned');
 });
+test('Codex turn errors report usage limits through codexErrorInfo',()=>{
+ assert.equal(detectLimit({message:'x',codexErrorInfo:'usageLimitExceeded'},1000)?.dueAt,1000+5*3600000);
+ assert.ok(detectLimit({message:'x',codexErrorInfo:'rateLimitExceeded'}));
+ assert.equal(detectLimit({message:'x',codexErrorInfo:'contextWindowExceeded'}),null);
+});

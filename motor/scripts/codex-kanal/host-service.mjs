@@ -194,6 +194,7 @@ export class ChannelHost {
   const policy=this.record.Sandbox==='read-only'?{decision:'pending',reason:'read-only-role'}:approvalPolicy(message,this.record.WriteScopes||[],this.record.Project);
   if(policy.decision==='accept'){this.rpc.respond(message.id,{decision:'accept'});this.record.ApprovalDecisions=[...(this.record.ApprovalDecisions||[]),{id:message.id,decision:'accept',reason:policy.reason,at:new Date().toISOString()}].slice(-500);this.event('approval-decision',{requestId:message.id,decision:'accept',source:policy.reason});return;}
   this.approvals.set(message.id,message);this.record.PendingApprovals=[...this.approvals.values()].map(a=>({id:a.id,method:a.method,command:redact(a.params?.command||'',this.secretValues),cwd:a.params?.cwd||''}));this.event('approval-pending',{requestId:message.id,method:message.method});
+  try{this.notify('approval-pending','-'+String(message.id).replace(/[^\w-]/g,'').slice(0,64));}catch{this.warning('Approval notice could not be written');}
  }
  notification(message){
   const p=message.params||{};
@@ -248,7 +249,18 @@ export class ChannelHost {
      this.record.Error=(this.record.Error+'\n'+(this.record.Warnings||[]).join('\n')+'\n'+tail).trim().slice(-16384)||'Turn failed without an agent handoff';
     }
     if(this.record.Status==='completed'){if(this.record.Error)this.warning(this.record.Error);this.record.Error='';}
-    const limit=detectLimit(p.turn.error);if(limit){this.limitQueue.plan(this.record.SessionId,this.record.Turn,limit.dueAt);this.record.LimitQueue=this.limitQueue.value;this.record.Status='limit-waiting';}
+    const limit=detectLimit(p.turn.error);
+    if(limit){
+     // The refused turn left the task unfinished: keep it, and keep counting retries of a resume.
+     if(this.autoResuming&&this.limitQueue.value){this.limitQueue.failed(Date.now());this.limitQueue.value.lastTurn=this.record.Turn;}
+     else{
+      this.limitQueue.plan(this.record.SessionId,this.record.Turn,limit.dueAt);
+      this.limitQueue.value.pendingPrompt=redact('The usage limit reset. Continue this task from where it stopped, do not repeat completed steps, and return the six-field handoff.\n\n'+(this.turnText||''),this.secretValues);
+      this.limitQueue.value.taskKey=this.record.TaskKey;
+     }
+     this.record.LimitQueue=this.limitQueue.value;
+     if(this.limitQueue.value.status==='planned'){this.record.Status='limit-waiting';this.record.ResumeCheckpoint=true;}
+    }
     this.record.Delivery={Status:active.answer?'islendi':'alindi-cevapsiz',PromptHash:this.record.PromptHash};
     this.record.Summary=this.record.Answer.replace(/\s+/g,' ').slice(0,240);this.record.Finished=new Date().toISOString();this.idleSince=Date.now();
     const eventKey='turn-'+this.record.Turn+'-attempt-'+this.record.Attempts+'-'+this.record.Status;
@@ -277,7 +289,7 @@ export class ChannelHost {
   if(claimKey)this.record.ClaimKey=claimKey;
   try{const result=await this.performTurn(text,taskKey);this.notify(result.Status);return result;}
   catch(error){if(!['closed','stalled','interrupted','disconnected','budget-blocked'].includes(this.record.Status)){this.record.Status='failed';this.record.Error=redact(error.message,this.secretValues);this.record.ActiveTurn='';this.checkpoint();this.save();this.notify('failed');}throw error;}
-  finally{delete this.record.ClaimKey;this.save();this.leaveSetup('turn-ended');this.turnBusy=false;}
+  finally{delete this.record.ClaimKey;this.save();this.leaveSetup('turn-ended');this.turnBusy=false;this.idleSince=Date.now();}
  }
  async performTurn(text,taskKey){
   if(this.active)throw new Error('Worker has an active turn');
@@ -295,11 +307,21 @@ export class ChannelHost {
     this.record.Budget=this.budget();this.record.BudgetBlocked=this.record.Budget.blocked;
     if(exhausted.length){
      if(await this.rotateProfile())return this.performTurn(text,taskKey);
-     const due=Math.max(...exhausted.map(w=>detectLimit({code:'usage_limit_reached',resetsAt:w.resetsAt}).dueAt));if(this.autoResuming&&this.limitQueue.value)this.limitQueue.failed(Date.now());else{this.limitQueue.plan(this.record.SessionId,this.record.Turn,due);this.limitQueue.value.pendingPrompt=redact(text,this.secretValues);this.limitQueue.value.taskKey=taskKey;}this.record.LimitQueue=this.limitQueue.value;this.record.Status='limit-waiting';this.checkpoint(text);this.save();this.notify('limit-waiting');return {...this.record};}
+     const due=Math.max(...exhausted.map(w=>detectLimit({code:'usage_limit_reached',resetsAt:w.resetsAt}).dueAt));const waiting=this.limitQueue.value;
+     // Nothing ran: a known future reset is waited for without spending a retry.
+     if(this.autoResuming&&waiting){if(due>Date.now()+60000)waiting.dueAt=due;else this.limitQueue.failed(Date.now());}
+     else if(waiting?.status==='planned'&&waiting.pendingPrompt&&waiting.lastTurn>=this.record.Turn){
+      // The first task has not run yet: queue the new one behind it instead of replacing it.
+      const next=redact(text,this.secretValues),key=taskKey||'';waiting.parts??=[{key:waiting.taskKey||'',text:waiting.pendingPrompt}];
+      if(!waiting.parts.some(p=>p.key===key&&p.text===next)){waiting.parts.push({key,text:next});waiting.pendingPrompt+='\n\n### Also queued during the usage limit\n'+next;}
+      waiting.dueAt=due;
+     }else{this.limitQueue.plan(this.record.SessionId,this.record.Turn,due);this.limitQueue.value.pendingPrompt=redact(text,this.secretValues);this.limitQueue.value.taskKey=taskKey;}
+     this.record.LimitQueue=this.limitQueue.value;this.record.Status='limit-waiting';this.checkpoint(this.limitQueue.value.pendingPrompt||text);this.save();this.notify('limit-waiting');return {...this.record};}
    }
   }
   this.record.Budget=this.budget();this.record.BudgetBlocked=this.record.Budget.blocked;
   if(this.record.Budget.blocked){this.record.Status='budget-blocked';this.record.Error='Worker budget exhausted';this.save();this.notify('budget-blocked');throw new Error('Worker budget exhausted');}
+  this.turnText=text;
   if(this.record.ProfileCarry){text='### Previous home checkpoint handoff\n'+profileCarryText(this.record)+'\n\n'+text;delete this.record.ProfileCarry;}
   const age=this.record.Finished?(Date.now()-Date.parse(this.record.Finished))/60000:0;
   const reason=this.record.ResumeCheckpoint?'checkpoint':taskKey&&this.record.TaskKey&&taskKey!==this.record.TaskKey?'task-changed':age>=60?'age':this.record.Usage?.inputTokens>200000?'context':this.record.Turn>300?'requests':'same-task-recent';
@@ -340,7 +362,7 @@ export class ChannelHost {
    }
    if(this.record.Status==='completed')return {...this.record};
    // Only diagnostics from error/tool events enter Error, never agent prose.
-   if(result.Status==='completed'||result.Status==='interrupted'||result.successfulItems||this.record.PendingTurn||this.stopping||this.cfg.engine==='claude')return result;
+   if(result.Status==='completed'||result.Status==='limit-waiting'||result.Status==='interrupted'||result.successfulItems||this.record.PendingTurn||this.stopping||this.cfg.engine==='claude')return result;
    const modelMissing=this.attemptModelMissing;
    if(modelMissing&&!modelRetried){
     const from=this.record.RoleModel||'unknown';
@@ -372,6 +394,7 @@ export class ChannelHost {
     if(!['accept','decline','cancel'].includes(request.decision)||approvalId===undefined)throw new Error('Invalid approval decision');
     this.rpc.respond(approvalId,{decision:request.decision});this.approvals.delete(approvalId);this.record.PendingApprovals=this.record.PendingApprovals.filter(a=>a.id!==approvalId);
     this.record.ApprovalDecisions=[...(this.record.ApprovalDecisions||[]),{id:request.requestId,decision:request.decision,reason:'owner',at:new Date().toISOString()}].slice(-500);
+    if(!this.approvals.size)this.closeNotices('kanal: onay verildi');
     this.event('approval-decision',{requestId:request.requestId,decision:request.decision,source:'owner'});return {decided:true};
    }
    case 'limitler':return this.rpc.call('account/rateLimits/read',{});
@@ -394,6 +417,21 @@ export class ChannelHost {
    });
   }
  }
+ pendingCommands(){try{return fs.readdirSync(path.join(this.directory,'commands')).filter(n=>/^[a-f0-9-]{36}\.json$/.test(n));}catch{return [];}}
+ // A command that nobody will read gets an explicit refusal; a lost task also gets a notice.
+ refusePending(){
+  let lost=false;
+  for(const name of this.pendingCommands()){
+   const file=path.join(this.directory,'commands',name),working=file+'.working';
+   try{
+    fs.renameSync(file,working);
+    try{lost=JSON.parse(fs.readFileSync(working,'utf8')).method==='sor'||lost;}catch{}
+    atomicJson(path.join(this.directory,'responses',name),{ok:false,error:'Channel closed before this request was read; nothing ran'},this.secretValues);
+    fs.unlinkSync(working);this.warning('Unread request refused: channel closed');
+   }catch{}
+  }
+  if(lost)try{this.notify('request-dropped');}catch{this.warning('Dropped request notice could not be written');}
+ }
  // One open notice per channel: a newer turn makes the older notice useless.
  closeNotices(reason){this.updateNotices(()=>({status:'tamam',a2aStatus:'completed',doneBy:reason,doneTs:new Date().toISOString()}));}
  // /clear or exit retires the addressed session: an undelivered notice then goes to everyone.
@@ -410,7 +448,7 @@ export class ChannelHost {
    }catch{}
   }
  }
- notify(status){
+ notify(status,mark=''){
   if(!this.cfg.handoffDirectory)return;
   // The record's canonical state owns notifications, even for stale launch plans.
   // Standalone fixtures may use a destination inside their own state directory.
@@ -420,7 +458,7 @@ export class ChannelHost {
   const relative=path.relative(state,handoffDirectory);
   if(!vault&&(relative==='..'||relative.startsWith('..'+path.sep)||path.isAbsolute(relative))){this.warning('Notification destination outside channel state; delivery refused');return;}
   // Same local handoff JSON format; never touch the curated/derived Markdown views.
-  const key=this.record.Id+'-'+this.record.Turn+'-'+status,marker=path.join(this.directory,'notified-'+key);
+  const key=this.record.Id+'-'+this.record.Turn+'-'+status+mark,marker=path.join(this.directory,'notified-'+key);
   try{const fd=fs.openSync(marker,'wx');fs.closeSync(fd);}catch{return;}
   this.closeNotices('kanal: yeni bildirim');
   fs.mkdirSync(handoffDirectory,{recursive:true});const now=new Date();
@@ -431,12 +469,15 @@ export class ChannelHost {
  }
  async supervise(now=Date.now()){
   const action=this.supervisor.tick(this.lastEvent,now,Boolean(this.active),Boolean(this.record.BudgetBlocked));
-  if(action==='nudge'&&this.active?.id){this.ledger.add('turn-'+this.record.Turn+'-nudge','nudged',this.record.Turn);this.notify('nudged');await this.rpc.call('turn/steer',{threadId:this.record.SessionId,expectedTurnId:this.active.id,input:[{type:'text',text:'Report current progress or the exact blocker; preserve the original scope.'}]});}
+  if(action==='nudge'&&this.active?.id){this.ledger.add('turn-'+this.record.Turn+'-nudge','nudged',this.record.Turn);this.notify('nudged');
+   // A refused nudge must not end the worker; the stall limit still applies.
+   try{await this.rpc.call('turn/steer',{threadId:this.record.SessionId,expectedTurnId:this.active.id,input:[{type:'text',text:'Report current progress or the exact blocker; preserve the original scope.'}]});}catch(error){this.warning('Progress nudge failed: '+error.message);this.save();}
+  }
   if(action==='stall'){
    this.ledger.add('turn-'+this.record.Turn+'-stalled','stalled',this.record.Turn);this.notify('stalled');
    this.detachTurn(new Error('Worker stalled'),'stalled');await this.close('stalled');
   }
-  if(!this.active&&!this.turnBusy&&this.limitQueue.value?.status!=='planned'&&now-this.idleSince>=(this.cfg.idleMs||30*60000)){this.releaseNotices();await this.close('closed','idle');}
+  if(!this.active&&!this.turnBusy&&this.limitQueue.value?.status!=='planned'&&now-this.idleSince>=(this.cfg.idleMs||30*60000)&&!this.pendingCommands().length){this.releaseNotices();await this.close('closed','idle');}
  }
  async resumeDue(){
   if(this.autoResuming||this.active||this.turnBusy||(this.record.BudgetBlocked&&this.record.BillingMode==='api'))return;
@@ -448,7 +489,7 @@ export class ChannelHost {
   // Timeout and owner cleanup must wait for the same terminal write.
   return this.closePromise ??= this.finishClose(status,reason);
  }
- async finishClose(status,reason){this.stopping=true;this.record.Status=status;this.detachTurn(new Error('Channel closed'));this.leaveSetup('closed');if(this.shared)await this.shared.close();else await this.rpc?.close();this.record.ActiveTurn='';if(!['completed','invalid-handoff'].includes(this.record.Status))this.record.Status=status;this.record.CloseReason=reason;this.ledger.add('terminal-'+status,status,this.record.Turn);this.event(status,{outcome:this.record.Status});if(this.cfg.dietFile&&path.dirname(path.resolve(this.cfg.dietFile))===path.resolve(this.directory)){try{fs.unlinkSync(this.cfg.dietFile);}catch{}}}
+ async finishClose(status,reason){this.stopping=true;this.record.Status=status;this.detachTurn(new Error('Channel closed'));this.leaveSetup('closed');if(this.shared)await this.shared.close();else await this.rpc?.close();this.refusePending();this.record.ActiveTurn='';if(!['completed','invalid-handoff'].includes(this.record.Status))this.record.Status=status;this.record.CloseReason=reason;this.ledger.add('terminal-'+status,status,this.record.Turn);this.event(status,{outcome:this.record.Status});if(this.cfg.dietFile&&path.dirname(path.resolve(this.cfg.dietFile))===path.resolve(this.directory)){try{fs.unlinkSync(this.cfg.dietFile);}catch{}}}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const config=JSON.parse(fs.readFileSync(process.argv[2],'utf8').replace(/^\uFEFF/,''));

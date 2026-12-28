@@ -219,7 +219,8 @@ foreach ($a in $secili) {
     # butce doldu), FLUSH_MESGUL, FLUSH_HATA_<sebep>.
     if     ($kod -like 'FLUSH_OK*')       { $ok++ }
     elseif ($kod -like 'FLUSH_BOS*')      { $bos++ }
-    elseif ($kod -like 'FLUSH_KUYRUKTA*') {
+    elseif ($kod -like 'FLUSH_KUYRUKTA*' -or $kod -like 'FLUSH_ERTELENDI*') {
+        # ERTELENDI (model limiti) de kuyruk gibidir: hata sayilmaz, donguye devam edilmez.
         $kuyruk++
         # Yalniz BU transkript kuyruga girdi (flush kendi kendini kuyruga atar);
         # kalan dosyalar bu kosuda islenMEDI, sonraki kosu ya da yetim tarayici
@@ -246,3 +247,5 @@ Write-BeyinMakbuz -Paths $p -Script 'gecmis-toparla' `
     -Outcome $(if ($hata -gt 0) { 'TOPLA_HATA' } elseif ($kuyruk -gt 0) { 'TOPLA_KUYRUK' } else { 'TOPLA_OK' }) `
     -Note $ozet
 "Kontrol:  git -C `"$Vault`" diff --numstat -- 85-daylogs"
+# Gercek hata cagirana (gece gorevi) basari gibi gorunmesin.
+if ($hata -gt 0) { exit 3 }

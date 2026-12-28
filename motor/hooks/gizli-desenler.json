@@ -121,7 +121,7 @@
     },
     {
         "name":  "conn-cred",
-        "pattern":  "\\b([A-Za-z][A-Za-z0-9+.\\-]*://[^\\s:/@]+):[^\\s@]{3,}@",
+        "pattern":  "\\b([A-Za-z][A-Za-z0-9+.\\-]*://[^\\s:/@]*):[^\\s@]{3,}@",
         "replacement":  "$1:[REDAKTE:conn-cred]@"
     },
     {

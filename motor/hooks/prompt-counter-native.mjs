@@ -11,7 +11,8 @@ function mtimeTicks(file) {
 }
 export const REMINDER = n => `[Hafiza] ${n}. mesaj. Oturumda kalici bir karar veya ogrenme olustuysa: 80-memory/current-context.md ve active-threads.md dosyasini guncelle, tek satirla bildir. Ayni duzeltme ikinci kez geldiyse 80-memory/rules.md icin kural + neden ONIZLEMESI oner.`;
 export function terms(s) {
-  const words = String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(/\s+/u);
+  // Buyuk noktali I: JS onu iki karaktere boler, .NET hic kucultmez; once elle cevrilir (lib-hizli.ps1 ile ayni).
+  const words = String(s || '').replaceAll('\u0130', 'i').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(/\s+/u);
   const out = new Set();
   for (let w of words) {
     if (w.length < 4 || STOP.has(w)) continue;
@@ -341,6 +342,7 @@ export function handoffContext(vault, hook, state, isTeam) {
   for(const n of files){let h;try{h=JSON.parse(fs.readFileSync(path.join(dir,n),'utf8').replace(/^﻿/,''))}catch(e){logEngine(vault,`handoff: bozuk kayit atlandi (${n}): ${e.message}`);continue}
     if(!h||!h.id||!h.question||h.status==='tamam'||h.to!==(process.env.BEYIN_AGENT||state.agent||'claude'))continue;
     const tw=h.toWorker||'', ts=h.toSession||''; if(isTeam ? !((tw&&tw===process.env.AGENTCHEF_TEAM_TASK)||(ts&&ts===sid)) : (tw|| (ts&&ts!==sid)))continue;
+    if(sid&&h.from?.session===sid)continue;                 // kendi yazdigi mesaj oturuma geri donmez
     if(!hedefYolUygun(h.toProjectPath,cwd))continue;
     if(h.toProject&&h.toProject!=='*'&&kisaAd(h.toProject).toLowerCase()!==kisaAd(project).toLowerCase())continue;
     if(h.kind==='devir'||seen.has(h.id)||isStale(h))continue;
@@ -383,7 +385,9 @@ export function closeShownReplies(vault, ids, agent) {
 export const TAIL_BYTES = 65536;
 // lib-hizli.ps1 Get-BeyinKomutAdi ile AYNI kural (neden orada).
 export function komutAdi(agent) { return (process.env.BEYIN_AGENT || agent) === 'codex' ? 'beyin.cmd' : 'beyin'; }
-export function lastUsageTokens(file) {
+export function lastUsageTokens(file) { return lastUsage(file)?.n ?? null; }
+// Claude: message.usage. Codex rollout: token_count.info.last_token_usage (girdi onbellegi icerir) + model_context_window.
+export function lastUsage(file) {
   let fd;
   try {
     fd = fs.openSync(file, 'r');
@@ -394,27 +398,48 @@ export function lastUsageTokens(file) {
     let satirlar = buf.toString('utf8').split(/\r?\n/);
     if (start > 0) satirlar = satirlar.slice(1);            // kesilen ilk satir yarimdir
     for (let i = satirlar.length - 1; i >= 0; i--) {
-      const l = satirlar[i]; if (!l || l.indexOf('"usage"') < 0) continue;
+      const l = satirlar[i]; if (!l) continue;
+      if (l.includes('"last_token_usage"')) {
+        let c; try { c = JSON.parse(l)?.payload?.info; } catch { continue; }
+        const t = Number(c?.last_token_usage?.input_tokens) || 0;
+        if (t > 0) return { n: t, pencere: Number(c.model_context_window) || 0 };
+        continue;
+      }
+      if (l.indexOf('"usage"') < 0) continue;
       let o; try { o = JSON.parse(l); } catch { continue; }
       const u = (o && o.message && o.message.usage) || (o && o.usage);
       if (!u) continue;
       const n = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0);
-      if (n > 0) return n;
+      if (n > 0) return { n, pencere: 0 };
     }
     return null;
   } catch { return null; } finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch {} } }
 }
-export function contextHint(hook, sessionsDir, sid, pencere = Number(process.env.BEYIN_CONTEXT_PENCERE) || 200000) {
+// lib-hizli.ps1 Get-BeyinBaglamPenceresi ile ayni sira (neden orada).
+export function baglamPenceresi() {
+  const e = Number(process.env.BEYIN_CONTEXT_PENCERE); if (e > 0) return e;
+  try {
+    const kok = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.USERPROFILE || '', '.claude');
+    const m = /"autoCompactWindow"\s*:\s*(\d{5,8})/.exec(fs.readFileSync(path.join(kok, 'settings.json'), 'utf8'));
+    if (m) return Number(m[1]);
+  } catch {}
+  return 200000;
+}
+export function contextHint(hook, sessionsDir, sid, pencere = 0) {
   try {
     const t = hook && hook.transcript_path; if (!t) return '';
-    const n = lastUsageTokens(String(t)); if (n === null) return '';
-    const oran = n / (n > pencere ? 1000000 : pencere);      // pencereyi asan kullanim 1M baglamli oturumdur
+    const son = lastUsage(String(t)); if (!son) return '';
+    const n = son.n;
+    if (!pencere) pencere = (Number(process.env.BEYIN_CONTEXT_PENCERE) > 0 ? 0 : son.pencere) || baglamPenceresi();
+    if (n > pencere) pencere = 1000000;
+    const oran = n / pencere;      // pencereyi asan kullanim 1M baglamli oturumdur
     const seviye = oran >= 0.9 ? 2 : oran >= 0.75 ? 1 : 0;
     if (!seviye) return '';
     const isaret = path.join(sessionsDir, String(sid).replace(/[^A-Za-z0-9_-]/g, '') + '.ctx');
-    let eski = 0; try { eski = Number(fs.readFileSync(isaret, 'utf8')) || 0; } catch {}
+    // 'seviye|pencere': pencere sonradan buyuk cikarsa eski isaret gercek uyariyi bastirmaz.
+    let eski = 0; try { const [s, p] = fs.readFileSync(isaret, 'utf8').trim().split('|'); if (!p || Number(p) === pencere) eski = Number(s) || 0; } catch {}
     if (seviye <= eski) return '';
-    try { fs.mkdirSync(sessionsDir, { recursive: true }); fs.writeFileSync(isaret, String(seviye)); } catch {}
+    try { fs.mkdirSync(sessionsDir, { recursive: true }); fs.writeFileSync(isaret, `${seviye}|${pencere}`); } catch {}
     const yuzde = Math.round(oran * 100);
     return seviye === 2
       ? `[Hafiza: baglam ~%${yuzde} dolu. Is yarida kalacaksa simdi ${komutAdi()} aktar ile devir yaz (yeni oturum kaldigi yerden alir).]`

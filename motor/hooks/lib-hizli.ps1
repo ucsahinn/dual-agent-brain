@@ -611,6 +611,8 @@ function Get-BeyinHandoffAcik {
     $acik = @(Get-BeyinHandoffListe -Paths $Paths)
     if ($TtlGun -gt 0) { $acik = @($acik | Where-Object { -not (Test-BeyinHandoffBayat -Kayit $_ -TtlGun $TtlGun) }) }
     if ($Kime)  { $acik = @($acik | Where-Object { [string]$_.to -eq $Kime }) }
+    # Claude -> Claude mesaji yazan oturuma geri donmesin (kanca yollari OturumKey verir; `beyin aktar` listesi vermez).
+    if ($OturumKey) { $acik = @($acik | Where-Object { -not $_.from -or [string]$_.from.session -cne $OturumKey }) }
     $acik = @($acik | Where-Object {
         $tw = $(if ($_.PSObject.Properties['toWorker'])  { [string]$_.toWorker }  else { '' })
         $ts = $(if ($_.PSObject.Properties['toSession']) { [string]$_.toSession } else { '' })
@@ -744,7 +746,10 @@ function Add-BeyinKavramSoguma {
 
 function Test-BeyinHandoffGenel {
     # Hedefsiz (genel) aktarim: toProject bos ya da '*', toSession ve toWorker yok.
+    # Devir genel DEGILDIR: toProject tasimaz ama yalniz kendi projesinin acilisina gider. Genel sayilinca vault disinda metni
+    # hic gosterilmeden 'N hedefsiz aktarim' satirina donup teslim edilmis isaretleniyordu.
     param($Kayit)
+    if ([string]$Kayit.kind -eq 'devir') { return $false }
     $hp = $(if ($Kayit.PSObject.Properties['toProject']) { [string]$Kayit.toProject } else { '' })
     $ts = $(if ($Kayit.PSObject.Properties['toSession']) { [string]$Kayit.toSession } else { '' })
     $tw = $(if ($Kayit.PSObject.Properties['toWorker']) { [string]$Kayit.toWorker } else { '' })
@@ -795,7 +800,8 @@ function Get-BeyinKelimeler {
     # bozulur. Dilbilimsel dogruluk degil, IKI TARAFTA AYNI davranis onemli.
     param([string]$Text, [int]$MinUzunluk = 4)
     if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
-    $temiz = [regex]::Replace($Text.ToLowerInvariant(), '[^\p{L}\p{Nd}]+', ' ')
+    # Buyuk noktali I kucultulmuyor (.NET) ya da ikiye bolunuyor (JS): once elle cevrilir, iki yol ayni terimi uretir.
+    $temiz = [regex]::Replace($Text.Replace([string][char]0x130, 'i').ToLowerInvariant(), '[^\p{L}\p{Nd}]+', ' ')
     $set = @{}
     foreach ($w in ($temiz -split '\s+')) {
         if ($w.Length -lt $MinUzunluk) { continue }
@@ -1954,13 +1960,25 @@ function Get-BeyinProjeKimlik {
     } catch { return $bos }
 }
 
+function Get-BeyinBaglamPenceresi {
+    # Doluluk neye gore? 1) BEYIN_CONTEXT_PENCERE 2) Claude'un kendi sikistirma esigi (settings.json autoCompactWindow)
+    # 3) 200.000. Sikistirma 400K'da olan kullaniciya 150K'da '%75 dolu' demek yanlisti. Node: baglamPenceresi.
+    if ($env:BEYIN_CONTEXT_PENCERE -match '^\d+$' -and [long]$env:BEYIN_CONTEXT_PENCERE -gt 0) { return [long]$env:BEYIN_CONTEXT_PENCERE }
+    try {
+        $kok = $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' })
+        $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $kok 'settings.json')), '"autoCompactWindow"\s*:\s*(\d{5,8})')
+        if ($m.Success) { return [long]$m.Groups[1].Value }
+    } catch { }
+    return 200000
+}
 # B1 (PowerShell yedek yolu; Node yolunun birebir esi: prompt-counter-native.mjs contextHint). Transkriptin YALNIZ son 64 KB'i okunur.
 # %75-90: kararlari kaydet; %90+: beyin aktar. Seviye basina oturumda bir kez (sessions\<sid>.ctx - Node ile AYNI isaret dosyasi).
 function Get-BeyinBaglamIpucu {
     param([hashtable]$Paths, [string]$TranscriptPath, [string]$SessionId, [long]$Pencere = 0)
     try {
         if (-not $TranscriptPath -or -not (Test-Path -LiteralPath $TranscriptPath -PathType Leaf)) { return '' }
-        if ($Pencere -le 0) { $Pencere = 200000; try { if ([long]$env:BEYIN_CONTEXT_PENCERE -gt 0) { $Pencere = [long]$env:BEYIN_CONTEXT_PENCERE } } catch { } }
+        $elle = $Pencere -gt 0
+        if (-not $elle) { $Pencere = Get-BeyinBaglamPenceresi; $elle = $env:BEYIN_CONTEXT_PENCERE -match '^\d+$' }
         $fs = [IO.File]::Open($TranscriptPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
         try {
             $boyut = $fs.Length; $bas = [Math]::Max(0, $boyut - 65536)
@@ -1973,7 +1991,15 @@ function Get-BeyinBaglamIpucu {
         $toplam = $null
         for ($i = $satirlar.Count - 1; $i -ge 0; $i--) {
             $l = $satirlar[$i]
-            if (-not $l -or $l.IndexOf('"usage"', [StringComparison]::Ordinal) -lt 0) { continue }
+            if (-not $l) { continue }
+            if ($l.IndexOf('"last_token_usage"', [StringComparison]::Ordinal) -ge 0) {
+                # Codex rollout: son istegin girdisi onbellegi de icerir; pencereyi kayit kendisi soyler.
+                $o = $null; try { $o = ConvertFrom-Json -InputObject $l } catch { continue }
+                $t = [long]$o.payload.info.last_token_usage.input_tokens
+                if ($t -gt 0) { $toplam = $t; if (-not $elle -and [long]$o.payload.info.model_context_window -gt 0) { $Pencere = [long]$o.payload.info.model_context_window }; break }
+                continue
+            }
+            if ($l.IndexOf('"usage"', [StringComparison]::Ordinal) -lt 0) { continue }
             $o = $null; try { $o = ConvertFrom-Json -InputObject $l } catch { continue }
             $u = $null
             if ($o.message -and $o.message.usage) { $u = $o.message.usage } elseif ($o.usage) { $u = $o.usage }
@@ -1982,14 +2008,16 @@ function Get-BeyinBaglamIpucu {
             if ($t -gt 0) { $toplam = $t; break }
         }
         if ($null -eq $toplam) { return '' }
-        $oran = [double]$toplam / $(if ($toplam -gt $Pencere) { 1000000.0 } else { [double]$Pencere })
+        if ($toplam -gt $Pencere) { $Pencere = 1000000 }
+        $oran = [double]$toplam / [double]$Pencere
         $seviye = $(if ($oran -ge 0.9) { 2 } elseif ($oran -ge 0.75) { 1 } else { 0 })
         if ($seviye -eq 0) { return '' }
         $sid = ([string]$SessionId) -creplace '[^A-Za-z0-9_-]', ''
         $isaret = Join-Path $Paths.Sessions ($sid + '.ctx')
-        $eski = 0; try { $eski = [int]([IO.File]::ReadAllText($isaret).Trim()) } catch { }
+        # Isaret 'seviye|pencere': pencere sonradan buyuk cikarsa (1M) eski %90 isareti gercek uyariyi bastirmaz.
+        $eski = 0; try { $ip = [IO.File]::ReadAllText($isaret).Trim().Split('|'); if ($ip.Count -lt 2 -or [long]$ip[1] -eq $Pencere) { $eski = [int]$ip[0] } } catch { }
         if ($seviye -le $eski) { return '' }
-        try { New-Item -ItemType Directory -Force -Path $Paths.Sessions | Out-Null; [IO.File]::WriteAllText($isaret, [string]$seviye) } catch { }
+        try { New-Item -ItemType Directory -Force -Path $Paths.Sessions | Out-Null; [IO.File]::WriteAllText($isaret, "$seviye|$Pencere") } catch { }
         $yuzde = [int][Math]::Round($oran * 100, [MidpointRounding]::AwayFromZero)
         if ($seviye -eq 2) { return "[Hafiza: baglam ~%$yuzde dolu. Is yarida kalacaksa simdi $(Get-BeyinKomutAdi) aktar ile devir yaz (yeni oturum kaldigi yerden alir).]" }
         return "[Hafiza: baglam ~%$yuzde dolu. Onemli kararlari kaydetmeyi dusun (beyin niyet / not); sikistirma yaklasiyor.]"

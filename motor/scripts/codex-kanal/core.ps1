@@ -181,7 +181,7 @@ function Get-KanalRecords($Context, [switch]$Hepsi, [int]$RecentHours = 0) {
             $probeStart=$(if($r.Status -eq 'running' -and $r.RootPid){[string]$r.RootStart}else{[string]$r.ProcessStart})
             $alive = Get-Process -Id $probePid -ErrorAction SilentlyContinue
             $expectedStart = ConvertTo-KanalUtc $probeStart
-            if (-not $alive -or ($expectedStart -and [math]::Abs(($alive.StartTime.ToUniversalTime() - $expectedStart).TotalSeconds) -gt 1)) {
+            if (-not $alive -or -not $alive.StartTime -or ($expectedStart -and [math]::Abs(($alive.StartTime.ToUniversalTime() - $expectedStart).TotalSeconds) -gt 1)) {
                 $r.Status = 'interrupted'; $r.Error = 'Owner process ended; outcome unknown. No automatic retry.'
             } else {
                 $startedAt = ConvertTo-KanalUtc $r.Started

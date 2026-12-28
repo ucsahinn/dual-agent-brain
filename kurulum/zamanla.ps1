@@ -68,6 +68,10 @@ try {
         $kayitliVault = (Get-Content -LiteralPath $vtxt -Raw -Encoding UTF8).Trim()
     }
 } catch { }
+if (-not $kayitliVault -and -not ($Zorla -or $Liste -or $KuruCalisma)) {
+    Write-Host 'ZAMANLAYICI: DURDU - vault.txt yok, bos veya okunamadi. Once beyin kur ile vault kaydini dogrula.' -ForegroundColor Red
+    exit 2
+}
 if ($kayitliVault -and -not $Zorla) {
     $a = $Vault.TrimEnd('\', '/')
     $b = $kayitliVault.TrimEnd('\', '/')

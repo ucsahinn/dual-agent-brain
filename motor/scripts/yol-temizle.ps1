@@ -31,7 +31,8 @@ param(
     # bir kullanici adiyla ve baska bir vault konumunda TEK SATIR DEGISMEDEN
     # calisir. Gomulu yol ayni zamanda depoya kisisel veri sizdiriyordu.
     [string]$Vault = $(if ($env:BEYIN_VAULT) { $env:BEYIN_VAULT } else { Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }),
-    [switch]$Uygula
+    [switch]$Uygula,
+    [int]$SlotBekleme = 30
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -52,7 +53,8 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 $kurallar = @(
     @{ Ad = 'win-ters';  P = '[A-Za-z]:\\Users\\[^\\/\s"'']+\\'; R = '~\' }
     @{ Ad = 'win-ileri'; P = '[A-Za-z]:/Users/[^\\/\s"'']+/';     R = '~/' }
-    @{ Ad = 'posix';     P = '/home/[^\\/\s"'']+/';               R = '~/' }
+    # Linux, macOS, Git Bash ve WSL. URL ve goreli yollarin ortasindan baslama.
+    @{ Ad = 'posix'; P = '(?<![\w./:\\-])/(?:home|(?:(?:mnt/)?[a-z]/)?Users)/[^\\/\s"'']+/'; R = '~/' }
 )
 
 $hedefler = @()
@@ -73,11 +75,20 @@ if (Test-Path -LiteralPath $arsiv) {
 # "Mutlak yol bulunamadi - temiz." diyip makbuza YOL_ISYOK yaziyordu -
 # okunmamis dosyalari taranmis sayarak. Kisisel mutlak yollar git'e izlenen
 # notlarda kalirken hem insana hem makbuza "temiz" deniyordu.
+# KATI UTF-8 (sema-goc ile ayni): gecersiz bayt U+FFFD olup geri yazilmasin; boyle dosya okunamadi sayilir.
+# BOM elle atlanir: StreamReader BOM gorunce hosgorulu kodlamaya geciyor. Donus: metin ya da $null.
+function Read-YolMetni([string]$Yol) {
+    try {
+        $bayt = [IO.File]::ReadAllBytes($Yol)
+        $bas = $(if ($bayt.Length -ge 3 -and $bayt[0] -eq 0xEF -and $bayt[1] -eq 0xBB -and $bayt[2] -eq 0xBF) { 3 } else { 0 })
+        return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($bayt, $bas, $bayt.Length - $bas)
+    } catch { return $null }
+}
+
 $okunamayan = New-Object System.Collections.Generic.List[string]
 $bulunan = New-Object System.Collections.Generic.List[object]
 foreach ($f in $hedefler) {
-    $c = $null
-    try { $c = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 -ErrorAction Stop } catch { $c = $null }
+    $c = Read-YolMetni $f.FullName
     if ($null -eq $c) { $okunamayan.Add($f.Name); continue }
     if ($c.Length -eq 0) { continue }
     $toplam = 0
@@ -129,7 +140,7 @@ if (-not $Uygula) {
 # Oku-degistir-yaz TEK kilit altinda: arada flush gunluge blok eklerse eski icerik onu ezerdi.
 function Invoke-YolTemizle($b) {
     $s = @{ Durum = ''; Not = ''; Once = 0 }
-    try { $c = Get-Content -LiteralPath $b.Yol -Raw -Encoding UTF8 -ErrorAction Stop } catch { $c = $null }
+    $c = Read-YolMetni $b.Yol
     if ($null -eq $c) { $s.Durum = 'okunamadi'; return $s }
     $yeni = $c
     foreach ($k in $kurallar) {
@@ -147,18 +158,36 @@ function Invoke-YolTemizle($b) {
 $degisen = 0; $eslesme = 0; $atlanan = 0
 $mkFiles = New-Object System.Collections.Generic.List[object]
 $gunlukKilit = Join-Path $p.ScrState 'daylog.lock'
-foreach ($b in $bulunan.ToArray()) {
-    try { $s = @(Invoke-BeyinWithLock -LockPath $gunlukKilit -TimeoutSeconds 45 -Action { Invoke-YolTemizle $b })[-1] }
-    catch { $s = @{ Durum = 'kilit alinamadi'; Not = '' } }
-    if ($s.Durum -eq 'ayni') { continue }
-    if ($s.Durum -ne 'yazildi') {
-        "ATLANDI ($($s.Durum)): $($b.Dosya)$(if ($s.Not) { " - $($s.Not)" })"
-        $atlanan++
-        continue
+# Kavram notlari (86-compiled) derle/al/bagla ile ayni slot altinda yazilir; slot alinamazsa o notlar atlanir.
+$derlenenKok = ([IO.Path]::GetFullPath($p.Compiled)).TrimEnd('\') + '\'
+$slot = $null
+if (@($bulunan.ToArray() | Where-Object { $_.Yol.StartsWith($derlenenKok, [StringComparison]::OrdinalIgnoreCase) }).Count) {
+    $swSlot = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $slot = Enter-BeyinSlot -Paths $p -MaxSlots 1 -Prefix 'compile-slot'
+        if ($slot -or $swSlot.Elapsed.TotalSeconds -ge $SlotBekleme) { break }
+        Start-Sleep -Milliseconds 500
     }
-    $degisen++; $eslesme += $b.Sayi
-    $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $b.Yol); b = $s.Once; a = (Measure-BeyinDosya -Path $b.Yol) })
 }
+try {
+    foreach ($b in $bulunan.ToArray()) {
+        if (-not $slot -and $b.Yol.StartsWith($derlenenKok, [StringComparison]::OrdinalIgnoreCase)) {
+            "ATLANDI (derleyici slotu dolu): $($b.Dosya)"
+            $atlanan++
+            continue
+        }
+        try { $s = @(Invoke-BeyinWithLock -LockPath $gunlukKilit -TimeoutSeconds 45 -Action { Invoke-YolTemizle $b })[-1] }
+        catch { $s = @{ Durum = 'kilit alinamadi'; Not = '' } }
+        if ($s.Durum -eq 'ayni') { continue }
+        if ($s.Durum -ne 'yazildi') {
+            "ATLANDI ($($s.Durum)): $($b.Dosya)$(if ($s.Not) { " - $($s.Not)" })"
+            $atlanan++
+            continue
+        }
+        $degisen++; $eslesme += $b.Sayi
+        $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $b.Yol); b = $s.Once; a = (Measure-BeyinDosya -Path $b.Yol) })
+    }
+} finally { if ($slot) { Exit-BeyinSlot -Handle $slot } }
 ''
 "Sonuc: $degisen dosyada $eslesme mutlak yol kisaltildi.$(if ($atlanan) { " $atlanan dosya ATLANDI (neden yukarida)." })"
 Write-BeyinLog -Vault $Vault -Message "yol-temizle: $degisen dosyada $eslesme mutlak yol kisaltildi, $atlanan atlandi"

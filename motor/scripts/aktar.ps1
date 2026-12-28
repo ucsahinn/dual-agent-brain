@@ -109,7 +109,8 @@ if (-not (Vault-Mi $Vault)) { Hata "vault degil (motor\hooks\lib.ps1 yok): '$Vau
 $p = Get-BeyinPaths -Vault $Vault
 $ajan = Get-BeyinAgent
 # GONDEREN OTURUM/ISCI (2026-10-12): Herdr pane yoksa Codex thread kimligi; isci oturumu kart kimligini tasir.
-$gonderenOturum = $(if ($env:HERDR_PANE_ID) { [string]$env:HERDR_PANE_ID } elseif ($env:CODEX_THREAD_ID) { [string]$env:CODEX_THREAD_ID } else { '' })
+# Kancalar kendi mesajini bu kimlikle eler; Herdr pane adi kanca oturum kimligiyle eslesmez, o yuzden son care.
+$gonderenOturum = $(if ($ajan -eq 'claude' -and $env:CLAUDE_CODE_SESSION_ID) { [string]$env:CLAUDE_CODE_SESSION_ID } elseif ($ajan -eq 'codex' -and $env:CODEX_THREAD_ID) { [string]$env:CODEX_THREAD_ID } elseif ($env:HERDR_PANE_ID) { [string]$env:HERDR_PANE_ID } elseif ($env:CODEX_THREAD_ID) { [string]$env:CODEX_THREAD_ID } else { '' })
 $gonderenIsci = ([string]$env:AGENTCHEF_TEAM_TASK).Trim().ToUpperInvariant()
 if ($gonderenIsci -cnotmatch '^TASK-\d+$') { $gonderenIsci = '' }
 $Isci = ([string]$Isci).Trim().ToUpperInvariant()

@@ -287,6 +287,19 @@ if ((Resolve-Path -LiteralPath $motorKaynak -ErrorAction SilentlyContinue).Path 
                 }
             }
         }
+        # Ayri vault'un dagiticisi da kur/kaldir/zamanla icin yerel betikleri arar.
+        # DEPO-README.md yayin kaynagi isaretidir, hedefe tasinmaz.
+        if (-not $KuruCalisma) {
+            $kurHedef = Join-Path $Vault 'kurulum'
+            [void][IO.Directory]::CreateDirectory($kurHedef)
+            foreach ($ad in 'kur.ps1','kurulu-kopyalar.ps1','beyin.ps1','beyin-launcher.ps1','beyin-launcher-sim.ps1','kaldir.ps1','zamanla.ps1','KILAVUZ.md') {
+                $kaynakDosya = Join-Path $PSScriptRoot $ad
+                if (Test-Path -LiteralPath $kaynakDosya -PathType Leaf) {
+                    Kopyala-Atomik $kaynakDosya (Join-Path $kurHedef $ad)
+                    $kopyalanan++
+                } else { Adim $ad 'HATA' 'kurulum kaynagi eksik' }
+            }
+        }
         # KOK SOZLESME DOSYALARI + SABLONLAR.
         #
         # brain-cli semasi bunlari ZORUNLU sayiyor. Depo klonu vault'un kendisi
@@ -471,15 +484,10 @@ if ($mevcutKayit -eq $Vault) {
     Adim 'vault.txt' 'kuruldu' $(if ($mevcutKayit) { "$mevcutKayit -> $Vault" } else { $Vault })
 }
 
-foreach ($d in @(@{ K = 'beyin.ps1'; H = (Join-Path $beyinKok 'beyin.ps1') },
-                 @{ K = 'beyin-launcher.ps1';     H = (Join-Path $beyinKok 'beyin-launcher.ps1') },
-                 @{ K = 'beyin-launcher-sim.ps1'; H = (Join-Path $env:USERPROFILE '.claude\hooks\beyin-launcher.ps1') },
-                 # Kill guard node on filtresi (BB5): hooks.json/settings.json bu sabit yola bakar.
-                 @{ K = '..\motor\hooks\kill-guard-on.mjs'; H = (Join-Path $beyinKok 'kill-guard-on.mjs') },
-                 # 1.10.7: kill guard'in anlik aktarim yardimcisi ve ortak maske desenleri yaninda durur
-                 # (vault kopyasi yalniz son care yedektir).
-                 @{ K = '..\motor\hooks\prompt-counter-native.mjs'; H = (Join-Path $beyinKok 'prompt-counter-native.mjs') },
-                 @{ K = '..\motor\hooks\gizli-desenler.json'; H = (Join-Path $beyinKok 'gizli-desenler.json') })) {
+. (Join-Path $PSScriptRoot 'kurulu-kopyalar.ps1')
+$kopyalar = @(Get-BeyinKopyalar $env:USERPROFILE)
+foreach ($d in $kopyalar) {
+    if ($d.K -eq 'beyin.cmd') { continue }
     $kaynak = Join-Path $PSScriptRoot $d.K
     if (-not (Test-Path -LiteralPath $kaynak)) { Adim $d.K 'HATA' "kaynak yok: $kaynak"; continue }
     $ayni = $false
@@ -566,18 +574,13 @@ function Test-BeyinPathGirdisi {
 # degisince bozulur. Bu yuzden kayit defterine dogrudan, DEGER TURU KORUNARAK
 # yazilir.
 $cmdYol = Join-Path $beyinKok 'beyin.cmd'
-$cmdIcerik = @'
-@echo off
-REM beyin - ikinci beyin dagiticisi. Kaynak: <vault>\kurulum\beyin.ps1
-REM Bu sarmalayici kur.ps1 tarafindan uretilir; elle duzenleme.
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0beyin.ps1" %*
-'@
-$cmdVar = (Test-Path -LiteralPath $cmdYol) -and `
-          (((Get-Content -LiteralPath $cmdYol -Raw -ErrorAction SilentlyContinue) -replace "`r`n", "`n").Trim() -eq ($cmdIcerik -replace "`r`n", "`n").Trim())
+$cmdIcerik = ($kopyalar | Where-Object K -eq 'beyin.cmd').Metin
+$cmdVar = (Test-Path -LiteralPath $cmdYol -PathType Leaf) -and
+          [string]::Equals(([IO.File]::ReadAllText($cmdYol) -replace '\r\n?', "`n"), ($cmdIcerik -replace '\r\n?', "`n"), [StringComparison]::Ordinal)
 if ($cmdVar) {
     Adim 'beyin.cmd' 'zaten' 'icerik ayni'
 } else {
-    if (-not $KuruCalisma) { Yaz-Dosya $cmdYol ($cmdIcerik + "`n") }
+    if (-not $KuruCalisma) { Yaz-Dosya $cmdYol $cmdIcerik }
     Adim 'beyin.cmd' 'kuruldu' 'komut sarmalayicisi'
 }
 
@@ -1063,27 +1066,21 @@ Write-Host '5) Dogrulama' -ForegroundColor Cyan
 
 $kontroller = @(
     @{ Ad = 'vault';            Ok = (Test-Path -LiteralPath $Vault) },
-    @{ Ad = 'vault.txt';        Ok = (Test-Path -LiteralPath $vaultKayit) },
-    @{ Ad = 'beyin.ps1';        Ok = (Test-Path -LiteralPath (Join-Path $beyinKok 'beyin.ps1')) },
-    # NEDEN GERI OKUMA (inceleme 2026-09-17): eski hali 'beyin.cmd var mi'
-    # diye soruyordu. O dosya PATH yazimi FIRLATSA BILE yaziliyor, yani
-    # kurulumun oz-denetimi kendi hata modunu goremiyordu. Artik kaynak
-    # kayit defteri: girdi gercekten orada mi?
-    @{ Ad = 'beyin komutu';     Ok = ($PathAtla -or $KuruCalisma -or (Test-BeyinPathGirdisi -Kok $beyinKok)) },
-    @{ Ad = 'launcher';         Ok = (Test-Path -LiteralPath $launcherYol) },
-    @{ Ad = 'Codex simi';       Ok = (Test-Path -LiteralPath $simYol) },
     @{ Ad = 'kanca betikleri';  Ok = (@(Get-ChildItem (Join-Path $Vault 'motor\hooks') -Filter '*.ps1' -File -ErrorAction SilentlyContinue).Count -ge 5) },
-    @{ Ad = 'motor betikleri';  Ok = (@(Get-ChildItem (Join-Path $Vault 'motor\scripts') -Filter '*.ps1' -File -ErrorAction SilentlyContinue).Count -ge 5) },
-    # AYRISTIRILABILIR OLMALI, sadece metin icermesi YETMEZ (2026-09-18):
-    # sondaki virgullu bozuk bir JSON da '*beyin-launcher*' alt dizgisini
-    # tasir - ajan o dosyayi okuyamazken kurulum "OK" basiyordu.
-    @{ Ad = 'Claude ayari';     Ok = (Test-KancaAyariGecerli -Yol $claudeAyar) },
-    @{ Ad = 'Codex ayari';      Ok = (Test-KancaAyariGecerli -Yol $codexAyar) }
+    @{ Ad = 'motor betikleri';  Ok = (@(Get-ChildItem (Join-Path $Vault 'motor\scripts') -Filter '*.ps1' -File -ErrorAction SilentlyContinue).Count -ge 5) }
 )
-# YalnizVault: ev dizini kurulmadi, o satirlari denetleme - yoksa mod her
-# zaman "eksik" raporlar ve dogru calistiginda bile basarisiz gorunur.
-if ($YalnizVault) {
-    $kontroller = @($kontroller | Where-Object { $_.Ad -notin @('vault.txt', 'beyin.ps1', 'beyin komutu', 'launcher', 'Claude ayari', 'Codex ayari') })
+if (-not $YalnizVault) {
+    $kontroller += @(
+        @{ Ad = 'vault.txt'; Ok = (Test-Path -LiteralPath $vaultKayit) }
+        @{ Ad = 'beyin komutu'; Ok = ($PathAtla -or $KuruCalisma -or (Test-BeyinPathGirdisi -Kok $beyinKok)) }
+        @{ Ad = 'Claude ayari'; Ok = (Test-KancaAyariGecerli -Yol $claudeAyar) }
+        @{ Ad = 'Codex ayari'; Ok = (Test-KancaAyariGecerli -Yol $codexAyar) }
+    )
+    $farklar = @(Get-BeyinKopyaFarki $PSScriptRoot $env:USERPROFILE)
+    foreach ($d in $kopyalar) {
+        $ad = [IO.Path]::GetFileName($d.K)
+        $kontroller += @{ Ad = $ad; Ok = $ad -notin $farklar }
+    }
 }
 $kotu = 0
 # HATA ADIMLARI SONUCA GIRER (2026-09-18): eskiden `Adim ... 'HATA'` yalniz
@@ -1157,6 +1154,7 @@ if ($uyarilar.Count -gt 0) {
 
 Write-Host ''
 if ($YalnizVault) {
+    if (-not $KuruCalisma -and $kotu -gt 0) { exit 1 }
     Write-Host 'Bu vault hazir ama BU MAKINEYE BAGLANMADI.' -ForegroundColor Yellow
     Write-Host 'Baglamak icin -YalnizVault olmadan calistir.' -ForegroundColor Yellow
     Write-Host ''

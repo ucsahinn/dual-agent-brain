@@ -512,4 +512,12 @@ Describe 'anlik aktarim 1.10.7: kanonik proje, TTL, genel sayi makbuzu, fail-clo
         } finally { Remove-Item -LiteralPath $v -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+
+Describe 'kill guard: birden cok PID verilen komutta her PID denetlenir' {
+    foreach ($k in @("kill 999999 $PID", "kill -9 999999 $PID", "Stop-Process 999999,$PID -Force", "Stop-Process 999999, $PID")) {
+        It "korunan PID ikinci sirada: $($k -replace "$PID", '<PID>')" { (Invoke-Guard $k).Kod | Should Be 2 }
+    }
+    It 'korunmayan iki PID gecer' { (Invoke-Guard 'kill 999998 999999').Kod | Should Be 0 }
+}
+
 Remove-Item -LiteralPath $kgVault -Recurse -Force -ErrorAction SilentlyContinue

@@ -672,6 +672,10 @@ try { $null = Sync-BeyinPanoBrifing -Paths $p -Tetik 'session-start' } catch { }
 #          (<= 900 karakter). Vault disinda yalniz BU projeye ait olanlar (musteri/proje
 #          adlari yabanci repoya sizmasin). Oturum basina bir kez (seenHandoff);
 #          '[Hafiza: Aktarim' onegi Codex tavaninda korunur.
+# Teslim isareti yazildiktan sonra kanca iptal edilirse (zaman asimi, Esc) metin hic gorunmeden 'teslim edildi' kaliyordu.
+# Blok bu yuzden EN SONDA, cikti kirpilmadan hemen once kosar; cikti sirasi $akSira ile korunur.
+$akSira = $parts.Count
+$akBlok = {
 try {
     $akAjan = Get-BeyinAgent
     $akProje = $(if ($inVault) { '' } else { Get-BeyinProjectLeaf -Path $cwd -Paths $p })
@@ -691,13 +695,16 @@ try {
         if ($akGenel.Count -gt 0) {
             $akYeni = @($akYeni | Where-Object { $akGenel -notcontains $_ })
             $gs = Add-BeyinGenelSayiSatiri -Paths $p -SessionKey $st.key -Kayitlar $akGenel -Agent $akAjan -Reason 'session-start'
-            if ($gs) { $parts.Add($gs) }
+            if ($gs) { $parts.Insert($akSira, $gs); $akSira++ }
         }
     }
     # DEVIR (BB3): ayni ajanin onceki oturumundan; yalniz AYNI projenin acilisinda
     # (vault icinde de) gosterilir ve gosterilince kapanir (tek atimlik).
     $akDevProje = Get-BeyinProjectLeaf -Path $cwd -Paths $p
-    $akYeni = @($akYeni | Where-Object { [string]$_.kind -ne 'devir' -or [string]$_.from.project -eq (ConvertTo-BeyinKisaAd $akDevProje) } | Sort-Object -Property ts -Descending)
+    # Kendi devri (resume/compact) gosterilmez: gosterilince kapaniyor, SONRAKI oturuma hic devir kalmiyordu.
+    # Devrin from.session'i oturum kimligi degil, transkript yolunun anahtaridir (flush.ps1).
+    $akKendiDevir = $(if ($hook.transcript_path) { Get-BeyinKey ([string]$hook.transcript_path) } else { '' })
+    $akYeni = @($akYeni | Where-Object { [string]$_.kind -ne 'devir' -or ([string]$_.from.project -eq (ConvertTo-BeyinKisaAd $akDevProje) -and (-not $akKendiDevir -or [string]$_.from.session -cne $akKendiDevir)) } | Sort-Object -Property ts -Descending)
     if ($akYeni.Count -gt 0) {
         $inv = [Globalization.CultureInfo]::InvariantCulture
         $akSb = New-Object System.Text.StringBuilder
@@ -742,7 +749,7 @@ try {
             $akGosterilen.Clear()
         }
         if ($akMetin) {
-            $parts.Add($akMetin)
+            $parts.Insert($akSira, $akMetin)
             $script:ssAkBitir = @($akGosterilen.ToArray())   # makbuz ve kapatma EN SONDA, cikti verildikten sonra
         }
         $ssSeen = @(@($st.seenHandoff) + @($akGosterilen | ForEach-Object { [string]$_.id }))
@@ -752,6 +759,7 @@ try {
         Update-BeyinSessionState -Paths $p -SessionId $hook.session_id -Degistir { param($s); $s.seenHandoff = @($ssSeen); return $s } | Out-Null
     }
 } catch { }
+}
 
 # --- 0b1b) SAHIPLIK / ES ZAMANLI OTURUM UYARILARI (plan #14). Sert kilit YOK (worktree
 #           asil cozum; kilit editoru/alt ajani durdurmaz, bayat kilit insani bloklar).
@@ -1157,6 +1165,8 @@ else {
     }
 }
 
+. $akBlok
+
 # --- TOPLAM TAVAN UYGULAMASI ---
 # KORUNAN bloklar HICBIR KOSULDA dusmez: isletim satiri, Niyet, Kurallar,
 # Guncel Baglam, Protokol (vault ici) / 'Vault DISINDA' satiri (hafif mod) ve
@@ -1190,7 +1200,8 @@ if ($capToplam -gt 0) {
     # 25 satiri bile ~3.700 karakter), sonra oturum bloklari, EN SON Devam
     # Noktalari. Her dusebilir blok once SIGDIGI KADAR kirpilir (>= 400 karakter
     # kaliyorsa), ancak o da yetmezse silinir - eskiden yalniz son blok kirpiliyordu.
-    $dusebilir = @('[Hafiza: Aktif Basliklar]', '[Hafiza: Son Oturumlar', '[Hafiza: Bu projedeki son oturumlar', '[Hafiza: Devam Noktalari')
+    $dusebilir = @('[Hafiza: Aktif Basliklar]', '[Hafiza: Son Oturumlar', '[Hafiza: Bu projedeki son oturumlar',
+                   '[Hafiza: Kural adaylari', '[Hafiza: Derlenmis Bilgi Indeksi', '[Hafiza: Devam Noktalari')
     $dusenler   = New-Object System.Collections.Generic.List[string]
     $notRezerv  = 300
     $enAzKirp   = 400

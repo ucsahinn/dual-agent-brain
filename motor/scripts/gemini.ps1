@@ -112,8 +112,12 @@ function Invoke-GeminiKulak([string[]]$KArgs) {
     $py = Get-GeminiKulak
     $ErrorActionPreference = 'Continue'
     # Cikti dogrudan konsola; donus degeri yalniz cikis kodu olsun.
-    & python -X utf8 $py @KArgs | Out-Host
-    return [int]$LASTEXITCODE
+    # Cikti UTF-8 cozulsun (etkilesimli konsolda OEM 857 Turkce'yi bozuyor); konsol yoksa sessiz gec, sonra geri al.
+    $eskiKod = $null; try { $eskiKod = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+    try {
+        & python -X utf8 $py @KArgs | Out-Host
+        return [int]$LASTEXITCODE
+    } finally { if ($eskiKod) { try { [Console]::OutputEncoding = $eskiKod } catch { } } }
 }
 
 # Gorsel/PDF/kisa medya: dosyayi tek basina gecici klasore koyup agy'ye dogrudan sorar.
@@ -135,11 +139,12 @@ function Invoke-GeminiDogrudan([string]$Tam, [string]$Soru) {
         Write-Host "1 agy cagrisi (model $(Get-GeminiModel)). Dosya Antigravity uzerinden Google'a gonderilir."
         $ErrorActionPreference = 'Continue'
         Push-Location -LiteralPath $gecici
+        $eskiKod = $null; try { $eskiKod = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
         try {
             if ([IO.Path]::GetExtension($agy) -ieq '.ps1') { $c = & powershell -NoProfile -ExecutionPolicy Bypass -File $agy @agyArg 2>$null }
             else { $c = & $agy @agyArg 2>$null }
             $kod = $LASTEXITCODE
-        } finally { Pop-Location }
+        } finally { Pop-Location; if ($eskiKod) { try { [Console]::OutputEncoding = $eskiKod } catch { } } }
         return [pscustomobject]@{ Kod = $kod; Metin = (@($c) -join "`n").Trim() }
     } finally { Remove-Item -LiteralPath $gecici -Recurse -Force -ErrorAction SilentlyContinue }
 }

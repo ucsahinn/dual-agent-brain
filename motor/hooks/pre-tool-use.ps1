@@ -246,8 +246,8 @@ try {
     $hedef = @()
     $oldurFiili = ((M $cmd '(?i)\btaskkill\b|\btskill\b|\bstop-process\b|\bspps\b|\bkill(?=\s)|\bwmic\b[^|;&]*\b(?:delete|call\s+terminate)\b'))
     if (-not $red -and $oldurFiili) {
-        foreach ($rx in @('(?i)/pid\s+(\d+)', '(?i)-id\s+(\d+(?:\s*,\s*\d+)*)', '(?i)\bkill\s+(?:-\S+\s+)*(\d+)', '(?i)processid\s*=\s*(\d+)', '(?i)\btskill\s+(\d+)', '(?i)stop-process\s+(\d+)')) {
-            foreach ($m in [regex]::Matches($cmd, $rx, $KgSecenek)) { foreach ($n in ($m.Groups[1].Value -split '\s*,\s*')) { if ((M $n '^\d+$')) { $hedef += [int]$n } } }
+        foreach ($rx in @('(?i)/pid\s+(\d+)', '(?i)-id\s+(\d+(?:\s*,\s*\d+)*)', '(?i)\bkill\s+(?:-\S+\s+)*(\d+(?:[\s,]+\d+)*)', '(?i)processid\s*=\s*(\d+)', '(?i)\btskill\s+(\d+)', '(?i)stop-process\s+(\d+(?:\s*,\s*\d+)*)')) {
+            foreach ($m in [regex]::Matches($cmd, $rx, $KgSecenek)) { foreach ($n in ($m.Groups[1].Value -split '[\s,]+')) { if ((M $n '^\d+$')) { $hedef += [int]$n } } }
         }
         $hedef = @($hedef | Sort-Object -Unique)
         if ($hedef.Count -gt 0) {

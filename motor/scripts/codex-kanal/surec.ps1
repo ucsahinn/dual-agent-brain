@@ -68,7 +68,9 @@ function Test-KanalProcessIdentity([int]$ProcessId,[string]$Started) {
     if(-not $ProcessId -or -not $Started){return $false}
     $p=Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     $startedAt = ConvertTo-KanalUtc $Started
-    return [bool]($p -and $startedAt -and [math]::Abs(($p.StartTime.ToUniversalTime()-$startedAt).TotalSeconds) -lt 1)
+    # An exited process can stay listed while a handle is open; its StartTime is then empty.
+    if(-not $p -or -not $p.StartTime){return $false}
+    return [bool]($startedAt -and [math]::Abs(($p.StartTime.ToUniversalTime()-$startedAt).TotalSeconds) -lt 1)
 }
 function Register-KanalProcess($Context,$Record,$Process) {
     $values=@{OwnerSession=(Get-KanalOwnerSession);HostPid=$PID;HostStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o');RootPid=$Process.Id;RootStart=$Process.StartTime.ToUniversalTime().ToString('o');JobName=$Process.ChannelJob.Name}
@@ -83,8 +85,12 @@ function Close-KanalPowerShell($Process) {
 function Close-KanalWorker($Context,[string]$Id) {
     $r=Read-KanalRecord $Context $Id
     if(-not $r.OwnerSession -or $r.OwnerSession -cne (Get-KanalOwnerSession)){throw 'Channel owner session mismatch'}
-    if($r.Status -eq 'closed'){return $r}
-    if($r.RootPid -and (Get-Process -Id $r.RootPid -ErrorAction SilentlyContinue) -and -not (Test-KanalProcessIdentity $r.RootPid $r.RootStart)){throw 'Worker PID identity changed'}
+    if($r.Status -eq 'closed'){
+        # An owner close after an idle close must stay closed (idle closes may be resumed).
+        if($r.CloseReason -eq 'idle'){$r.CloseReason='owner';Save-KanalRecord $Context $r}
+        return $r
+    }
+    if($r.RootPid -and (Get-Process -Id $r.RootPid -ErrorAction SilentlyContinue).StartTime -and -not (Test-KanalProcessIdentity $r.RootPid $r.RootStart)){throw 'Worker PID identity changed'}
     if($r.JobName -cne ('Local\Beyin-'+$Id)){throw 'Invalid worker job ownership'}
     Initialize-KanalJob
     $clean=[BeyinChannelJob]::Stop($r.JobName)

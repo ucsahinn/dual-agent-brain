@@ -66,3 +66,34 @@ test('Codex icin komut adi beyin.cmd; Claude icin beyin (PowerShell ve Node ayni
     }
   } finally { if (eski === undefined) delete process.env.BEYIN_AGENT; else process.env.BEYIN_AGENT = eski; }
 });
+
+const codex = (n, w = 258400) => ({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 9e6 }, last_token_usage: { input_tokens: n, cached_input_tokens: n - 5 }, model_context_window: w } } });
+function ayarla(degerler, is) {
+  const eski = {}; for (const k of Object.keys(degerler)) { eski[k] = process.env[k]; if (degerler[k] === undefined) delete process.env[k]; else process.env[k] = degerler[k]; }
+  try { return is(); } finally { for (const k of Object.keys(eski)) if (eski[k] === undefined) delete process.env[k]; else process.env[k] = eski[k]; }
+}
+
+test('Codex rollout: pencere kayittan okunur, onbellek iki kez sayilmaz', () => {
+  ayarla({ BEYIN_CONTEXT_PENCERE: undefined }, () => {
+    const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'beyin-ctx-s-'));
+    assert.equal(contextHint({ transcript_path: transcript([codex(100000)]).f }, sd, 'c1'), '');
+    assert.match(contextHint({ transcript_path: transcript([codex(200000)]).f }, sd, 'c2'), /~%77/);
+  });
+});
+
+test('Claude: pencere autoCompactWindow ayarindan gelir; ayar yoksa 200000', () => {
+  const kok = fs.mkdtempSync(path.join(os.tmpdir(), 'beyin-ctx-k-')), sd = path.join(kok, 's');
+  ayarla({ BEYIN_CONTEXT_PENCERE: undefined, CLAUDE_CONFIG_DIR: kok }, () => {
+    const t = transcript([asistan(160000)]).f;
+    assert.match(contextHint({ transcript_path: t }, sd, 'a1'), /~%80/);
+    fs.writeFileSync(path.join(kok, 'settings.json'), '{ "autoCompactWindow": 400000 }');
+    assert.equal(contextHint({ transcript_path: t }, sd, 'a2'), '');
+    assert.match(contextHint({ transcript_path: transcript([asistan(320000)]).f }, sd, 'a2'), /~%80/);
+  });
+});
+
+test('pencere sonradan 1M cikarsa eski isaret gercek uyariyi bastirmaz', () => {
+  const sd = fs.mkdtempSync(path.join(os.tmpdir(), 'beyin-ctx-s-'));
+  assert.match(contextHint({ transcript_path: transcript([asistan(185000)]).f }, sd, 'm', 200000), /~%9/);
+  assert.match(contextHint({ transcript_path: transcript([asistan(920000)]).f }, sd, 'm', 200000), /~%92/);
+});

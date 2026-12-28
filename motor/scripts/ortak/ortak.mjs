@@ -18,7 +18,8 @@
 //   - Aktarim metni GUVENILMEZ VERI olarak etiketlenip iletilir; dagitici hicbir komut calistirmaz.
 //   - Her aktarim bir kez teslim edilir (teslim.json). Saatte en fazla TAVAN teslim; asilirsa durur ve
 //     kullaniciya Windows bildirimi gider. Codex'in kendi gonderdigi (from=codex) aktarim Codex'e iletilmez.
-//   - Yalniz servis basladiktan SONRA dusen aktarimlar teslim edilir (eski birikim tasinmaz).
+//   - Servis basladiktan sonra dusen aktarimlar teslim edilir. Eski birikimden yalniz son 12 saatin acik ve
+//     hicbir kancanin gostermedigi kayitlari alinir (devir haric); daha eskisi tasinmaz.
 import fs from 'node:fs';
 import net from 'node:net';
 import http from 'node:http';
@@ -28,6 +29,7 @@ import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { projectLeaf } from '../../hooks/prompt-counter-native.mjs';
 
 const BURASI = path.dirname(fileURLToPath(import.meta.url));
 const KASA = path.resolve(BURASI, '..', '..', '..');
@@ -51,7 +53,9 @@ const temizKisa = (v) => String(v || '').replace(/[^\p{L}\p{N} _./-]/gu, '').sli
 const kimdenAd = (k) => (typeof k.from === 'object' && k.from ? `${temizKisa(k.from.agent)}${k.from.project ? '/' + temizKisa(k.from.project) : ''}` : temizKisa(k.from));
 // Kayittaki proje adi temizlenmis yazilir (lib-hizli.ps1 ConvertTo-BeyinKisaAd); klasor adi da ayni bicime cevrilir.
 const kisaAd = (s) => String(s ?? '').replace(/[^\p{L}\p{Nd} ._@*:()-]/gu, '').trim().slice(0, 64).toLowerCase();
-const yaprak = (p) => (p ? kisaAd(path.basename(String(p).replace(/[\\/]+$/, ''))) : '');
+// Kancalarla ayni proje adi: worktree asil projeye, takma ad karsiligina cozulur.
+const projeAdi = (p) => kisaAd(projectLeaf(p, KASA));
+const codexSurumu = () => oku(path.join(path.dirname(CODEX_CMD), 'node_modules', '@openai', 'codex', 'package.json'), {}).version || '';
 
 function token() {
   fs.mkdirSync(DURUM_DIR, { recursive: true });
@@ -86,7 +90,13 @@ export class Istemci {
   constructor() { this.id = 0; this.bek = new Map(); this.dinle = new Set(); }
   async baglan(jeton) {
     jeton ??= await hazirKanalKimligi();
-    return this.elSikis(new WebSocket(URL_WS, { headers: { Authorization: `Bearer ${jeton}` } }));
+    try { return await this.elSikis(new WebSocket(URL_WS, { headers: { Authorization: `Bearer ${jeton}` } })); }
+    catch (e) {
+      if (this.acildi || /zaman asimi/.test(e.message)) throw e;
+      // /readyz 200 dondu ama el sikisma acilmadi: sunucu ayakta, kimligi kabul etmiyor.
+      throw new Error(`${e.message}. Sunucu hazir ama baglantiyi reddetti: jeton buyuk olasilikla reddedildi (servis baska bir jetonla acilmis). ` +
+        `Pencereleri kapat, servisi durdur (schtasks /end /tn "Beyin Ortak"; gorevle acilmadiysa ${path.join(DURUM_DIR, 'servis.pid')} icindeki surec), sonra: beyin ortak ac`);
+    }
   }
   elSikis(ws) {
     return new Promise((ok, hata) => {
@@ -107,6 +117,7 @@ export class Istemci {
         for (const f of this.dinle) f(m);
       };
       ws.onopen = async () => {
+        this.acildi = true;
         const r = await this.iste('initialize', { clientInfo: { name: 'beyin-ortak', version: '1.0' } });
         clearTimeout(bt);
         if (r.error || !r.result || ws.readyState !== 1) { this.kapat(); return hata(new Error(r.error?.message || 'initialize yaniti gecersiz')); }
@@ -203,16 +214,20 @@ function adresUygun(k, id, cwd) {
 // Hedef proje yazilmamissa gonderenin projesi gecerlidir (claude-bekle ile ayni kural).
 const hedefProje = (k) => kisaAd(k.toProject || (k.from && typeof k.from === 'object' && k.from.project) || '');
 
+const mesgulMu = (o) => /active|running|inProgress/i.test(String(o.durum));
+const bosOnce = (a, b) => mesgulMu(a) - mesgulMu(b);
+
 // Eslesen klasorde oturum yoksa null: kayit acik kalir, baska projenin oturumuna ASLA dusmez.
+// Ayni adreste birden cok pencere varsa TEK hedef secilir ve bostaki, mesgul olanin onune gecer.
 function hedefSec(liste, kayit) {
   liste = liste.filter((o) => o.durum !== 'okunamadi' && adresUygun(kayit, o.id, o.cwd));
   if (!liste.length) return null;
-  if (kayit.toProjectPath || (kayit.toSession && !kayit.toProject)) return liste[0];
+  if (kayit.toProjectPath || (kayit.toSession && !kayit.toProject)) return liste.sort(bosOnce)[0];
   const pAd = hedefProje(kayit);
   if (!pAd) return null;
-  const ad = liste.filter((o) => yaprak(o.cwd) === pAd);
-  // Acik adreste ilk eslesen; yalniz gonderenden cikarilan projede en son kullanilan.
-  return (kayit.toProject ? ad[0] : ad.sort((a, b) => b.guncel - a.guncel)[0]) || null;
+  const ad = liste.filter((o) => projeAdi(o.cwd) === pAd);
+  // Acik adreste ilk bos; yalniz gonderenden cikarilan projede bostakiler arasinda en son kullanilan.
+  return ad.sort((a, b) => bosOnce(a, b) || (kayit.toProject ? 0 : b.guncel - a.guncel))[0] || null;
 }
 
 const MESGUL_TAVAN = 30 * 60e3;
@@ -226,7 +241,7 @@ function siradakiKayit(kuyruk, liste, mesgulIlk, simdi = Date.now()) {
     const hedef = hedefSec(liste, k);
     if (!hedef) return { k, hedef: null };
     if (bekleyen.has(hedef.id)) continue;
-    if (!/active|running|inProgress/i.test(String(hedef.durum))) { mesgulIlk.delete(hedef.id); return { k, hedef }; }
+    if (!mesgulMu(hedef)) { mesgulIlk.delete(hedef.id); return { k, hedef }; }
     if (!mesgulIlk.has(hedef.id)) mesgulIlk.set(hedef.id, simdi);
     if (simdi - mesgulIlk.get(hedef.id) >= MESGUL_TAVAN) { mesgulIlk.delete(hedef.id); return { k, hedef }; }
     bekleyen.add(hedef.id);
@@ -251,7 +266,34 @@ function iletiMetni(k) {
 }
 
 // ---------- servis ----------
+const BIRIKIM = 12 * 3600e3;   // servis oncesinden en fazla bu kadar eski kayit alinir
+
+// Kancalar gosterdikleri her aktarima .state\handoff-teslim\<oturum>\<id> isareti koyar.
+function kancaGosterdi(id, oturum) {
+  const kok = path.resolve(HANDOFF, '..', 'handoff-teslim');
+  if (oturum) return fs.existsSync(path.join(kok, oturum.replace(/[^\w-]/g, ''), id));
+  try { return fs.readdirSync(kok).some((s) => fs.existsSync(path.join(kok, s, id))); } catch { return false; }
+}
+
+// Adli boru isletim sistemi kilididir: ayni anda acilan iki servisten yalniz biri alir, surec olunce kendiliginden birakilir.
+export function servisKilidi(ad = crypto.createHash('sha256').update(DURUM_DIR.toLowerCase()).digest('hex').slice(0, 16)) {
+  return new Promise((ok, hata) => {
+    const s = net.createServer((c) => c.destroy());
+    s.once('error', (e) => (e.code === 'EADDRINUSE' || e.code === 'EACCES' ? ok(null) : hata(e)));
+    s.listen(process.platform === 'win32' ? `\\\\.\\pipe\\beyin-ortak-${ad}` : path.join(os.tmpdir(), `beyin-ortak-${ad}.sock`), () => ok(s));
+  });
+}
+
 async function servis() {
+  const kilit = await servisKilidi();
+  if (!kilit) { console.log('servis zaten calisiyor (kilit dolu)'); return; }
+  try { await servisCalis(); } catch (e) { kilit.close(); throw e; }
+  // servisCalis servis kurmadan donduyse (baska servis canli) kilit surecin kapanmasini engellemesin.
+  if (!servisKuruldu) kilit.close();
+}
+let servisKuruldu = false;
+
+async function servisCalis() {
   const tok = token();
   const tokDosya = JETON_DOSYASI;
   const basla = Date.now();
@@ -267,6 +309,7 @@ async function servis() {
       }
     } catch (e) { if (!['ESRCH', 'ENOENT'].includes(e.code)) throw e; }
   }
+  servisKuruldu = true;
   fs.writeFileSync(pidDosya, String(process.pid));
   const cikis = () => { try { if (sunucu?.pid) execFileSync('taskkill', ['/PID', String(sunucu.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch {} try { if (fs.readFileSync(pidDosya, 'utf8') === String(process.pid)) fs.unlinkSync(pidDosya); } catch {} };
   process.on('exit', cikis);
@@ -283,6 +326,7 @@ async function servis() {
     const kokler = [path.resolve(BURASI, '..', '.state'), path.join(KASA, '10-command-center')];
     sunucu = spawn(process.execPath, [js, '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(kokler)}`, 'app-server', '--listen', URL_WS, '--ws-auth', 'capability-token', '--ws-token-file', tokDosya],
       { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    try { fs.writeFileSync(path.join(DURUM_DIR, 'servis.codex'), codexSurumu()); } catch {}
     let son = ''; sunucu.stderr.on('data', (d) => { son = (son + d).slice(-400); });
     const t0 = Date.now();
     sunucu.on('exit', (k) => {
@@ -334,8 +378,13 @@ async function servis() {
           }
           const { k, hedef } = sira;
           if (!hedef) {
-            if (!sessiz.has(k.id)) { sessiz.add(k.id); log(`${k.id}: hedef ortak oturum yok (proje=${temizKisa(hedefProje(k) || '-')}); bu servis calisirken yeniden bakilir. Yeniden baslatma sonrasi: beyin aktar -Gor ${k.id}`); }
+            if (!sessiz.has(k.id)) { sessiz.add(k.id); log(`${k.id}: hedef ortak oturum yok (proje=${temizKisa(hedefProje(k) || '-')}); bu servis calisirken yeniden bakilir. Elle okumak icin: beyin aktar -Gor ${k.id}`); }
             cikar(k); continue;
+          }
+          // Hedef mesgulken kancasi metni zaten gosterdiyse ikinci kez tur acma. Adressiz kayitta kanca yalniz sayi basar.
+          if ((k.toProject || k.toSession) && kancaGosterdi(k.id, hedef.id)) {
+            teslim.ids[k.id] = { ts: Date.now() }; yaz(TESLIM, teslim); cikar(k);
+            log(`${k.id}: hedefin kancasi gosterdi, yeniden gonderilmedi -> ${hedef.id}`); continue;
           }
           const r = await teslimDene(c, hedef.id, k, teslim, deneme);
           cikar(k);
@@ -349,7 +398,7 @@ async function servis() {
             // Bir dakikalik genel taramayi bekleme. Dosyayi yeniden oku ki kapanan veya yonu degisen is gitmesin.
             if (r.bekleMs) setTimeout(bakGuvenli, r.bekleMs, k.id + '.json');
             else bildir('Beyin ortak: teslim edilemedi', `${k.id} uc denemede iletilemedi: beyin ortak durum`);
-          } else log(`${k.id}: teslim -> ${hedef.id} (${yaprak(hedef.cwd)})`);
+          } else log(`${k.id}: teslim -> ${hedef.id} (${projeAdi(hedef.cwd)})`);
         } finally { c.kapat(); }
       }
     } finally { mesgul = false; }
@@ -366,14 +415,18 @@ async function servis() {
     const agent = k.from && typeof k.from === 'object' ? k.from.agent : k.from;
     if (agent === 'codex') return;                                  // kendi yazdigini kendine iletme
     const ts = Date.parse(k.ts);
-    if (!Number.isFinite(ts) || ts < basla - 5000) return;          // servis oncesi birikim / bozuk zaman tasinmaz
+    if (!Number.isFinite(ts)) return;                               // bozuk zaman tasinmaz
+    // Servis oncesi kayit (pencere beklerken yeniden baslatma): yalniz yakin, hic gosterilmemis ve devir olmayan.
+    if (ts < basla && (ts < basla - BIRIKIM || k.kind === 'devir' || kancaGosterdi(id))) return;
     if (temizId(k.id) !== id) return;                               // dosya adi ile kimlik uyusmali
     kuyruk.push(k); isleGuvenli();
   };
   fs.mkdirSync(HANDOFF, { recursive: true });
   const bakGuvenli = (ad) => { try { bak(ad); } catch (e) { log(`${ad}: atlandi (${String(e.message || e).slice(0, 120)})`); } };
   fs.watch(HANDOFF, (_, ad) => ad && setTimeout(() => bakGuvenli(String(ad)), 150));
-  setInterval(() => { let l = []; try { l = fs.readdirSync(HANDOFF); } catch {} for (const f of l) bakGuvenli(f); }, 60e3);   // kacan olay emniyeti
+  const tara = () => { let l = []; try { l = fs.readdirSync(HANDOFF); } catch {} for (const f of l) bakGuvenli(f); };
+  tara();                          // yeniden baslatmadan once bekleyen kayitlar
+  setInterval(tara, 60e3);         // kacan olay emniyeti
 }
 
 // ---------- ac ----------
@@ -411,26 +464,53 @@ export function sunucuHazirMi(port = PORT, sure = 3000) {
 }
 // fnm/nvm kabuk basina gecici node yolu verir; kalici gercek yolu kullan.
 const nodeYolu = () => { try { return fs.realpathSync.native(process.execPath); } catch { return process.execPath; } };
-function servisBaslat() {
-  // Once zamanlanmis gorev: servis, acan terminale bagli kalmaz (terminal kapaninca olmez). Gorev yoksa dogrudan.
-  try { execFileSync('schtasks.exe', ['/run', '/tn', 'Beyin Ortak'], { stdio: 'ignore', windowsHide: true }); return; } catch {}
+function dogrudanBaslat() {
   spawn(nodeYolu(), [fileURLToPath(import.meta.url), 'servis'], { cwd: BURASI, detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
-async function servisHazirla({ port = PORT, baslat = servisBaslat, sure = 30e3 } = {}) {
+function servisBaslat() {
+  // Once zamanlanmis gorev: servis, acan terminale bagli kalmaz (terminal kapaninca olmez). Gorev yoksa dogrudan.
+  try { execFileSync('schtasks.exe', ['/run', '/tn', 'Beyin Ortak'], { stdio: 'ignore', windowsHide: true }); return 'gorev'; } catch {}
+  dogrudanBaslat();
+  return 'dogrudan';
+}
+// pid dosyasindaki servis yasiyor mu (app-server yeniden deneme beklemesinde port kapali olabilir).
+function servisCanliMi() {
+  try {
+    const dosya = path.join(DURUM_DIR, 'servis.pid'), pid = Number(fs.readFileSync(dosya, 'utf8'));
+    process.kill(pid, 0);
+    return pid > 0 && servisSahibiMi(pid, fs.statSync(dosya).mtimeMs) !== false;
+  } catch { return false; }
+}
+async function servisHazirla({ port = PORT, baslat = servisBaslat, sure = 30e3, yedek = dogrudanBaslat, yedekSure = 10e3, canli = servisCanliMi } = {}) {
   // Port, sunucudan once acilir: /readyz 200 donene kadar beklenir, yoksa ilk acilista 'hazir degil' ile cikiliyordu.
   if (await sunucuHazirMi(port)) return true;
-  if (!(await portAcikMi(port))) { console.log('Ortak servis kapali, baslatiliyor...'); baslat(); }
+  let yedekAn = Infinity;
+  if (!(await portAcikMi(port))) { console.log('Ortak servis kapali, baslatiliyor...'); if (baslat() === 'gorev') yedekAn = Date.now() + yedekSure; }
   const son = Date.now() + sure;
   while (Date.now() < son) {
     await new Promise((c) => setTimeout(c, 300));
     if (await sunucuHazirMi(port, Math.max(200, Math.min(3000, son - Date.now())))) return true;
+    // 'schtasks /run' basarili donse de gorev hicbir sey acmayabilir (ornegin eski betik yolu).
+    if (Date.now() >= yedekAn) {
+      yedekAn = Infinity;
+      if (!(await portAcikMi(port)) && !canli()) { console.log('Zamanlanmis gorev servisi acmadi, dogrudan baslatiliyor...'); log('gorev servisi acmadi; dogrudan baslatiliyor'); yedek(); }
+    }
   }
   return false;
+}
+// Baslatilamadiysa gorunen neden ve son olaylar. Yalniz teshis: hicbir surec kapatilmaz.
+async function servisTeshisi(port = PORT) {
+  const neden = await portAcikMi(port)
+    ? `Port dinleniyor ama /readyz 200 vermiyor: portu baska bir program tutuyor ya da app-server takildi. Tutan PID: netstat -ano | findstr :${port}`
+    : 'Portu dinleyen yok: servis acilamadi ya da app-server yeniden deneme beklemesinde (en cok 5 dk). Biraz sonra tekrar dene; durum: beyin ortak durum';
+  let son = ''; try { son = fs.readFileSync(LOG, 'utf8').trim().split('\n').slice(-3).join('\n  '); } catch {}
+  return neden + (son ? `\nson olaylar:\n  ${son}` : '');
 }
 
 // Sunucu ajan dosyalarini yalniz acilista okur. Dosyalar sonradan degistiyse her yeni oturum eski
 // halin uyarilarini gosterir (2026-12-17: duzeltilmis ajanlara ragmen 25 uyari).
-function servisEskiMi(basla, yollar) {
+function servisEskiMi(basla, yollar, acilisSurumu = '', surum = '') {
+  if (acilisSurumu && surum && acilisSurumu !== surum) return true;   // codex guncellendi, sunucu eski surumde
   for (const y of yollar) {
     try {
       const dosyalar = fs.statSync(y).isDirectory() ? fs.readdirSync(y).filter((a) => a.endsWith('.toml')).map((a) => path.join(y, a)) : [y];
@@ -453,7 +533,8 @@ async function servisTazele() {
   let pid = 0, basla = 0;
   try { pid = Number(fs.readFileSync(pidDosya, 'utf8')); basla = fs.statSync(pidDosya).mtimeMs; } catch { return; }
   const codexEv = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-  if (!pid || !servisEskiMi(basla, [path.join(codexEv, 'agents'), fileURLToPath(import.meta.url)])) return;
+  let acilisSurumu = ''; try { acilisSurumu = fs.readFileSync(path.join(DURUM_DIR, 'servis.codex'), 'utf8').trim(); } catch {}
+  if (!pid || !servisEskiMi(basla, [path.join(codexEv, 'agents'), fileURLToPath(import.meta.url)], acilisSurumu, codexSurumu())) return;
   // Yuklu oturum listesi olcu degil: pencere kapansa da oturum bellekte kalabilir. Bagli pencere ve suren is sayilir.
   let pencere, suren;
   try {
@@ -486,21 +567,27 @@ export function acDizini(dizin, cwd = process.cwd()) {
   return d;
 }
 
-async function ac(dizin) {
-  const d = acDizini(dizin);
-  if (dizin === undefined && d !== process.cwd()) console.log(`Proje belirtilmedi, Beyin kasasi kullaniliyor: ${d}`);
-  if (!fs.statSync(CODEX_CMD, { throwIfNoEntry: false })?.isFile()) throw new Error('Codex baslaticisi bulunamadi. BEYIN_CODEX_CMD yolunu kontrol et.');
-  await servisTazele();
-  if (!(await servisHazirla())) {
-    console.error(`Ortak servis baslatilamadi (127.0.0.1:${PORT}). Ayrinti: ${LOG}`);
-    process.exit(1);
+export async function ac(dizin, { baslat } = {}) {
+  // Acilis istegi ve sonucu gunluge yazilir: "acamadim" dendiginde hangi klasor, ne oldu gorulsun.
+  try {
+    fs.mkdirSync(DURUM_DIR, { recursive: true });
+    const d = acDizini(dizin);
+    log(`ac: ${d}`);
+    if (dizin === undefined && d !== process.cwd()) console.log(`Proje belirtilmedi, Beyin kasasi kullaniliyor: ${d}`);
+    if (!fs.statSync(CODEX_CMD, { throwIfNoEntry: false })?.isFile()) throw new Error('Codex baslaticisi bulunamadi. BEYIN_CODEX_CMD yolunu kontrol et.');
+    await servisTazele();
+    if (!(await servisHazirla())) throw new Error(`Ortak servis baslatilamadi (127.0.0.1:${PORT}). ${await servisTeshisi()}\nAyrinti: ${LOG}`);
+    // Pencere acilmadan once hazirlik ve yetki sorunlarini cagiran terminale bildir.
+    const jeton = await hazirKanalKimligi();
+    const c = await new Istemci().baglan(jeton);
+    c.kapat();
+    await terminalAc(d, { env: { ...process.env, BEYIN_ORTAK_TOKEN: jeton }, baslat });
+    log(`ac: terminal komutu calisti: ${d}`);
+    console.log(`Ortak Codex terminali aciliyor: ${d}`);
+  } catch (e) {
+    log(`ac: basarisiz (${dizin ?? 'parametresiz'}): ${String(e.message || e).split('\n')[0].slice(0, 300)}`);
+    throw e;
   }
-  // Pencere acilmadan once hazirlik ve yetki sorunlarini cagiran terminale bildir.
-  const jeton = await hazirKanalKimligi();
-  const c = await new Istemci().baglan(jeton);
-  c.kapat();
-  await terminalAc(d, { env: { ...process.env, BEYIN_ORTAK_TOKEN: jeton } });
-  console.log(`Ortak Codex terminali aciliyor: ${d}`);
 }
 
 export async function terminalAc(d, { cli = CODEX_CMD, env, baslat = spawn }) {
@@ -599,7 +686,7 @@ async function claudeBekle() {
   if (/^sdk-/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) return;
   let girdi = {}; try { girdi = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch {}
   const oturum = String(girdi.session_id || 'bilinmiyor');
-  const proje = yaprak(girdi.cwd || process.cwd());
+  const proje = projeAdi(girdi.cwd || process.cwd());
   // Ayni oturumun onceki bekleyicisini emekli et (her Stop yeni bekleyici dogurur).
   const kilit = path.join(DURUM_DIR, `claude-${oturum.replace(/[^\w-]/g, '')}.nesil`);
   fs.mkdirSync(DURUM_DIR, { recursive: true });

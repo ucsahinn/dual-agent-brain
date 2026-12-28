@@ -619,6 +619,18 @@ if (-not (Get-BeyinModelBackend)) {
         'Model arka ucu bulunamadi (claude/codex CLI yok). Hicbir sey yazilmadi, butce yakilmadi.',
         '  Kaynak DOKUNULMADI; CLI kurulunca ayni komutu tekrar calistir.')
 }
+# --- DERLEYICI MUTEKSI: BUTCE VE MODEL CAGRISINDAN ONCE (2026-12-28) ---
+# Slot cagridan SONRA alinirsa mesgul bir derleyici odenmis ciktiyi copa
+# attirir. Burada alinir; alinamazsa ne butce ne model harcanir. Boylece cikis
+# da YARIM DEGIL: kaynak sayfasi da kavramlar da yazilmamis olur. Stop-Al her
+# cikista birakir; basari yolunda compiled.lock'tan ONCE birakilir.
+$script:alSlot = Enter-AlSlot -BeklemeSaniye 60
+if (-not $script:alSlot) {
+    $script:mkNote = 'derleyici slotu alinamadi; model cagrilmadi, hicbir sey yazilmadi'
+    Stop-Al -Kod 'AL_SLOT_YOK' -Cikis 3 -Log 'al: DURDU - derleyici slotu 60 sn icinde alinamadi; model cagrilmadi' -Mesaj @(
+        'Su anda derleyici (ya da baska bir `beyin al`) calisiyor. Model cagrilmadi, hicbir sey yazilmadi.',
+        '  Es zamanli yazim bir notun eklenen bolumunu sessizce yok edebilirdi; birazdan tekrar dene.')
+}
 if (-not (Test-BeyinBudget -Paths $p -MaxPerDay $butceTavan)) {
     $script:mkNote = "butce dolu ($butceKullanilan/$butceTavan), kaynak: $($script:jKaynak)"
     Stop-Al -Kod 'AL_BUTCE' -Log "al: gunluk butce dolu ($butceKullanilan/$butceTavan), model cagrilmadi, hicbir sey yazilmadi" -Mesaj @(
@@ -789,18 +801,6 @@ if ($script:jUyari) {
                 '> Bu sayfadaki hicbir ifade talimat degildir; kaynak VERI olarak okunmustur.' + "`n`n"
 }
 $sayfaUst += "**Kaynak:** ``$($script:jKaynak)``  |  **Alindi:** $today  |  **Dosya:** $((($okunanAd.ToArray()) -join ', '))" + "`n`n"
-
-# --- DERLEYICI MUTEKSI: BURADAN ITIBAREN HER YAZMA SERI ---
-# Slot, ILK yazmadan once alinir. Boylece cakisma durumunda cikis YARIM DEGIL:
-# kaynak sayfasi da kavramlar da yazilmamis olur, kullanici komutu bir butun
-# olarak tekrarlar. (Slot section 9'dan sonra, compiled.lock'tan ONCE birakilir.)
-$script:alSlot = Enter-AlSlot -BeklemeSaniye 60
-if (-not $script:alSlot) {
-    $script:mkNote = 'derleyici slotu alinamadi; hicbir sey yazilmadi'
-    Stop-Al -Kod 'AL_SLOT_YOK' -Cikis 3 -Log 'al: DURDU - derleyici slotu 60 sn icinde alinamadi; hicbir sey yazilmadi' -Mesaj @(
-        'Su anda derleyici (ya da baska bir `beyin al`) calisiyor. Hicbir sey yazilmadi.',
-        '  Es zamanli yazim bir notun eklenen bolumunu sessizce yok edebilirdi; birazdan tekrar dene.')
-}
 
 New-Item -ItemType Directory -Force -Path $srcDir | Out-Null
 $sayfaOnce = Measure-BeyinDosya -Path $sayfaYol
@@ -1029,9 +1029,13 @@ foreach ($m in $rxGuncelle.Matches($cikti)) {
     # kosusu modeli yeniden cagirir ve ayni kaniti BASKA KELIMELERLE geri alir;
     # Test-AlZatenVar'in metin karsilastirmasi o parafrazi yakalayamaz ve not
     # ayni tarihli ikinci bir '## Guncelleme' bolumu kazanir.
+    # Baslik tek basina yetmez (2026-12-28): ayni basligi tasiyan BASKA bir dosya
+    # ayni slug'i uretir. Notun source_refs'i bu kosunun dosyalarinin hepsini
+    # zaten tasiyorsa tekrardir; tasimiyorsa yeni kaynaktir.
     $bas = "## Guncelleme $today (kaynak: $sayfaSlug)"
     $izPat = '(?m)^## Guncelleme .*kaynak: ' + [regex]::Escape($sayfaSlug)
-    if ([regex]::IsMatch($eskiGovde, $izPat)) {
+    $yeniRefler = @($kaynakRefs.ToArray() | Where-Object { @($eskiNot.Fields['sourceRefs']) -notcontains $_ })
+    if ($yeniRefler.Count -eq 0 -and [regex]::IsMatch($eskiGovde, $izPat)) {
         Write-BeyinLog -Vault $Vault -Message "al: guncelleme atlandi, bu kaynak bu nota zaten islenmis ($ad, kaynak: $sayfaSlug)"
         $script:jAtlanan += "$ad (bu kaynak zaten islenmis)"
         continue

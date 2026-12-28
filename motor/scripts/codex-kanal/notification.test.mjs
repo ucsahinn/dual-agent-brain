@@ -111,3 +111,19 @@ test('standalone state refuses a notification path outside its owned directory',
   assert.equal(fs.readdirSync(host.cfg.handoffDirectory).length,1);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('a pending approval and a request dropped at close each leave one notice',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'beyin-approval-notice-')),id='CK-'+'7'.repeat(32),handoff=path.join(root,'handoff');
+ fs.writeFileSync(path.join(root,id+'.json'),JSON.stringify({Owner:'beyin-codex-kanal-v1',Id:id,OwnerSession:'owner',Project:root,Turn:0,Status:'queued'}));
+ const host=new ChannelHost({state:root,id,owner:'owner',command:process.execPath,args:[fileURLToPath(new URL('./fixtures/app-server.mjs',import.meta.url))],handoffDirectory:handoff});
+ const notices=()=>fs.existsSync(handoff)?fs.readdirSync(handoff).filter(n=>n.endsWith('.json')).map(n=>JSON.parse(fs.readFileSync(path.join(handoff,n),'utf8'))):[];
+ const open=word=>notices().filter(n=>n.status==='acik'&&n.question.includes(' '+word+';')).length;
+ try{
+  await host.start();const turn=host.dispatch({owner:'owner',method:'sor',text:'approval'});
+  for(let i=0;i<200&&!host.approvals.size;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(open('approval-pending'),1);
+  await host.dispatch({owner:'owner',method:'onay',requestId:'9001',decision:'decline'});await turn;assert.equal(open('approval-pending'),0);
+  fs.writeFileSync(path.join(root,id,'commands','11111111-2222-4333-8444-555555555555.json'),JSON.stringify({owner:'owner',method:'sor',text:'late task'}));
+  await host.close();assert.equal(open('request-dropped'),1);
+ }finally{await host.close();fs.rmSync(root,{recursive:true,force:true});}
+});

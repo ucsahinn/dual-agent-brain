@@ -144,6 +144,13 @@ $atlandi = 0
 $report = New-Object System.Collections.Generic.List[string]
 $mkFiles = New-Object System.Collections.Generic.List[object]
 
+function Read-SemaMetni([string]$Yol) {
+    # Kati UTF-8, BOM elle atlanir (StreamReader BOM gorunce hosgorulu kodlamaya geciyor). Gecersiz baytta atar.
+    $bayt = [System.IO.File]::ReadAllBytes($Yol)
+    $bas = $(if ($bayt.Length -ge 3 -and $bayt[0] -eq 0xEF -and $bayt[1] -eq 0xBB -and $bayt[2] -eq 0xBF) { 3 } else { 0 })
+    return (New-Object System.Text.UTF8Encoding($false, $true)).GetString($bayt, $bas, $bayt.Length - $bas)
+}
+
 foreach ($path in $targets) {
     # OKUMA KENDI BASINA BIR HATA YOLU (2026-09-18, kosarak olculdu).
     # Eskiden bu satir try/catch DISINDAYDI ve $ErrorActionPreference
@@ -159,7 +166,7 @@ foreach ($path in $targets) {
     $raw = $null
     try {
         # KATI UTF-8: ANSI kayitli notta gecersiz bayt sessizce U+FFFD olur ve govde oyle geri yazilirdi.
-        $raw = [System.IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false, $true)))
+        $raw = Read-SemaMetni $path
     } catch {
         $report.Add("ATLANDI (okunamadi - $($_.Exception.Message)): $(Split-Path -Leaf $path)")
         $atlandi++
@@ -292,7 +299,17 @@ foreach ($path in $targets) {
     $mkOnce = Measure-BeyinDosya -Path $path
     if ($Uygula) {
         # try SART: 'SilentlyContinue' altinda yazim hatasi yutulur, dosya guncellendi sayilirdi.
-        try { Write-BeyinText -Path $path -Text $new }
+        # Oku-degistir-yaz daylog.lock altinda: arada flush blok eklediyse eski govde onu ezmesin. Govde TAZE okumadan;
+        # frontmatter bu arada degistiyse plan bayattir, dosyaya dokunulmaz (sonraki kosu yeniden hesaplar).
+        try {
+            $sonuc = @(Invoke-BeyinWithLock -LockPath (Join-Path $p.ScrState 'daylog.lock') -TimeoutSeconds 45 -Action {
+                $taze = [regex]::Match((Read-SemaMetni $path), '(?s)^---\r?\n(.*?)\r?\n---\r?\n(.*)$')
+                if (-not $taze.Success -or $taze.Groups[1].Value -cne $fm) { return 'degisti' }
+                Write-BeyinText -Path $path -Text ("---`n" + ($fmSatir -join "`n") + "`n---`n" + $taze.Groups[2].Value)
+                'yazildi'
+            })[-1]
+            if ($sonuc -ne 'yazildi') { $changed--; $atlandi++; $report.Add("ATLANDI (kosu sirasinda degisti): $rel"); continue }
+        }
         catch { $changed--; $atlandi++; $report.Add("YAZILAMADI: $rel - $($_.Exception.Message)"); continue }
         $mkFiles.Add(@{ p = (ConvertTo-BeyinMakbuzYol -Paths $p -Path $path); b = $mkOnce; a = (Measure-BeyinDosya -Path $path) })
     } else {

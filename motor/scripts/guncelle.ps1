@@ -320,7 +320,12 @@ function Get-GoreliDosyalar {
 
 function Get-DosyaHash {
     param([string]$Yol)
-    try { return (Get-FileHash -LiteralPath $Yol -Algorithm SHA256).Hash } catch { return '' }
+    try {
+        # Plan alindiktan sonra olusan dosyanin geri alma kopyasi yoktur.
+        # PS 5.1 Get-FileHash icindeki Resolve-Path bu durumda stderr'e yazar.
+        if (-not (Test-Path -LiteralPath $Yol -PathType Leaf -ErrorAction Stop)) { return '' }
+        return (Get-FileHash -LiteralPath $Yol -Algorithm SHA256 -ErrorAction Stop).Hash
+    } catch { return '' }
 }
 
 function New-Set {
@@ -940,7 +945,14 @@ $cakisan = New-Object System.Collections.Generic.List[string]
 $manifestYol = Get-ManifestYolu
 $taban = Read-Manifest -Yol $manifestYol
 foreach ($rel in $uzakDosyalar) {
-    if (-not $yerelSet.Contains($rel)) { $eklenen.Add($rel); continue }
+    if (-not $yerelSet.Contains($rel)) {
+        # Onceki manifestte yer alan korumali dosyanin yoklugu yerel silme
+        # olabilir; yeni eklenen dosyalarda taban girdisi olmadigindan kur.
+        if ((Test-Korumali $rel) -and -not $Zorla -and $taban -and $taban.ContainsKey($rel)) {
+            $atlanan.Add($rel); continue
+        }
+        $eklenen.Add($rel); continue
+    }
     $h1 = Get-DosyaHash (Join-Path $paket $rel)
     $h2 = Get-DosyaHash (Join-Path $Vault $rel)
     if ([string]::Equals($h1, $h2, [StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -949,7 +961,14 @@ foreach ($rel in $uzakDosyalar) {
     # preview-required parcasi, templates\ ise duzenlenebilir sablonlar.
     # Eskiden tek bir 'beyin guncelle' ucunu de sorulmadan uzak paketle
     # degistiriyordu. Fark varsa varsayilan ATLAMAK; -Zorla acikca ister.
-    if ((Test-Korumali $rel) -and -not $Zorla) { $atlanan.Add($rel); continue }
+    if ((Test-Korumali $rel) -and -not $Zorla) {
+        # Korumali yuzey yalnizca onceki guncellemenin aynen kurdugu surumden
+        # evriltilir. Manifest yok/bozuk, dosya tabanda yok veya kullanici
+        # sonradan degistirdiyse koru; temiz dosyayi normal paket gunceller.
+        $korumaliTabanEsit = $taban -and $taban.ContainsKey($rel) -and $h2 -and
+            [string]::Equals($h2, $taban[$rel], [StringComparison]::OrdinalIgnoreCase)
+        if (-not $korumaliTabanEsit) { $atlanan.Add($rel); continue }
+    }
     if ($taban -and -not (Test-Korumali $rel) -and
         -not [string]::Equals($rel, '.beyin-version', [StringComparison]::OrdinalIgnoreCase) -and
         $taban.ContainsKey($rel) -and $h2 -and

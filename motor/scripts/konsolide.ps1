@@ -160,14 +160,6 @@ function Remove-KonsolideIndexSatir {
     if ($atilan -gt 0) { Write-BeyinText -Path $IdxF -Text (($kalan -join "`n") + "`n") }
     return $atilan
 }
-function Get-KonsolideOzet([string]$Yol) {
-    # Model cagrisi oncesi/sonrasi karsilastirma: SHA256 (dosya yoksa '').
-    try {
-        if (-not (Test-Path -LiteralPath $Yol -PathType Leaf)) { return '' }
-        $sha = [Security.Cryptography.SHA256]::Create()
-        try { return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Yol))) } finally { $sha.Dispose() }
-    } catch { return '?' }
-}
 function Save-KonsolideArsiv {
     # Orijinali yeni id + status superseded ile arsive kopyalar. Basarisizsa FIRLATIR.
     param([string]$Kaynak, [string]$Neden)
@@ -193,6 +185,28 @@ function Get-KonsolidePrompt([string]$Tur, [string]$Metin) {
     return $ortak + "Is: iki yakin notu tek notta birlestir (ilk notun basligini koru).`n<not>`n$Metin`n</not>"
 }
 
+function Get-KonsolideOzet([string]$Yol) {
+    # Model cagrisi oncesi/sonrasi karsilastirma: SHA256 (dosya yoksa '').
+    try {
+        if (-not (Test-Path -LiteralPath $Yol -PathType Leaf)) { return '' }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Yol))) } finally { $sha.Dispose() }
+    } catch { return '?' }
+}
+# RET HAFIZASI: ciktisi reddedilen aday (not degismedigi surece) siranin SONUNA gider; yoksa her gece ayni adaylar tavani doldurur.
+$redF = Join-Path $p.ScrState 'konsolide-red.json'
+$redler = @{}
+try { if (Test-Path -LiteralPath $redF) { foreach ($pp in (Get-Content -LiteralPath $redF -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties) { $redler[$pp.Name] = [string]$pp.Value } } } catch { }
+function Get-KonsolideAnahtarOzet([string]$A, [string]$B) {
+    $o = Get-KonsolideOzet (Join-Path $conceptDir "$A.md")
+    if ($B) { $o += '+' + (Get-KonsolideOzet (Join-Path $conceptDir "$B.md")) }
+    return $o
+}
+function Test-KonsolideReddedildi([string]$A, [string]$B) {
+    $k = "$A|$B"
+    return [bool]($redler.ContainsKey($k) -and $redler[$k] -ceq (Get-KonsolideAnahtarOzet $A $B))
+}
+
 # --- Plan ---------------------------------------------------------------------
 $plan = [ordered]@{ ts = (Get-Date).ToString('o', $inv); uygula = [bool]$Uygula; enFazla = $EnFazla; katla = @(); birlestir = @(); atlanan = @(); emekli = $null; sonuc = @() }
 $butceKalan = $EnFazla
@@ -207,7 +221,7 @@ if ($Is -in @('katla', 'hepsi')) {
         $c = $rxGunc.Matches($t).Count
         if ($c -ge $MinGuncelleme) { [pscustomobject]@{ slug = $f.BaseName; guncelleme = $c; bayt = $f.Length } }
     }
-    $aday = @($aday | Sort-Object -Property @{ Expression = 'guncelleme'; Descending = $true }, slug)
+    $aday = @($aday | Sort-Object -Property @{ Expression = { [int](Test-KonsolideReddedildi $_.slug '') } }, @{ Expression = 'guncelleme'; Descending = $true }, slug)
     $plan.katla = @($aday | Select-Object -First $butceKalan)
     if ($aday.Count -gt $plan.katla.Count) { $plan.atlanan += "katla: $($aday.Count - $plan.katla.Count) aday gece tavanina takildi (sonraki kosu)" }
     $butceKalan -= $plan.katla.Count
@@ -217,7 +231,9 @@ if ($Is -in @('birlestir', 'hepsi')) {
     if (-not $rap.Count) { $plan.atlanan += 'birlestir: denetim raporu yok (beyin denetle)' }
     else {
         $kullanilan = @($plan.katla | ForEach-Object { $_.slug })
-        foreach ($c in @(Get-KonsolideCiftler ([IO.File]::ReadAllText($rap[0].FullName)))) {
+        $ciftler = @(Get-KonsolideCiftler ([IO.File]::ReadAllText($rap[0].FullName)))
+        $ciftler = @(@($ciftler | Where-Object { -not (Test-KonsolideReddedildi $_.a $_.b) }) + @($ciftler | Where-Object { Test-KonsolideReddedildi $_.a $_.b }))
+        foreach ($c in $ciftler) {
             $fa = Join-Path $conceptDir "$($c.a).md"; $fb = Join-Path $conceptDir "$($c.b).md"
             if (-not (Test-Path -LiteralPath $fa) -or -not (Test-Path -LiteralPath $fb)) { $plan.atlanan += "birlestir: $($c.a) <-> $($c.b) (not artik yok)"; continue }
             if ($kullanilan -contains $c.a -or $kullanilan -contains $c.b) { $plan.atlanan += "birlestir: $($c.a) <-> $($c.b) (bu kosuda katlaniyor)"; continue }
@@ -254,6 +270,7 @@ if ($Uygula) {
     foreach ($k in $plan.katla) { $isListesi += [pscustomobject]@{ tur = 'katla'; a = $k.slug; b = '' } }
     foreach ($c in $plan.birlestir) { $isListesi += [pscustomobject]@{ tur = 'birlestir'; a = $c.a; b = $c.b } }
     $butceDurdu = $false
+    $denenen = 0; $tamamSay = 0
     foreach ($j in $isListesi) {
         $fa = Join-Path $conceptDir "$($j.a).md"
         $fb = if ($j.b) { Join-Path $conceptDir "$($j.b).md" } else { '' }
@@ -270,7 +287,10 @@ if ($Uygula) {
             $girdi = $sa.Govde + "`n`n" + $sb.Govde
         }
         if (-not (Test-BeyinBudget -Paths $p -MaxPerDay (Get-BeyinCompileBudget))) { $plan.sonuc += "$($j.tur) $($j.a): gunluk butce doldu - durdu"; $butceDurdu = $true; break }
+        $le = Test-BeyinLimitErtele -Paths $p
+        if ($le.Aktif) { $plan.sonuc += "$($j.tur) $($j.a): model limiti, $($le.Until.ToString('HH:mm'))'e kadar ertelendi - durdu"; $butceDurdu = $true; break }
         $prompt = Get-KonsolidePrompt $j.tur $girdi
+        $denenen++
         if ($ModelBetik) {
             $res = @{ Ok = $true; Out = ''; Err = ''; Reason = '' }
             try { $res.Out = (& $ModelBetik -Prompt $prompt -Vault $Vault | Out-String) } catch { $res = @{ Ok = $false; Out = ''; Err = $_.Exception.Message; Reason = 'model-betik' } }
@@ -278,12 +298,27 @@ if ($Uygula) {
             $res = Invoke-BeyinModel -Prompt $prompt -Paths $p -Model $Model -TimeoutSeconds 420
         }
         if (-not $res.Ok) {
-            if (Test-BeyinMatch -Text ([string]$res.Err + ' ' + [string]$res.Reason) -Pattern 'KOTA/LIMIT|KIMLIK|limit|quota') { Restore-BeyinBudget -Paths $p }
-            $plan.sonuc += "$($j.tur) $($j.a): model hatasi ($($res.Reason))"; continue
+            # Kota metni cogu zaman STDOUT'tadir: iki akis birlikte siniflanir.
+            $det = Get-BeyinFailDetail -Result $res
+            if (Test-BeyinCompileAltyapi -Detay $det) { Restore-BeyinBudget -Paths $p }
+            $plan.sonuc += "$($j.tur) $($j.a): model hatasi ($($res.Reason))"
+            if (Test-BeyinMatch -Text $det -Pattern 'KOTA/LIMIT') {
+                $lr = Get-BeyinLimitReset -Text (([string]$res.Err) + ' ' + ([string]$res.Out))
+                $null = Set-BeyinLimitErtele -Paths $p -Until $lr.Until -Kaynak $lr.Kaynak -Backend ([string]$res.Backend) -Ornek $det
+                $butceDurdu = $true; break
+            }
+            if (Test-BeyinMatch -Text $det -Pattern '\[KIMLIK\]') { $butceDurdu = $true; break }
+            continue
         }
+        Clear-BeyinLimitErtele -Paths $p
         $cikti = ([string]$res.Out).Trim()
         $red = Test-KonsolideCikti -Cikti $cikti -Girdi $girdi
-        if ($red) { $plan.sonuc += "$($j.tur) $($j.a): REDDEDILDI - $red (not degismedi)"; continue }
+        if ($red) {
+            $plan.sonuc += "$($j.tur) $($j.a): REDDEDILDI - $red (not degismedi)"
+            $redler["$($j.a)|$($j.b)"] = Get-KonsolideAnahtarOzet $j.a $j.b
+            try { Write-BeyinText -Path $redF -Text ($redler | ConvertTo-Json -Compress) } catch { }
+            continue
+        }
         $maske = Protect-BeyinSecrets -Text $cikti -Vault $Vault
         # Fail-closed: maskeleme tam uygulanamadiysa cikti nota yazilmaz (compile/flush ile ayni kural).
         if (-not $maske -or $null -eq $maske.Text -or [int]$maske.Failed -gt 0) { $plan.sonuc += "$($j.tur) $($j.a): sir maskesi uygulanamadi - ATLANDI (not degismedi)"; continue }
@@ -324,6 +359,7 @@ if ($Uygula) {
                 })[-1]
         } catch { $r = @{ Durum = 'kilit'; Not = $_.Exception.Message } }
         if (-not $r) { $r = @{ Durum = 'kilit'; Not = 'sonuc yok' } }
+        if ([string]$r.Durum -in @('tamam', 'btasinamadi', 'degisti')) { $tamamSay++ }
         switch ([string]$r.Durum) {
             'degisti' { $plan.sonuc += "$($j.tur) $($j.a): model cagrisi sirasinda not degisti - ATLANDI (not degismedi; sonraki kosu)" }
             'arsiv' { $plan.sonuc += "$($j.tur) $($j.a): arsiv kopyasi alinamadi, not DEGISMEDI ($($r.Not))" }
@@ -349,11 +385,13 @@ if ($Uygula) {
         }
     }
     Write-BeyinLog -Vault $Vault -Message "konsolide: $(@($plan.sonuc).Count) is - $(@($plan.sonuc) -join ' | ')"
-    Write-BeyinMakbuz -Paths $p -Script 'konsolide' -Outcome 'KONSOLIDE_UYGULANDI' -DurationMs $sw.ElapsedMilliseconds -Note ("katla=$(@($plan.katla).Count) birlestir=$(@($plan.birlestir).Count) emekli=$emekliTasinan; " + (@($plan.sonuc) -join ' | '))
+    Write-BeyinMakbuz -Paths $p -Script 'konsolide' -Outcome $(if ($denenen -gt 0 -and $tamamSay -eq 0) { 'KONSOLIDE_HATA' } else { 'KONSOLIDE_UYGULANDI' }) -DurationMs $sw.ElapsedMilliseconds -Note ("katla=$(@($plan.katla).Count) birlestir=$(@($plan.birlestir).Count) emekli=$emekliTasinan; " + (@($plan.sonuc) -join ' | '))
 }
 
 # --- Cikti --------------------------------------------------------------------
-if ($Json) { $plan | ConvertTo-Json -Depth 6; exit 0 }
+# Denenen islerin HICBIRI uygulanamadiysa cagiran (gece gorevi) basari sanmasin.
+$cikisKodu = $(if ($Uygula -and $denenen -gt 0 -and $tamamSay -eq 0) { 3 } else { 0 })
+if ($Json) { $plan | ConvertTo-Json -Depth 6; exit $cikisKodu }
 "KONSOLIDE $(if ($Uygula) { '[UYGULA]' } else { '[KURU - hicbir sey yazilmadi]' })  tavan $EnFazla model cagrisi"
 ''
 "(a) KATLA (>= $MinGuncelleme '## Guncelleme'): $(@($plan.katla).Count)"
@@ -373,4 +411,4 @@ if (@($plan.buyuk).Count) { "(d) BUYUK (> $BoyutSiniri karakter, yogunlastirma/b
 if (@($plan.atlanan).Count) { ''; 'ATLANAN:'; foreach ($x in $plan.atlanan) { "    $x" } }
 if (@($plan.sonuc).Count) { ''; 'SONUC:'; foreach ($x in $plan.sonuc) { "    $x" } }
 if (-not $Uygula) { ''; "Uygulamak icin: beyin konsolide -Uygula  (en fazla $EnFazla model cagrisi; orijinaller 90-archive\86-compiled\konsolide\$gun\)" }
-exit 0
+exit $cikisKodu

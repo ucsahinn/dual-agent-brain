@@ -73,16 +73,36 @@ function Get-BeyinKarantinaTara {
 # Gunluk log metnini BLOK blok boler ("### Oturum" basliklari). Meta satirinda 'guven: **dusuk**' olan bloklar
 # (flush.ps1: oturumda web/MCP araci kullanildi ya da BEYIN_GUVENSIZ_OTURUM=1) derleme girdisinden CIKARILIR.
 # Donus: @{ Guvenilir = <metin>; Karantina = <string[]> }. Guvensiz blok yoksa metin AYNEN doner.
+function Get-BeyinImportIzi {
+    # Bir '### Import:' blogunun SHA256 izi (satir sonu ve bas/son bosluk farki yok sayilir).
+    param([string]$Blok)
+    $t = ([string]$Blok).Replace("`r", '').Trim()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($t))) -replace '-', '') } finally { $sha.Dispose() }
+}
+
 function Select-BeyinGuvenilirBloklar {
-    param([AllowEmptyString()][string]$Metin)
+    # -ImportIzleri: gecmis-import'un yazdigi bloklarin izleri. Izi tutan import blogu kendi basina guvenilirdir;
+    # tutmayan '### Import:' metni onceki '### Oturum' blogunun parcasi sayilir (sahte baslik karantinadan kacamaz).
+    param([AllowEmptyString()][string]$Metin, [string[]]$ImportIzleri = @())
     $bos = @{ Guvenilir = $Metin; Karantina = @() }
     if (-not $Metin -or $Metin.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -lt 0) { return $bos }
     # Yalniz '### Oturum' boler: ozetin kendi '### Kararlar' satiri blogu bolup kalanini guvenilir sayiyordu (flush.ps1 yalniz '### Oturum'u kacislar).
-    $parcalar = [regex]::Split($Metin, '(?m)(?=^### Oturum\s)')
+    $parcalar = [regex]::Split($Metin, '(?m)(?=^### (?:Oturum\s|Import:))')
+    $bloklar = New-Object System.Collections.Generic.List[string]
+    $importlar = @{}
+    $acik = -1   # eklenecek blok: son dogrulanmamis parca (on metin ya da '### Oturum' blogu)
+    foreach ($p in $parcalar) {
+        $import = $p.StartsWith('### Import:')
+        if ($import -and @($ImportIzleri) -ccontains (Get-BeyinImportIzi -Blok $p) -and $p.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -lt 0) { $importlar[$bloklar.Count] = $true; $bloklar.Add($p); continue }
+        if ($import -and $acik -ge 0) { $bloklar[$acik] = $bloklar[$acik] + $p; continue }
+        $acik = $bloklar.Count; $bloklar.Add($p)
+    }
     $iyi = New-Object System.Collections.Generic.List[string]
     $kar = New-Object System.Collections.Generic.List[string]
-    foreach ($p in $parcalar) {
-        if ($p.StartsWith('### Oturum') -and $p.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -ge 0) { $kar.Add($p.TrimEnd()) } else { $iyi.Add($p) }
+    for ($i = 0; $i -lt $bloklar.Count; $i++) {
+        $b = $bloklar[$i]
+        if (-not $importlar.ContainsKey($i) -and $b.StartsWith('### Oturum') -and $b.IndexOf('guven: **dusuk**', [StringComparison]::Ordinal) -ge 0) { $kar.Add($b.TrimEnd()) } else { $iyi.Add($b) }
     }
     return @{ Guvenilir = (-join $iyi); Karantina = $kar.ToArray() }
 }
@@ -91,7 +111,10 @@ function Select-BeyinGuvenilirBloklar {
 # Karantina yazimi basarisiz olsa BILE blok derleme girdisinden cikarilir (fail-closed: belirsizse kalici hafizaya girmez).
 function Move-BeyinGuvensizBloklarKarantina {
     param([Parameter(Mandatory)][string]$Vault, [AllowEmptyString()][string]$Metin, [Parameter(Mandatory)][string]$Gun)
-    $s = Select-BeyinGuvenilirBloklar -Metin $Metin
+    $izler = @()
+    $izF = Join-Path $Vault 'motor\scripts\.state\import-bloklar.txt'
+    if (Test-Path -LiteralPath $izF) { $izler = @(Get-Content -LiteralPath $izF -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+    $s = Select-BeyinGuvenilirBloklar -Metin $Metin -ImportIzleri $izler
     $yazilan = 0; $reddedilen = 0
     foreach ($b in @($s.Karantina)) {
         $r = Add-BeyinKarantinaKaydi -Vault $Vault -Metin $b -Kaynak ("daylog-$Gun") -Oturum $Gun

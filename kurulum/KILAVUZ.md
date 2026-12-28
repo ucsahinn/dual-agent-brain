@@ -474,7 +474,7 @@ Ayrinti icin bkz. [7. bolum](#7-ayarlar).
 
 | Komut | Ne yapar | Yazar mi? |
 | --- | --- | --- |
-| `guncelle` (`update`) | Motoru GitHub deposundan tazeler ve ardindan `kur.ps1` + `doktor` kosar. **Notlara dokunmaz.** `-KuruCalisma`, `-Zorla`, `-GeriAl`, `-Json`, `-Depo`, `-Dal`, `-Kaynak <klasor>` (yerel paket). **Cakisma (1.11.0):** elle duzenledigin yonetilen dosya `.state\kurulum-manifest.json` ozetinden farkliysa guncelleme hicbir sey yazmaz, dosyalari listeler, cikis 3 (`GUNCELLE_CAKISMA`); `-Zorla` yedekleyip ezer. `-Json` her zaman `cakismalar` tasir. | **Evet** (yalniz motor yuzeyi) |
+| `guncelle` (`update`) | Motoru GitHub deposundan tazeler ve ardindan `kur.ps1` + `doktor` kosar. **Notlara dokunmaz.** `-KuruCalisma`, `-Zorla`, `-GeriAl`, `-Json`, `-Depo`, `-Dal`, `-Kaynak <klasor>` (yerel paket). AGENTS.md, CLAUDE.md, brain.config.json ve templates/ dosyalari onceki kurulum manifestiyle ayniysa yenilenir. Yerel duzenlemeler, kayitli silmeler ve tabani bilinmeyen mevcut dosyalar korunur. Diger yonetilen dosyalarda yerel degisiklik cakismaya yol acarsa guncelleme yazmadan durur (cikis 3, `GUNCELLE_CAKISMA`). `-Zorla` yedekleyip ezer. `-Json` her zaman `cakismalar` tasir. | **Evet** (yalniz motor yuzeyi) |
 | `kur` (`install`) | Kurulumu yeniden calistirir. `kur.ps1`'in tum parametrelerini kabul eder. | **Evet** |
 | `yayinla` (`publish`) | Motoru + kurulumu bir GitHub deposuna gonderir. **Notlari gondermez** (izin listesi + sizinti taramasi). Varsayilan kuru; `-Uygula`, `-Gonder`. | Kuru (varsayilan) **Paket (1.11.0):** her yayin `<hedef>-paket\beyin-motor-<surum>.zip` + `.sha256` uretir ve `v<surum>` etiketi koyar; ayni surumun farkli paketi ezilmez, etiket tasinmaz (cikis 3). `-Gonder` sonrasi uzak `main` = yerel HEAD dogrulanir. |
 | `nerede` (`where`, `bilgi`) | Cozulen vault yolunu, cozum kaynagini, betik sayisini, launcher/sim/ayar dosyalarinin varligini ve motor surumunu basar. Kurulum tanisinin ilk adimi. | Hayir |
@@ -657,7 +657,7 @@ soyler - "ayari degistirdim ama bir sey degismedi" durumunun tanisi budur
 | `BEYIN_KAVRAM_SOGUMA_SAAT` | Ayni kavram notunun yeniden onerilmesi icin gecmesi gereken saat. `beyin ayar` listesinde yok. | `6` |
 | `BEYIN_INDEKS_TAVAN` | `86-compiled/index.md` icinde kalan en yeni satir sayisi; eskiler `index-arsiv.md`'ye tasinir. `beyin ayar` listesinde yok. | `300` |
 | `BEYIN_DERLE_KANCA` | `her-zaman`: son 24 saatte derleme olsa da kanca derleme baslatabilir. `beyin ayar` listesinde yok. | (bos) |
-| `BEYIN_CONTEXT_PENCERE` | Yalniz ortam degiskeni. Baglam dolulugu uyarisinin hesapladigi pencere, jeton. | `200000` |
+| `BEYIN_CONTEXT_PENCERE` | Yalniz ortam degiskeni. Baglam dolulugu uyarisinin hesapladigi pencere, jeton. Bos: Codex kaydindaki pencere ya da Claude `autoCompactWindow`, o da yoksa 200000. | (bos) |
 | `BEYIN_AKTAR_ANLIK` | Yalniz ortam degiskeni. `kapali`: aktarimlar arac cagrisi sirasinda teslim edilmez. | (acik) |
 | `BEYIN_TAKIM_PANEL` | Yalniz ortam degiskeni. `on` disindaki deger takim panellerini acmaz. | `on` |
 | `BEYIN_BRAIN_CLI` | `brain-cli.mjs` yolu (istege bagli harici arac). Verilirse `beyin yedek` motorun kendi yedegi yerine onu kullanir; doktor'un `-Derin` sema kontrolu de bunu arar. Yol o an cozulemiyorsa motor bunu **belirsiz** sayar ve zamanlanmis yedek gorevine dokunmaz. | (otomatik arama) |
@@ -1030,8 +1030,11 @@ guncellemedin. Gece gorevleri ve kancalar **kurulu kopyayi**
 (`%USERPROFILE%\.beyin\beyin.ps1` ve `<vault>\motor\`) kullanir, depodaki
 dosyalari degil.
 
-**Cozum:** Bkz. [12. bolum](#12-guncelleme). Once kuru bak:
-`beyin guncelle -KuruCalisma`.
+`beyin doktor` icinde **kanca ve dagitici kopyalari** satiri yedi dosyanin
+icerigini denetler. BOM ve satir sonu bicimi farklarini yok sayar.
+Motor guncel, kopyalar eski ise `beyin kur` calistir.
+Motor da eskiyse [12. bolume](#12-guncelleme) bak ve once
+`beyin guncelle -KuruCalisma` ile degisiklikleri incele.
 
 ### 9.9 `beyin guncelle` calismiyor / HTTP hatasi
 

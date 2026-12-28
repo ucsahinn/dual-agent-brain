@@ -170,7 +170,9 @@ function gosterimMakbuzu(durum, session, ids, outcome = 'GOSTERILDI', onek = 'id
   try { return NATIVE.appendReceipt(join(durum, '..', '..', '..'), { script: 'aktar', src: 'hook', agent: ajan, key: session, reason: 'pre-tool-use', outcome, note: onek + ids.join(',') }); }
   catch { return false; /* receipt failure must not block a user tool */ }
 }
+let bitecekYanit = [];   // gosterilen 'yanit' kayitlari: CIKTI VERILDIKTEN SONRA kapanir (tek atimlik)
 function anlikAktarim(yuk) {
+  const komut = NATIVE?.komutAdi ? NATIVE.komutAdi(ajan) : "beyin";
   if (process.env.BEYIN_AKTAR_ANLIK === "kapali") return "";
   if (yuk.agent_id) return "";                                // alt ajan cagrisi: ana oturuma kalsin
   const anahtar = oturumAnahtari(yuk.session_id);
@@ -210,6 +212,7 @@ function anlikAktarim(yuk) {
     if (h.kind === "devir") continue;                         // devir yalniz oturum acilisinda
     if (NATIVE && NATIVE.isStale(h)) continue;                // TTL: 7 gun (beyin aktar hepsini gosterir)
     if (h.toProjectPath && !NATIVE?.hedefYolUygun?.(h.toProjectPath, cwd)) continue;
+    if (h.from?.session && h.from.session === anahtar) continue;   // kendi yazdigi mesaj oturuma geri donmez
     if (!projeEslesir(proje, h.toProject || "")) continue;
     const tw = String(h.toWorker || "").toUpperCase(), ts = String(h.toSession || "");
     if (isci) { if (!((tw && tw === isci) || (ts && ts === anahtar))) continue; }
@@ -245,7 +248,7 @@ function anlikAktarim(yuk) {
   if (tasmaIds.length) {
     const alinan = tasmaIds.filter((id) => teslimHakki(teslimDir, id));
     if (alinan.length) {
-      if (gosterimMakbuzu(durum, anahtar, alinan, 'SAYI', 'tasan ids=')) tasmaSatiri = `[Hafiza: Aktarim | anlik | ${alinan.length} aktarim bekliyor - tam metin: beyin aktar]`;
+      if (gosterimMakbuzu(durum, anahtar, alinan, 'SAYI', 'tasan ids=')) tasmaSatiri = `[Hafiza: Aktarim | anlik | ${alinan.length} aktarim bekliyor - tam metin: ${komut} aktar]`;
       else { for (const id of alinan) { try { fs.unlinkSync(join(teslimDir, id)); } catch {} } tasan = true; }
     }
   } else if (adaylar.length) {
@@ -257,23 +260,24 @@ function anlikAktarim(yuk) {
       const kimden = kisalt(mAjan, 40) + (mIsci ? "/" + kisalt(mIsci, 40) : "");       // fail-closed: blok yok, isaret alinmadi
       let satir = `- ${h.id} [${kisalt(mTur, 20)}] (${kimden}): ${kisalt(soru, 300)}`;
       if (h.next) satir += ` | sonraki: ${kisalt(sonraki, 120)}`;
-      if (gosterilenIds.length && metin.length + satir.length > 900) { metin += `(+${adaylar.length - gosterilenIds.length} tane daha: beyin aktar) `; tasan = true; break; }
+      if (gosterilenIds.length && metin.length + satir.length > 900) { metin += `(+${adaylar.length - gosterilenIds.length} tane daha: ${komut} aktar) `; tasan = true; break; }
       if (!teslimHakki(teslimDir, h.id)) continue;             // baska yol/paralel cagri gosterdi
       metin += satir + " ";
       gosterilenIds.push(h.id);
     }
-    metin += "(yanit: beyin aktar \"...\" -Yanit <id>; bitince: beyin aktar -Tamam <id>)";
+    metin += `(yanit: ${komut} aktar "..." -Yanit <id>; bitince: ${komut} aktar -Tamam <id>)`;
   }
   // Makbuzu yazilamayan teslim tuketilmez: isaret geri birakilir, sonraki sinirda yeniden.
   if (gosterilenIds.length && !gosterimMakbuzu(durum, anahtar, gosterilenIds)) {
     for (const id of gosterilenIds) { try { fs.unlinkSync(join(teslimDir, id)); } catch {} }
     return '';
   }
+  bitecekYanit = adaylar.filter((h) => h.kind === "yanit" && gosterilenIds.includes(h.id)).map((h) => h.id);
   // Genel sayi: tek depo (handoff-teslim isareti) + SAYI makbuzu; makbuz yazilamazsa geri birak.
   const genelIds = genelYeni.filter((id) => teslimHakki(teslimDir, id));
   let genelSatir = "";
   if (genelIds.length) {
-    if (gosterimMakbuzu(durum, anahtar, genelIds, 'SAYI', 'genel ids=')) genelSatir = `[Hafiza: Aktarim | genel | yeni ${genelIds.length} hedefsiz aktarim - tam metin: beyin aktar]`;
+    if (gosterimMakbuzu(durum, anahtar, genelIds, 'SAYI', 'genel ids=')) genelSatir = `[Hafiza: Aktarim | genel | yeni ${genelIds.length} hedefsiz aktarim - tam metin: ${komut} aktar]`;
     else { for (const id of genelIds) { try { fs.unlinkSync(join(teslimDir, id)); } catch {} } tasan = true; }
   }
   // Hepsi islendiyse damga ilerler (atomik yazim); tasan varsa eski kalir, sonraki cagrida gelir.
@@ -320,7 +324,10 @@ process.stdin.on("end", () => {
     let metin = "";
     try { metin = anlikAktarim(yuk); } catch { metin = ""; }
     if (metin) {
-      return cik(0, JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: metin } }));
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: metin } }));
+      // Tek atimlik yanit kapanir; acik kalinca baska oturumlar ayni yaniti yeniden aliyordu.
+      try { if (bitecekYanit.length) NATIVE?.closeShownReplies?.(vaultYolu(), bitecekYanit, ajan); } catch {}
+      return cik(0);
     }
     return cik(0);
   } catch {

@@ -42,7 +42,8 @@ const TAVAN = (() => { const n = Number(process.env.BEYIN_ORTAK_TAVAN || 12); re
 const CODEX_CMD = process.env.BEYIN_CODEX_CMD
   || path.join(os.homedir(), 'Documents', 'Codex', 'tools', 'codex-cli', 'codex.cmd');
 
-const log = (s) => { try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${s}\n`); } catch {} };
+// 1 MB'i gecen gunluk bir kez .1 olarak doner; servis haftalarca acik kalabilir.
+const log = (s) => { try { if (fs.statSync(LOG, { throwIfNoEntry: false })?.size > 1048576) fs.renameSync(LOG, `${LOG}.1`); } catch {} try { fs.appendFileSync(LOG, `${new Date().toISOString()} ${s}\n`); } catch {} };
 const oku = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, '')); } catch { return d; } };
 const yaz = (f, o) => { const t = `${f}.tmp-${process.pid}`; const v = JSON.stringify(o, null, 1); fs.writeFileSync(t, v); try { fs.renameSync(t, f); } catch { fs.writeFileSync(f, v); try { fs.unlinkSync(t); } catch {} } };
 const temizId = (v) => (/^[\w.-]{1,64}$/.test(String(v || '')) ? String(v) : 'gecersiz');

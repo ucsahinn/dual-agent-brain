@@ -74,3 +74,29 @@ Describe 'beyin maliyet (BB1)' {
         (Get-BeyinUsdTahmini -Tablo $t -Model 'claude-haiku-4-5' -In 0 -Out 0 -Cw5 1e6 -Cw1h 0 -Cr 0) | Should Be 1.25
     }
 }
+
+Describe 'Codex sayac - parcali yazim' {
+    It 'yarim satiri atlamaz ve onceki tam sayaci kaybetmez' {
+        $f = Join-Path $TestDrive 'sayac.jsonl'
+        $utf = New-Object Text.UTF8Encoding($false)
+        $ilk = (Satir-Codex 100 80 4) + "`r`n"
+        $son = Satir-Codex 250 130 12
+        $bol = $son.IndexOf('"output_tokens"')
+        [IO.File]::WriteAllText($f, $ilk + $son.Substring(0,$bol), $utf)
+        $r = Measure-BeyinTranscriptUsage -Path $f -Agent codex
+        $r.Offset | Should Be ($utf.GetByteCount($ilk))
+        $r.CodexToplam.In | Should Be 20
+        [IO.File]::AppendAllText($f, $son.Substring($bol) + "`n", $utf)
+        $s = Measure-BeyinTranscriptUsage -Path $f -Agent codex -Offset $r.Offset
+        $s.CodexToplam.In | Should Be 120
+        $s.CodexToplam.Out | Should Be 12
+        $s.Offset | Should Be (Get-Item $f).Length
+    }
+    It 'tam JSON satir sonu olmadan da okunur; onbellek girisi asamaz' {
+        $f = Join-Path $TestDrive 'tek.jsonl'
+        [IO.File]::WriteAllText($f, (Satir-Codex 10 12 1))
+        $r = Measure-BeyinTranscriptUsage -Path $f -Agent codex
+        $r.CodexToplam.Cr | Should Be 10
+        $r.CodexToplam.In | Should Be 0
+    }
+}

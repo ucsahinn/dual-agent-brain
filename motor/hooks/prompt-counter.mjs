@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { REMINDER, SYNTHETIC, appendReceipt, closeShownReplies, contextHint, decayMap, getConcepts, handoffContext, projectLeaf, rankConcepts, rankVectorConcepts, redact, releaseClaims, removeStaleLock, terms, withFileLock } from './prompt-counter-native.mjs';
+import { REMINDER, SYNTHETIC, appendReceipt, closeShownReplies, contextHint, decayMap, getConcepts, handoffContext, komutAdi, projectLeaf, rankConcepts, rankVectorConcepts, redact, releaseClaims, removeStaleLock, terms, withFileLock } from './prompt-counter-native.mjs';
 
 // Native fast path for ordinary prompts. Complex paths remain on the established
 // PowerShell implementation until their shared library contracts are ported.
@@ -27,6 +27,21 @@ function failOnce(detail = '') {
     const msg = String(detail).replace(/[\r\n]+/g, ' ').slice(0, 200);
     fs.appendFileSync(path.join(dir, 'engine.log'), `${new Date().toISOString()} prompt-counter Node error${msg ? ': ' + msg : ''}\n`, 'utf8');
   } catch { /* hook must never block the prompt */ }
+}
+
+// PowerShell Limit-BeyinCodexHookContext ile ayni sinir ve bildirim.
+function codexLimit(agent) {
+  if (agent !== 'codex') return Infinity;
+  const raw = env.BEYIN_CODEX_TAVAN || '';
+  return /^\d{4,5}$/.test(raw) && +raw >= 4000 && +raw <= 7000 ? +raw : 6500;
+}
+
+function limitedContext(context, limit) {
+  if (context.length <= limit) return context;
+  const notice = "\n\n[Hafiza] Codex baglam tavani (" + limit + " karakter) nedeniyle kanca baglami kirpildi; gerekirse vault'tan oku.";
+  let end = limit - notice.length;
+  if (/[\uD800-\uDBFF]/.test(context[end - 1])) end--;
+  return context.slice(0, end) + notice;
 }
 
 function emit(context) {
@@ -184,19 +199,33 @@ async function main() {
     }
     // F4: aktarim makbuzlari ve teslim isaretleri durum yazimi + cikti BASARILI olduktan sonra kesinlesir.
     const pending = [];
+    const limit = codexLimit(state.agent);
     const hs = !synthetic ? handoffContext(vault, hook, state, false) : {context:'',seen:null,stamp:state.handoffDamga,claimed:[],genel:[],delivered:''};
+    const deferHandoff = () => {
+      releaseClaims(hs.delivered, [...hs.claimed, ...hs.genel]);
+      hs.claimed = []; hs.genel = []; hs.yanit = [];
+      state.handoffDamga = '';
+    };
     if (hs.context) {
       // FAIL-CLOSED + SESSIZ KAYIP YOK (1.10.7): desenler okunamaz/uygulanamazsa ya da cikti
       // bossa blok dusurulur VE alinan teslim isaretleri geri birakilir (sonraki yolda yeniden).
       let safe = null;
       try { safe = redact(hs.context, JSON.parse(fs.readFileSync(path.join(hookDir, 'gizli-desenler.json'), 'utf8').replace(/^\uFEFF/, ''))); } catch { safe = null; }
-      if (safe && safe.text) {
+      if (safe?.text && [...parts, safe.text].join('\n\n').length > limit) {
+        // Tek basina da sigmayan blok icin bir kez bildir; gosterildi sayma, yaniti kapatma.
+        if (safe.text.length > limit) {
+          const count = hs.claimed.length + hs.genel.length;
+          parts.unshift('[Hafiza] ' + count + ' aktarim baglam tavanini asti. Tam metin: ' + komutAdi(state.agent) + ' aktar');
+        }
+        deferHandoff();
+        if (safe.text.length > limit) state.handoffDamga = hs.stamp;
+      } else if (safe && safe.text) {
         parts.push(safe.text); state.handoffDamga = hs.stamp;
         if (hs.seen) state.seenHandoff = hs.seen;
         if (hs.claimed.length) pending.push({ script:'aktar', outcome:'GOSTERILDI', agent:state.agent, key:sid, reason:'prompt', note:`ids=${hs.claimed.join(',')}` });
         if (hs.genel.length) pending.push({ script:'aktar', outcome:'SAYI', agent:state.agent, key:sid, reason:'prompt', note:`genel ids=${hs.genel.join(',')}` });
       } else {
-        releaseClaims(hs.delivered, [...hs.claimed, ...hs.genel]);
+        deferHandoff();
         logOnce("maske: 'aktarim-prompt' blogu dusuruldu (Node), teslim isaretleri geri birakildi");
       }
     } else if (hs.stamp) state.handoffDamga = hs.stamp;
@@ -206,7 +235,7 @@ async function main() {
       const tmp = `${file}.tmp-${process.pid}`;
       fs.writeFileSync(tmp, json, { encoding: 'utf8', flag: 'w' });
       fs.renameSync(tmp, file);
-      if (parts.length) emit(parts.join('\n\n'));
+      if (parts.length) emit(limitedContext(parts.join('\n\n'), limit));
     } catch (e) {
       if (hs.delivered) releaseClaims(hs.delivered, [...(hs.claimed || []), ...(hs.genel || [])]);
       throw e;

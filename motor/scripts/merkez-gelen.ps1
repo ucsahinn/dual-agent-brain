@@ -307,7 +307,14 @@ function KuyrukIlerlet {
     if ($script:aktifIs) {
         $j = Read-MerkezIs -Paths $p -Id $script:aktifIs.Id
         $bitti = $j -and [string]$j.durum -ne 'calisiyor'
-        $yetim = (-not $bitti) -and ((Get-Date) - $script:aktifIs.Basladi).TotalSeconds -gt 20 -and -not ($j -and (Test-MerkezIsCanli $j))
+        # Kaydi hic yazilmamis is yavas aciliyor olabilir (yuk altinda PowerShell 20 sn'yi gecer).
+        $sabir = $(if ($j) { 20 } else { 60 })
+        $yetim = (-not $bitti) -and ((Get-Date) - $script:aktifIs.Basladi).TotalSeconds -gt $sabir -and -not ($j -and (Test-MerkezIsCanli $j))
+        if ($yetim) {
+            # Surec, okuma ile PID denetimi arasinda bitmis olabilir: sonucu bir kez daha oku.
+            $j = Read-MerkezIs -Paths $p -Id $script:aktifIs.Id
+            if ($j -and [string]$j.durum -ne 'calisiyor') { $bitti = $true; $yetim = $false }
+        }
         if (-not $bitti -and -not $yetim) { return }
         IsSonucu $script:aktifIs $j $yetim
         if ($yetim -or ($j -and [string]$j.durum -ne 'tamam')) { KuyrukIptal 'önceki adım bitmedi' }

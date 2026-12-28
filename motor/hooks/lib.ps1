@@ -3318,6 +3318,7 @@ function Measure-BeyinTranscriptUsage {
                 $mt0 = [regex]::Match($t0, '"type":"turn_context"[\s\S]{0,4000}?"model":"([^"]+)"')
                 if ($mt0.Success) { $r.Model = $mt0.Groups[1].Value }
             }
+            $tamSon = $Offset
             foreach ($kuyruk in @(2MB, 8MB)) {
                 $bas = [long][math]::Max($Offset, $boy - $kuyruk)
                 if ($bas -ge $boy) { break }
@@ -3325,7 +3326,21 @@ function Measure-BeyinTranscriptUsage {
                 $buf = New-Object byte[] $n
                 $null = $fs.Seek($bas, [IO.SeekOrigin]::Begin)
                 $okunan = 0; while ($okunan -lt $n) { $k = $fs.Read($buf, $okunan, $n - $okunan); if ($k -le 0) { break }; $okunan += $k }
-                $t = $utf8.GetString($buf, 0, $okunan)
+                # Etkin oturum son JSON satirini yaziyor olabilir. Ofset bayt cinsinden tutulur.
+                $tam = [Array]::LastIndexOf($buf, [byte]10) + 1
+                if ($tam -lt $okunan -and ($tam -gt 0 -or $bas -eq $Offset) -and ($okunan - $tam) -le 65536) {
+                    # Satir sonu olmayan tamamlanmis son sayaci da kabul et.
+                    $sonSatir = $utf8.GetString($buf, $tam, $okunan - $tam)
+                    if ($sonSatir.Contains('"total_token_usage":{') -and $sonSatir.TrimEnd().EndsWith('}')) {
+                        try {
+                            $sonNesne = ConvertFrom-Json -InputObject $sonSatir -ErrorAction Stop
+                            if ($sonNesne.payload.type -eq 'token_count') { $tam = $okunan }
+                        } catch { }
+                    }
+                }
+                if ($tam -eq 0) { continue }
+                $tamSon = $bas + $tam
+                $t = $utf8.GetString($buf, 0, $tam)
                 $i = $t.LastIndexOf('"total_token_usage":{')
                 if ($i -ge 0) {
                     $sat0 = $t.LastIndexOf("`n", $i) + 1
@@ -3334,6 +3349,7 @@ function Measure-BeyinTranscriptUsage {
                     $mi = [regex]::Match($u, '"input_tokens":(\d+)'); $mk = [regex]::Match($u, '"cached_input_tokens":(\d+)'); $mo = [regex]::Match($u, '"output_tokens":(\d+)')
                     if ($mi.Success -and $mo.Success) {
                         $inT = [double]$mi.Groups[1].Value; $crT = $(if ($mk.Success) { [double]$mk.Groups[1].Value } else { 0 })
+                        $crT = [math]::Min($inT, [double]$crT)
                         $r.CodexToplam = @{ In = [math]::Max(0, $inT - $crT); Cr = $crT; Out = [double]$mo.Groups[1].Value }
                         $mt = [regex]::Match($sat, '"timestamp":"([^"]+)"'); if ($mt.Success) { $r.CodexTs = $mt.Groups[1].Value }
                     } else { $r.Taninmayan++ }
@@ -3342,7 +3358,7 @@ function Measure-BeyinTranscriptUsage {
                     break
                 }
             }
-            $r.Offset = $boy; $r.Ok = $true
+            $r.Offset = $tamSon; $r.Ok = $true
             return $r
         }
 
@@ -4890,11 +4906,16 @@ function Get-BeyinOnay {
 function Use-BeyinOnay {
     param([hashtable]$Paths, [string]$TaskId, [string]$Kullanan = '', [string]$Tur = '')
     try {
-        $o = Get-BeyinOnay -Paths $Paths -TaskId $TaskId -Tur $Tur
+        # Oku-isaretle tek kilit altinda: ayni anda gelen iki komut tek onayi iki kez kullanamaz. Kilit alinamazsa onay yok sayilir.
+        $o = Invoke-BeyinWithLock -LockPath (Join-Path $Paths.ScrState 'onay.lock') -TimeoutSeconds 5 -Action {
+            $k = Get-BeyinOnay -Paths $Paths -TaskId $TaskId -Tur $Tur
+            if (-not $k) { return }
+            $k.kullanildi = (Get-Date).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
+            $k.kullanan = $Kullanan
+            Write-BeyinText -Path (Get-BeyinOnayYolu -Paths $Paths -Id $TaskId -Tur $Tur) -Text (ConvertTo-Json -InputObject $k -Compress) | Out-Null
+            $k
+        }
         if (-not $o) { return $false }
-        $o.kullanildi = (Get-Date).ToString('o', [Globalization.CultureInfo]::InvariantCulture)
-        $o.kullanan = $Kullanan
-        Write-BeyinText -Path (Get-BeyinOnayYolu -Paths $Paths -Id $TaskId -Tur $Tur) -Text (ConvertTo-Json -InputObject $o -Compress)
         # B8: onayin tuketilmesi de zincire (tek kullanimlik onay kaydi izlenebilir).
         try { if ($Paths.Vault -and (Get-Command Add-BeyinZincirKaydi -ErrorAction SilentlyContinue)) { [void](Add-BeyinZincirKaydi -Vault $Paths.Vault -Tur $(if ($Tur) { 'takim' } else { 'pano' }) -Olay 'onay-kullanildi' -Se 'SE2' -Veri @{ id = $TaskId; tur = [string]$Tur; kullanan = [string]$Kullanan }) } } catch { }
         return $true

@@ -243,17 +243,19 @@ function Repair-CompileLinkler {
     if ([string]::IsNullOrEmpty($Text)) { return '' }
     $ad = @{}
     foreach ($n in @($ExistingNames)) { if ($n) { $ad[[string]$n] = $true } }
-    $rxL = [regex]::new('\[\[([^\]\|#]+)(\|[^\]]*)?\]\]')
+    # Kod blogu ve satir ici kod once eslesir ve oldugu gibi kalir: bash'teki [[ -f x ]] link degildir.
+    $rxL = [regex]::new('(?ms)^[ \t]*(?<cit>`{3,}|~{3,}).*?(?:^[ \t]*\k<cit>[`~]*[ \t]*\r?$|\z)|(?<!`)(?<tik>`+)(?!`)[^\r\n]*?(?<!`)\k<tik>(?!`)|\[\[(?<hedef>[^\]\|#]+)(?<etiket>\|[^\]]*)?\]\]')
     $sb = New-Object System.Text.StringBuilder
     $son = 0
     foreach ($m in $rxL.Matches($Text)) {
         [void]$sb.Append($Text.Substring($son, $m.Index - $son))
-        $leaf = Split-Path -Leaf (($m.Groups[1].Value).Trim())
+        if (-not $m.Groups['hedef'].Success) { [void]$sb.Append($m.Value); $son = $m.Index + $m.Length; continue }
+        $leaf = Split-Path -Leaf (($m.Groups['hedef'].Value).Trim())
         $sade = ConvertTo-BeyinKavramAdi -Name $leaf
         if ($ad.ContainsKey($leaf + '.md')) { [void]$sb.Append($m.Value) }
         elseif ($ad.ContainsKey($sade + '.md')) {
             # Not sade adla yazildi: link ona gider, okunan metin ayni kalir.
-            $etiket = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { '|' + $leaf }
+            $etiket = if ($m.Groups['etiket'].Success) { $m.Groups['etiket'].Value } else { '|' + $leaf }
             [void]$sb.Append('[[' + $sade + $etiket + ']]')
         } else { [void]$sb.Append($leaf) }
         $son = $m.Index + $m.Length

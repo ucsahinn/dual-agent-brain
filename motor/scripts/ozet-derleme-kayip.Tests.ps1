@@ -123,3 +123,19 @@ Describe 'denetle -Derin: model hatasi basari gibi bitmez' {
         }
     }
 }
+
+Describe 'link temizligi kod orneklerine dokunmaz' {
+    $agac = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'compile.ps1'), [ref]$null, [ref]$null)
+    $fn = $agac.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Repair-CompileLinkler' }, $true)
+    . (Join-Path $PSScriptRoot '..\hooks\lib.ps1')
+    . ([scriptblock]::Create($fn.Extent.Text))
+    foreach ($x in @(
+        @{ Ad = 'satir ici kod'; G = 'Once `[[ -f x ]]` bak, sonra [[yok]].'; B = 'Once `[[ -f x ]]` bak, sonra yok.' }
+        @{ Ad = 'kod blogu'; G = "a [[yok]]`n``````bash`nif [[ -n x ]]; then`n```````nb [[yok]]"; B = "a yok`n``````bash`nif [[ -n x ]]; then`n```````nb yok" }
+        @{ Ad = 'CRLF kod blogu'; G = "``````bash`r`n[[ -n x ]]`r`n```````r`nb [[yok]]"; B = "``````bash`r`n[[ -n x ]]`r`n```````r`nb yok" }
+        @{ Ad = 'tek ters tirnak metni bozmaz'; G = "a `` b [[yok]]`nc `` d"; B = "a `` b yok`nc `` d" }
+        @{ Ad = 'var olan not kalir'; G = '[[var]] ve [[var|etiket]]'; B = '[[var]] ve [[var|etiket]]' }
+    )) {
+        It $x.Ad { Repair-CompileLinkler -Text $x.G -ExistingNames @('var.md') | Should BeExactly $x.B }
+    }
+}

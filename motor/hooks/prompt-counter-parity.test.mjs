@@ -254,3 +254,60 @@ test('BEYIN_VAULT kill switch silences the Node entry point and writes no state'
   assert.equal(result.stdout, '');
   assert.equal(fs.existsSync(path.join(sessions, `${sid}.json`)), false);
 });
+
+test('Codex: uzun kavram basliginda tavan uygulanir ve kirpilan aktarim tekrar sunulur', () => {
+  for (const [raw, limit] of [['4000',4000],['7000',7000],['3999',6500],['7001',6500],['',6500]]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-parity-'));
+    try {
+      const hooks = path.join(root,'motor','hooks');
+      const dir = path.join(root,'motor','scripts','.state','handoff');
+      fs.mkdirSync(hooks,{recursive:true});
+      fs.mkdirSync(dir,{recursive:true});
+      for (const f of ['prompt-counter.mjs','prompt-counter-native.mjs','gizli-desenler.json']) fs.copyFileSync(path.join(source,f),path.join(hooks,f));
+      seedVectorVault(root,false);
+      const prompt = targets[0].replaceAll('-',' ');
+      fs.writeFileSync(path.join(root,'86-compiled','concepts',targets[0]+'.md'),'# '+prompt+' '+ 'z'.repeat(8000)+'\n\nFixture');
+      const id='20261228T000001-aaaa';
+      fs.writeFileSync(path.join(dir,id+'.json'), JSON.stringify({id,ts:new Date().toISOString(),status:'acik',to:'codex',kind:'soru',question:'TAVAN-AKTARIM',from:{agent:'claude'}}));
+      const run = text => {
+        const r = spawnSync(node,[path.join(hooks,'prompt-counter.mjs')],{cwd:root,encoding:'utf8',timeout:10000,
+          env:{...process.env,BEYIN_AGENT:'codex',BEYIN_CODEX_TAVAN:raw,BEYIN_CHILD:'',BEYIN_VAULT:root,AGENTCHEF_TEAM_TASK:'',AGENTCHEF_TEAM_RUN:'',BEYIN_VEKTOR:'0'},
+          input:JSON.stringify({session_id:'cap-test',cwd:root,prompt:text})});
+        assert.equal(r.status,0,r.stderr);
+        return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.additionalContext : '';
+      };
+      const out = run(prompt);
+      assert.equal(out.length,limit);
+      assert.match(out,/Codex baglam tavani/);
+      assert.doesNotMatch(out,/TAVAN-AKTARIM/);
+      assert.match(run('devam'),/TAVAN-AKTARIM/);
+      assert.doesNotMatch(run('devam'),/TAVAN-AKTARIM/);
+      if (raw === '4000') {
+        // Normal aktarim kisa. Uretici gelecekte daha uzun blok donerse teslim davranisini da sinayalim.
+        const native = path.join(hooks,'prompt-counter-native.mjs');
+        fs.renameSync(native, path.join(hooks,'real-native.mjs'));
+        fs.writeFileSync(native, `
+          export * from './real-native.mjs';
+          import { handoffContext as real } from './real-native.mjs';
+          export function handoffContext(...args) {
+            const result = real(...args);
+            if (result.context.includes('UZUN-YANIT')) result.context += ' x'.repeat(2500);
+            return result;
+          }`);
+        const extra = '20261228T000002-bbbb', file = path.join(dir,extra+'.json');
+        const rec = {id:extra,ts:new Date().toISOString(),status:'acik',to:'codex',kind:'yanit',
+          question:'UZUN-YANIT',from:{agent:'claude'},occurrences:1};
+        fs.writeFileSync(file, JSON.stringify(rec));
+        const notice = run('devam');
+        assert.match(notice,/1 aktarim.*beyin\.cmd aktar/);
+        assert.doesNotMatch(notice,/UZUN-YANIT/);
+        assert.equal(run('devam'),'');
+        assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).status,'acik');
+        assert.equal(fs.existsSync(path.join(dir,'..','handoff-teslim','cap-test',extra)),false);
+        fs.writeFileSync(file, JSON.stringify({...rec,question:'KISA-YANIT'}));
+        fs.utimesSync(file,new Date(),new Date(Date.now()+2000));
+        assert.match(run('devam'),/KISA-YANIT/);
+      }
+    } finally {fs.rmSync(root,{recursive:true,force:true});}
+  }
+});

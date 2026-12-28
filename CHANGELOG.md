@@ -21,6 +21,18 @@ onu ve yayindaki surumu birlikte basar.
 
 ---
 
+## 1.16.11
+
+- Tek kullanimlik onay ayni anda gelen iki komutta iki kez kullanilamaz (oku ve isaretle tek kilit altinda).
+- `beyin merkez`: tam o anda biten ya da yavas acilan is "yarim kaldi" sayilip kuyrugu dusurmez.
+
+## 1.16.10
+
+- Codex'te Node istem kancasi da baglam tavanina uyar; sigmayan aktarim okundu sayilmaz, bir kez sayi olarak bildirilir.
+- Codex maliyeti: yazilmakta olan yarim sayac satiri atlanmaz, onbellek jetonu girdiyi asamaz.
+- Gece derlemesi not icindeki kod bloklarini ve satir ici kodu link sanip degistirmez.
+- `beyin ortak` gunlugu 1 MB'ta doner, sinirsiz buyumez.
+
 ## 1.16.9
 
 - `beyin al` kaynak listesindeki onceki girisleri silmez; "Index" baslikli kaynagin sayfasi listenin uzerine yazilmaz.
